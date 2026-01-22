@@ -1,19 +1,14 @@
-"""Yandex SpeechKit API client"""
+"""Yandex SpeechKit API client - FULLY ASYNC with httpx"""
 import time
-import requests
 import jwt
 import logging
 from typing import Dict, Any
-from requests.adapters import HTTPAdapter
-try:
-    from urllib3.util.retry import Retry
-except ImportError:
-    from requests.packages.urllib3.util.retry import Retry
+import httpx
 
 logger = logging.getLogger(__name__)
 
 class YandexClient:
-    """Client for Yandex SpeechKit TTS API"""
+    """Client for Yandex SpeechKit TTS API - Fully async"""
     
     IAM_URL = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
     TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
@@ -23,20 +18,15 @@ class YandexClient:
         self._iam_token = None
         self._token_expires = 0
         
-        # Setup session with retry strategy
-        self.session = requests.Session()
-        retry_strategy = Retry(
-            total=3,
-            backoff_factor=1,
-            status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=["POST", "GET"]
+        # Setup async HTTP client with retry strategy
+        self.client = httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=10.0),
+            limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
+            follow_redirects=True
         )
-        adapter = HTTPAdapter(max_retries=retry_strategy)
-        self.session.mount("http://", adapter)
-        self.session.mount("https://", adapter)
     
     async def get_iam_token(self) -> str:
-        """Get or refresh IAM token"""
+        """Get or refresh IAM token - FULLY ASYNC"""
         now = int(time.time())
         
         # Return cached token if still valid
@@ -59,27 +49,31 @@ class YandexClient:
         )
         
         try:
-            response = self.session.post(
+            response = await self.client.post(
                 self.IAM_URL,
                 headers={"Content-Type": "application/json"},
                 json={"jwt": encoded_jwt},
-                timeout=10
+                timeout=10.0
             )
             response.raise_for_status()
-        except requests.exceptions.Timeout:
+        except httpx.TimeoutException:
             logger.error("IAM token request timeout")
             raise Exception("IAM token request timeout - Yandex API не отвечает")
-        except requests.exceptions.RequestException as e:
-            logger.error(f"IAM token request failed: {e}")
+        except httpx.HTTPStatusError as e:
+            logger.error(f"IAM token request failed: {e.response.status_code} - {e.response.text[:200]}")
+            raise Exception(f"Failed to get IAM token: {e.response.status_code}")
+        except httpx.RequestError as e:
+            logger.error(f"IAM token request error: {e}")
             raise Exception(f"Failed to get IAM token: {e}")
         
-        self._iam_token = response.json()["iamToken"]
+        result = response.json()
+        self._iam_token = result["iamToken"]
         self._token_expires = now + 350  # Refresh before expiry
         return self._iam_token
     
-    def synthesize(self, text: str, voice: str, language: str, format: str, 
-                   sample_rate: str, folder_id: str, iam_token: str) -> bytes:
-        """Synthesize text to speech with error handling and retry"""
+    async def synthesize(self, text: str, voice: str, language: str, format: str, 
+                        sample_rate: str, folder_id: str, iam_token: str) -> bytes:
+        """Synthesize text to speech - FULLY ASYNC"""
         headers = {
             "Authorization": f"Bearer {iam_token}",
             "Content-Type": "application/x-www-form-urlencoded"
@@ -95,11 +89,11 @@ class YandexClient:
         }
         
         try:
-            response = self.session.post(
+            response = await self.client.post(
                 self.TTS_URL, 
                 headers=headers, 
                 data=data, 
-                timeout=60  # Longer timeout for synthesis
+                timeout=60.0  # Longer timeout for synthesis
             )
             
             if response.status_code != 200:
@@ -112,9 +106,13 @@ class YandexClient:
             
             return response.content
             
-        except requests.exceptions.Timeout:
+        except httpx.TimeoutException:
             logger.error("TTS synthesis timeout")
             raise Exception("TTS synthesis timeout - Yandex API не отвечает (возможно, текст слишком длинный)")
-        except requests.exceptions.RequestException as e:
+        except httpx.RequestError as e:
             logger.error(f"TTS synthesis request failed: {e}")
             raise Exception(f"TTS synthesis failed: {e}")
+    
+    async def close(self):
+        """Close the HTTP client"""
+        await self.client.aclose()

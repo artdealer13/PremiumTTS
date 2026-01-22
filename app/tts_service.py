@@ -58,6 +58,11 @@ class TTSService:
         
         # Routes
         self._setup_routes()
+        
+        # Shutdown hook to close httpx client
+        @self.app.on_event("shutdown")
+        async def shutdown():
+            await self.yandex_client.close()
     
     def _setup_routes(self):
         """Setup API routes"""
@@ -363,11 +368,8 @@ class TTSService:
                 # This creates natural transitions while maintaining proper pronunciation
                 actual_voice = seg_voice
                 
-                # Synthesize
-                loop = asyncio.get_event_loop()
-                task = loop.run_in_executor(
-                    None,
-                    self.yandex_client.synthesize,
+                # Synthesize - FULLY ASYNC (no executor needed!)
+                task = self.yandex_client.synthesize(
                     seg['text'],
                     actual_voice,
                     seg['language'],
