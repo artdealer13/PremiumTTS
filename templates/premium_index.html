@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MAgNOlia TTS - AI Voice Synthesis</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            --dark-bg: #0a0b0f;
+            --card-bg: #161b22;
+            --hover-bg: #21262d;
+            --border-color: #30363d;
+            --text-primary: #f0f6fc;
+            --text-secondary: #8b949e;
+            --accent-blue: #58a6ff;
+            --accent-purple: #a5a6ff;
+            --success: #3fb950;
+            --warning: #d29922;
+            --danger: #f85149;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--dark-bg);
+            color: var(--text-primary);
+            line-height: 1.6;
+            overflow-x: hidden;
+        }
+
+        /* Animated background */
+        .bg-animation {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: -1;
+            opacity: 0.1;
+        }
+
+        .bg-animation::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at 25% 25%, #667eea 0%, transparent 50%),
+                        radial-gradient(circle at 75% 75%, #764ba2 0%, transparent 50%);
+            animation: float 20s ease-in-out infinite;
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-20px) rotate(5deg); }
+        }
+
+        /* Header */
+        .header {
+            text-align: center;
+            padding: 2rem 0 3rem;
+            background: linear-gradient(180deg, rgba(102, 126, 234, 0.1) 0%, transparent 100%);
+        }
+
+        .logo {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 2.5rem;
+            font-weight: 700;
+            background: var(--primary-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+        }
+
+        .subtitle {
+            font-size: 1.1rem;
+            color: var(--text-secondary);
+            font-weight: 400;
+        }
+
+        /* Container */
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 0 2rem;
+        }
+
+        /* Main card */
+        .main-card {
+            background: var(--card-bg);
+            border-radius: 20px;
+            border: 1px solid var(--border-color);
+            padding: 2.5rem;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+            backdrop-filter: blur(10px);
+            margin-bottom: 2rem;
+        }
+
+        /* Form sections */
+        .form-section {
+            margin-bottom: 2rem;
+        }
+
+        .section-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+
+        .file-upload-section {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .upload-btn {
+            padding: 0.5rem 1rem;
+            background: var(--accent-blue);
+            border: none;
+            border-radius: 8px;
+            color: white;
+            font-size: 0.875rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .upload-btn:hover {
+            background: var(--accent-purple);
+            transform: translateY(-1px);
+        }
+
+        /* Progress Section */
+        .progress-section {
+            background: var(--hover-bg);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-top: 1rem;
+            border: 2px solid var(--border-color);
+        }
+
+        .progress-title {
+            font-size: 1rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .progress-container {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 8px;
+            background: var(--border-color);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: var(--primary-gradient);
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 4px;
+        }
+
+        .progress-info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        .progress-details {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+        }
+
+        /* Language toggle */
+        .language-toggle {
+            display: flex;
+            background: var(--hover-bg);
+            border-radius: 12px;
+            padding: 4px;
+            margin-bottom: 1.5rem;
+        }
+
+        .language-option {
+            flex: 1;
+            padding: 0.75rem 1rem;
+            text-align: center;
+            border-radius: 8px;
+            border: none;
+            background: transparent;
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-weight: 500;
+        }
+
+        .language-option.active {
+            background: var(--primary-gradient);
+            color: white;
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+        }
+
+        /* Text area */
+        .text-container {
+            position: relative;
+            margin-bottom: 1.5rem;
+        }
+
+        .text-area {
+            width: 100%;
+            min-height: 200px;
+            padding: 1.5rem;
+            background: var(--hover-bg);
+            border: 2px solid var(--border-color);
+            border-radius: 16px;
+            color: var(--text-primary);
+            font-size: 1rem;
+            font-family: inherit;
+            resize: vertical;
+            transition: all 0.3s ease;
+        }
+
+        .text-area:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+            box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.1);
+        }
+
+        .char-counter {
+            position: absolute;
+            bottom: 12px;
+            right: 16px;
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        .text-length-indicator {
+            width: 120px;
+            height: 4px;
+            background: var(--border-color);
+            border-radius: 2px;
+            margin-top: 4px;
+            overflow: hidden;
+        }
+
+        .length-bar {
+            height: 100%;
+            background: linear-gradient(90deg, var(--success) 0%, var(--warning) 70%, var(--danger) 100%);
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 2px;
+        }
+
+        /* Voice selection */
+        .voice-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .voice-card {
+            background: var(--hover-bg);
+            border: 2px solid var(--border-color);
+            border-radius: 12px;
+            padding: 1rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-align: center;
+        }
+
+        .voice-card:hover {
+            border-color: var(--accent-blue);
+            transform: translateY(-2px);
+        }
+
+        .voice-card.selected {
+            border-color: var(--accent-purple);
+            background: rgba(165, 166, 255, 0.1);
+            box-shadow: 0 8px 20px rgba(165, 166, 255, 0.2);
+        }
+
+        .voice-avatar {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: var(--primary-gradient);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 0.5rem;
+            font-size: 1.5rem;
+        }
+
+        .voice-name {
+            font-weight: 600;
+            margin-bottom: 0.25rem;
+        }
+
+        .voice-desc {
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        /* Settings row */
+        .settings-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        .setting-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .setting-label {
+            font-weight: 500;
+            margin-bottom: 0.5rem;
+            color: var(--text-primary);
+        }
+
+        .setting-select {
+            padding: 0.75rem 1rem;
+            background: var(--hover-bg);
+            border: 2px solid var(--border-color);
+            border-radius: 8px;
+            color: var(--text-primary);
+            font-size: 1rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .setting-select:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+        }
+
+        .setting-input {
+            padding: 0.75rem 1rem;
+            background: var(--hover-bg);
+            border: 2px solid var(--border-color);
+            border-radius: 8px;
+            color: var(--text-primary);
+            font-size: 1rem;
+            transition: all 0.3s ease;
+        }
+
+        .setting-input:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+        }
+
+        /* Synthesis button */
+        .synthesis-section {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        .synthesis-btn {
+            background: var(--primary-gradient);
+            border: none;
+            border-radius: 50px;
+            padding: 1rem 3rem;
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: white;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 8px 20px rgba(102, 126, 234, 0.3);
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .synthesis-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 30px rgba(102, 126, 234, 0.4);
+        }
+
+        .synthesis-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .synthesis-btn.processing {
+            background: var(--secondary-gradient);
+        }
+
+        /* Audio player */
+        .audio-section {
+            background: var(--hover-bg);
+            border-radius: 16px;
+            padding: 2rem;
+            text-align: center;
+            border: 2px solid var(--border-color);
+            margin-bottom: 2rem;
+        }
+
+        .audio-player {
+            width: 100%;
+            margin: 1rem 0;
+        }
+
+        .audio-info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 1rem;
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        /* File list */
+        .files-section {
+            background: var(--card-bg);
+            border-radius: 16px;
+            border: 1px solid var(--border-color);
+            padding: 2rem;
+        }
+
+        .file-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem;
+            background: var(--hover-bg);
+            border-radius: 12px;
+            margin-bottom: 0.75rem;
+            transition: all 0.3s ease;
+        }
+
+        .file-item:hover {
+            background: var(--border-color);
+        }
+
+        .file-info {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .file-icon {
+            width: 40px;
+            height: 40px;
+            background: var(--primary-gradient);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+        }
+
+        .file-details h4 {
+            margin-bottom: 0.25rem;
+        }
+
+        .file-meta {
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+        }
+
+        .file-actions {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .action-btn {
+            padding: 0.5rem 1rem;
+            border: none;
+            border-radius: 6px;
+            font-size: 0.875rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .play-btn {
+            background: var(--success);
+            color: white;
+        }
+
+        .download-btn {
+            background: var(--accent-blue);
+            color: white;
+        }
+
+        .action-btn:hover {
+            transform: translateY(-1px);
+        }
+
+        /* Language mixing feature */
+        .language-mix {
+            background: var(--hover-bg);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-bottom: 1.5rem;
+            border: 2px solid var(--border-color);
+        }
+
+        .mix-toggle {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+        }
+
+        .toggle-switch {
+            position: relative;
+            width: 50px;
+            height: 24px;
+            background: var(--border-color);
+            border-radius: 12px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .toggle-switch.active {
+            background: var(--accent-purple);
+        }
+
+        .toggle-knob {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 20px;
+            height: 20px;
+            background: white;
+            border-radius: 50%;
+            transition: all 0.3s ease;
+        }
+
+        .toggle-switch.active .toggle-knob {
+            transform: translateX(26px);
+        }
+
+        /* Status messages */
+        .status-message {
+            padding: 1rem;
+            border-radius: 12px;
+            margin-bottom: 1rem;
+            display: none;
+        }
+
+        .status-success {
+            background: rgba(63, 185, 80, 0.1);
+            border: 1px solid var(--success);
+            color: var(--success);
+        }
+
+        .status-error {
+            background: rgba(248, 81, 73, 0.1);
+            border: 1px solid var(--danger);
+            color: var(--danger);
+        }
+
+        .status-warning {
+            background: rgba(210, 153, 34, 0.1);
+            border: 1px solid var(--warning);
+            color: var(--warning);
+        }
+
+        /* Output Type Selection */
+        .output-option input[type="radio"]:checked + .option-card {
+            border-color: var(--accent-purple);
+            background: rgba(165, 166, 255, 0.1);
+            box-shadow: 0 8px 20px rgba(165, 166, 255, 0.2);
+            transform: translateY(-2px);
+        }
+
+        .option-card:hover {
+            border-color: var(--accent-blue);
+            transform: translateY(-1px);
+        }
+
+        .output-option input[type="radio"]:checked + .option-card::before {
+            content: "✓";
+            position: absolute;
+            top: 0.5rem;
+            right: 0.5rem;
+            width: 20px;
+            height: 20px;
+            background: var(--accent-purple);
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.75rem;
+            font-weight: bold;
+        }
+
+        /* Loading animation */
+        .loading-dots {
+            display: inline-flex;
+            gap: 0.25rem;
+        }
+
+        .loading-dot {
+            width: 6px;
+            height: 6px;
+            background: currentColor;
+            border-radius: 50%;
+            animation: loading 1.4s ease-in-out infinite both;
+        }
+
+        .loading-dot:nth-child(1) { animation-delay: -0.32s; }
+        .loading-dot:nth-child(2) { animation-delay: -0.16s; }
+
+        @keyframes loading {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .container {
+                padding: 0 1rem;
+            }
+            
+            .main-card {
+                padding: 1.5rem;
+            }
+            
+            .voice-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+            
+            .settings-row {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-animation"></div>
+    
+    <header class="header">
+        <div class="container">
+            <div class="logo">
+                <i class="fas fa-microphone-alt"></i>
+                MAgNOlia TTS
+            </div>
+            <p class="subtitle">Professional AI Voice Synthesis • Russian & English • Powered by Maksim Novihin</p>
+        </div>
+    </header>
+
+    <div class="container">
+        <form id="ttsForm" class="main-card">
+            <!-- Language Selection -->
+            <div class="form-section">
+                <div class="section-title">
+                    <i class="fas fa-globe"></i>
+                    Language Selection
+                </div>
+                <div class="language-toggle">
+                    <button type="button" class="language-option active" data-lang="ru-RU">
+                        🇷🇺 Русский
+                    </button>
+                    <button type="button" class="language-option" data-lang="en-US">
+                        🇺🇸 English
+                    </button>
+                </div>
+            </div>
+
+            <!-- Mixed Language Feature -->
+            <div class="language-mix">
+                <div class="mix-toggle">
+                    <div class="toggle-switch" id="mixToggle">
+                        <div class="toggle-knob"></div>
+                    </div>
+                    <label for="mixToggle" style="cursor: pointer;">
+                        <strong>Mixed Language Mode</strong> - Автоматическое определение языка в тексте
+                    </label>
+                </div>
+                <p style="font-size: 0.875rem; color: var(--text-secondary); margin: 0;">
+                    Включите для текстов, содержащих русский и английский языки одновременно.
+                    <br>
+                    <strong style="color: var(--accent-blue);">✨ Улучшено:</strong> Автоматическое определение языка по словам и фразам для точной озвучки каждого сегмента
+                </p>
+            </div>
+
+            <!-- Text Input -->
+            <div class="form-section">
+                <div class="section-title">
+                    <i class="fas fa-edit"></i>
+                    Text to Synthesize
+                    <div class="file-upload-section">
+                        <input type="file" id="textFile" accept=".txt,.md,.docx" style="display: none;">
+                        <button type="button" id="uploadBtn" class="upload-btn">
+                            <i class="fas fa-upload"></i>
+                            Upload File
+                        </button>
+                    </div>
+                </div>
+                <div class="text-container">
+                    <textarea 
+                        id="text" 
+                        name="text" 
+                        class="text-area" 
+                        placeholder="Введите текст для синтеза речи... You can also mix English and Russian text! Or upload a .txt/.md file for large documents."
+                        required
+                    ></textarea>
+                    <div class="char-counter">
+                        <span id="charCount">0</span> / <span id="maxChars">50000</span>
+                        <div class="text-length-indicator">
+                            <div class="length-bar" id="lengthBar"></div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Progress Section for Large Texts -->
+                <div id="progressSection" class="progress-section" style="display: none;">
+                    <div class="progress-title">
+                        <i class="fas fa-cogs"></i>
+                        Processing Large Text
+                    </div>
+                    <div class="progress-container">
+                        <div class="progress-bar">
+                            <div class="progress-fill" id="progressFill"></div>
+                        </div>
+                        <div class="progress-info">
+                            <span id="progressText">Preparing chunks...</span>
+                            <span id="progressPercent">0%</span>
+                        </div>
+                        <div class="progress-details">
+                            <span>Chunk <span id="currentChunk">0</span> of <span id="totalChunks">0</span></span>
+                            <span id="estimatedTime">Estimating time...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Voice Selection -->
+            <div class="form-section" id="singleVoiceSection">
+                <div class="section-title">
+                    <i class="fas fa-star"></i>
+                    Premium Voice Selection
+                </div>
+                <div style="margin-bottom: 1rem; padding: 1rem; background: rgba(165, 166, 255, 0.1); border-radius: 8px; font-size: 0.875rem;">
+                    <strong>⭐ Premium Quality:</strong> Только лучшие голоса высочайшего качества
+                </div>
+                <div class="voice-grid" id="voiceGrid">
+                    <!-- Premium voices will be populated by JavaScript -->
+                </div>
+            </div>
+
+            <!-- Single Voice for Mixed Mode - KILLER FEATURE -->
+            <div class="form-section" id="dualVoiceSection" style="display: none;">
+                <div class="section-title">
+                    <i class="fas fa-star"></i>
+                    Premium Voice for Mixed Language
+                </div>
+                <div style="margin-bottom: 1.5rem; padding: 1rem; background: linear-gradient(135deg, rgba(165, 166, 255, 0.2) 0%, rgba(88, 166, 255, 0.2) 100%); border-radius: 8px; font-size: 0.875rem; border: 2px solid rgba(165, 166, 255, 0.3);">
+                    <strong>🎯 KILLER FEATURE:</strong> Один голос читает весь текст с правильным акцентом для каждого языка!
+                    <br>
+                    <span style="color: var(--text-secondary); font-size: 0.8rem;">
+                    Выбранный голос автоматически адаптируется: русские слова читаются с русским акцентом, английские - с английским.
+                    Это создает естественное звучание без резких переходов между голосами.
+                    </span>
+                </div>
+                
+                <div class="voice-grid" id="voiceGridMixed" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+                    <!-- Premium voices for mixed mode - will be populated by JavaScript -->
+                </div>
+            </div>
+
+            <!-- Settings -->
+            <div class="form-section">
+                <div class="section-title">
+                    <i class="fas fa-cogs"></i>
+                    Audio Settings
+                </div>
+                <div class="settings-row">
+                    <div class="setting-group">
+                        <label class="setting-label">Format</label>
+                        <select id="format" name="format" class="setting-select">
+                            <option value="mp3">MP3 (Recommended)</option>
+                            <option value="oggopus">OGG Opus (High Compression)</option>
+                            <option value="lpcm">LPCM (Lossless)</option>
+                        </select>
+                    </div>
+                    <div class="setting-group">
+                        <label class="setting-label">Sample Rate</label>
+                        <select id="sampleRate" name="sampleRate" class="setting-select">
+                            <option value="48000">48 kHz (High Quality)</option>
+                            <option value="16000">16 kHz (Standard)</option>
+                            <option value="8000">8 kHz (Basic)</option>
+                        </select>
+                    </div>
+                    <div class="setting-group" style="display: none;">
+                        <!-- File name is now auto-generated -->
+                        <input type="hidden" id="fileName" name="fileName" value="">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Output Type Selection -->
+            <div class="form-section">
+                <div class="section-title">
+                    <i class="fas fa-file-audio"></i>
+                    Output Options
+                </div>
+                <div class="output-type-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                    <label class="output-option" style="cursor: pointer;">
+                        <input type="radio" name="outputType" value="combined" checked style="display: none;">
+                        <div class="option-card" style="background: var(--hover-bg); border: 2px solid var(--border-color); border-radius: 12px; padding: 1.5rem; text-align: center; transition: all 0.3s ease; position: relative;">
+                            <div class="option-icon" style="font-size: 2rem; margin-bottom: 0.5rem;">
+                                <i class="fas fa-file-audio" style="color: var(--accent-blue);"></i>
+                            </div>
+                            <div class="option-title" style="font-weight: 600; margin-bottom: 0.5rem;">Combined File</div>
+                            <div class="option-desc" style="font-size: 0.875rem; color: var(--text-secondary);">One unified audio file (recommended)</div>
+                        </div>
+                    </label>
+                    
+                    <label class="output-option" style="cursor: pointer;">
+                        <input type="radio" name="outputType" value="separate" style="display: none;">
+                        <div class="option-card" style="background: var(--hover-bg); border: 2px solid var(--border-color); border-radius: 12px; padding: 1.5rem; text-align: center; transition: all 0.3s ease; position: relative;">
+                            <div class="option-icon" style="font-size: 2rem; margin-bottom: 0.5rem;">
+                                <i class="fas fa-copy" style="color: var(--accent-purple);"></i>
+                            </div>
+                            <div class="option-title" style="font-weight: 600; margin-bottom: 0.5rem;">Separate Parts</div>
+                            <div class="option-desc" style="font-size: 0.875rem; color: var(--text-secondary);">Each chunk as separate file + combined</div>
+                        </div>
+                    </label>
+                </div>
+                <div style="margin-top: 1rem; padding: 1rem; background: rgba(102, 126, 234, 0.1); border-radius: 8px; font-size: 0.875rem;">
+                    <strong>💡 Tip:</strong> Combined file is perfect for listening. Separate parts are useful for professional editing and working with individual segments.
+                </div>
+            </div>
+
+            <!-- Status Messages -->
+            <div id="statusMessage" class="status-message"></div>
+
+            <!-- Synthesis Button -->
+            <div class="synthesis-section">
+                <button type="submit" id="synthesisBtn" class="synthesis-btn">
+                    <i class="fas fa-play"></i>
+                    Synthesize Speech
+                </button>
+            </div>
+        </form>
+
+        <!-- Audio Player -->
+        <div id="audioSection" class="audio-section" style="display: none;">
+            <h3 style="margin-bottom: 1rem;">
+                <i class="fas fa-volume-up"></i>
+                Generated Audio
+            </h3>
+            <audio id="audioPlayer" class="audio-player" controls></audio>
+            <div class="audio-info">
+                <span id="audioFileName">filename.mp3</span>
+                <span id="audioFileSize">0 MB</span>
+            </div>
+        </div>
+
+        <!-- File History -->
+        <div class="files-section">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+                <h3 style="margin: 0;">
+                    <i class="fas fa-history"></i>
+                    Generated Files
+                </h3>
+                <div style="display: flex; gap: 0.5rem;">
+                    <button onclick="app.cleanupFiles(7)" class="action-btn" style="background: var(--accent-orange); padding: 0.5rem 1rem; font-size: 0.875rem;">
+                        <i class="fas fa-broom"></i> Удалить старше 7 дней
+                    </button>
+                    <button onclick="app.deleteAllFiles()" class="action-btn" style="background: var(--accent-red); padding: 0.5rem 1rem; font-size: 0.875rem;">
+                        <i class="fas fa-trash"></i> Удалить все
+                    </button>
+                </div>
+            </div>
+            <div id="filesList">
+                <!-- Files will be populated by JavaScript -->
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/premium-app.js"></script>
+</body>
+</html> 

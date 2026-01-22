@@ -1,0 +1,25 @@
+# Закрепленные версии для безопасности
+# Используйте для production после проверки уязвимостей
+
+# Core web framework
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+python-multipart==0.0.6
+
+# HTTP client
+requests==2.32.3
+
+# JWT authentication
+PyJWT==2.10.1
+cryptography==42.0.0
+
+# Audio processing
+pydub==0.25.1
+audioop-lts==0.2.2
+
+# Templates and async
+jinja2==3.1.2
+aiofiles==23.2.1
+
+# Note: Закрепленные версии для production
+# Обновлять только после проверки уязвимостей и тестирования

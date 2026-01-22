@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+audio_files/*.mp3
+audio_files/*.ogg
+audio_files/*.wav
+logs/*.log
+logs/*.log.*
+
+# Secrets - КРИТИЧНО!
+service_account_key.json
+*.key
+*.pem
+
+# Backup files
+*.backup
+*.bak
+*~
+
+# Test coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Distribution
+dist/
+build/
+*.egg-info/
