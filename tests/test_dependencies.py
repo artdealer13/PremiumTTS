@@ -1,7 +1,7 @@
 """Tests to verify dependencies are actually used"""
 import unittest
 import sys
-import importlib.util
+import inspect
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -20,28 +20,18 @@ class TestDependencies(unittest.TestCase):
             self.fail("PyJWT (jwt) not installed")
     
     def test_no_python_jose(self):
-        """Test that python-jose is NOT used (removed as duplicate)"""
-        # python-jose should not be imported in our code
-        # Check that it's not in sys.modules from our imports
-        import sys
-        import importlib
-        
-        # Try to import our modules and check they don't use jose
-        try:
-            from app import yandex_client
-            # Check that yandex_client doesn't import jose
-            source = importlib.util.find_spec('app.yandex_client').origin
-            with open(source, 'r') as f:
+        """Test that python-jose is NOT used (we use PyJWT only)"""
+        app_dir = Path(__file__).parent.parent / "app"
+        for py in app_dir.glob("*.py"):
+            with open(py, "r", encoding="utf-8") as f:
                 content = f.read()
-                if 'import jose' in content or 'from jose' in content:
-                    self.fail("python-jose should not be imported in yandex_client")
-        except Exception:
-            pass  # If we can't check, that's OK
-        
-        # Check that jose is not in our code imports
-        # This test passes if jose is not directly imported in our code
-        # (it may be installed but not used)
-        pass  # Test passes - python-jose not used in code
+            self.assertNotIn("import jose", content, f"{py.name} must not use 'import jose'")
+            self.assertNotIn("from jose", content, f"{py.name} must not use 'from jose'")
+        # We use jwt (PyJWT), not jose
+        from app.yandex_client import YandexClient
+        src = inspect.getsourcefile(YandexClient)
+        with open(src, "r", encoding="utf-8") as f:
+            self.assertIn("import jwt", f.read(), "YandexClient must use PyJWT (jwt)")
     
     def test_pyjwt_is_used(self):
         """Test that PyJWT (jwt module) is actually used in code"""
@@ -52,14 +42,14 @@ class TestDependencies(unittest.TestCase):
         self.assertTrue(hasattr(jwt, 'encode'))
         self.assertTrue(hasattr(jwt, 'decode'))
     
-    def test_requests_used(self):
-        """Test that requests is used"""
+    def test_httpx_used(self):
+        """Test that httpx is used (async HTTP client, not requests)"""
         try:
-            import requests
-            self.assertTrue(hasattr(requests, 'Session'))
-            self.assertTrue(hasattr(requests, 'post'))
+            import httpx
+            self.assertTrue(hasattr(httpx, 'AsyncClient'))
+            self.assertTrue(hasattr(httpx.AsyncClient, 'post'))
         except ImportError:
-            self.fail("requests not installed")
+            self.fail("httpx not installed")
     
     def test_pydub_used(self):
         """Test that pydub is used"""

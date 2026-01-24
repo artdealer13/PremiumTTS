@@ -63,10 +63,18 @@ class Config:
             config_path = self.base_dir.parent / "service_account_key.json"
         
         try:
-            with open(config_path, 'r') as f:
+            with open(config_path, 'r', encoding='utf-8') as f:
                 account = json.load(f)
             logger.info("Service account loaded successfully")
             return account
         except FileNotFoundError:
-            logger.error("service_account_key.json not found!")
-            raise
+            msg = (
+                "service_account_key.json не найден. "
+                "Поместите ключ в корень проекта или в родительскую папку."
+            )
+            logger.error(msg)
+            raise FileNotFoundError(msg) from None
+        except json.JSONDecodeError as e:
+            msg = f"service_account_key.json: неверный JSON ({e})"
+            logger.error(msg)
+            raise ValueError(msg) from e

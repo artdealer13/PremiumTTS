@@ -13,7 +13,8 @@ cryptography>=42.0.0  # TODO: Check for security updates (CRITICAL)
 
 # Audio processing
 pydub>=0.25.1
-audioop-lts>=0.2.2
+# audioop was removed in Python 3.13; use audioop-lts only on 3.13+
+audioop-lts>=0.2.2; python_version >= '3.13'
 
 # Templates
 jinja2>=3.1.2
@@ -23,6 +24,9 @@ jinja2>=3.1.2
 
 # Note: python-dotenv and watchfiles are transitive dependencies from uvicorn[standard]
 # They are not needed directly in production code
+
+# Testing
+pytest>=7.0.0
 
 # SECURITY: Run 'pip-audit' regularly to check for vulnerabilities
 # See VULNERABILITY_CHECK.md for details 

@@ -110,10 +110,10 @@ The application supports automatic language detection for texts containing both 
 ```
 
 ### How it works:
-1. **Enable Mixed Language Mode** - Toggle the switch in the interface
-2. **Automatic Detection** - Text is analyzed for language segments
-3. **Smart Processing** - Each segment is synthesized with appropriate voice
-4. **Seamless Combination** - Results are combined into single audio file
+1. **Enable Mixed Language Mode** — Toggle the switch in the interface.
+2. **Choose two voices** — Select a **Russian** voice and an **English** voice (each grid shows premium options).
+3. **Automatic word-level detection** — Text is split into RU/EN segments; each segment is sent to Yandex with the matching voice and `lang` (`ru-RU` / `en-US`).
+4. **Native accents** — Russian segments use the Russian voice, English segments the English voice. Audio is merged into a single file.
 
 ## 🎵 Audio Formats
 
@@ -140,9 +140,9 @@ The application supports automatic language detection for texts containing both 
 - **8 kHz**: Basic quality (minimum file size)
 
 ### File Naming:
-- **Auto-generated**: `[LANG]_[VOICE]_speech_[TIMESTAMP].[EXT]`
-- **Custom names**: Use the "File Name" field
-- **Mixed language**: Files are prefixed with "MIXED"
+- **Auto-generated**: `[LANG]_[VOICE]_[TIMESTAMP].[EXT]` (e.g. `RU_oksana_20250124_123456.mp3`)
+- **Mixed language**: Files are prefixed with `MIXED_`
+- Duplicate names get `_1`, `_2` suffixes automatically.
 
 ## 🔧 Troubleshooting
 
@@ -271,6 +271,16 @@ PremiumTTS/
 ## 📄 License
 
 This project is for educational and personal use. Yandex SpeechKit usage subject to Yandex Cloud terms of service.
+
+## 📚 Documentation
+
+- **RUN_AND_TEST.md** — How to run the app and tests; what to do if the terminal hangs.
+- **TESTING.md** — Test modules and how to run them.
+- **PROJECT_STATUS.md** — Project readiness and mixed RU/EN accents (honest assessment).
+- **PERFORMANCE.md** — Performance risks, mitigations, and optional improvements.
+- **NEXT_PRIORITIES.md** — What to fix next (critical vs. optional).
+- **CRITICAL_PROBLEMS.md** — Critical issues and their status.
+- **WEAK_POINTS.md** — Known weak points and improvements.
 
 ## 🆘 Support
 

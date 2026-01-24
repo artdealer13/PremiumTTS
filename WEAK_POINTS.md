@@ -17,8 +17,9 @@
 - **Стало**: 
   - Таймаут 10 секунд для IAM токена
   - Таймаут 60 секунд для синтеза
-  - Автоматические retry при временных ошибках (до 3 попыток)
-  - Тесты добавлены: `tests/test_timeouts.py`, `tests/test_yandex_client.py`
+  - Обработка `httpx.TimeoutException` и `RequestError`
+  - Тесты: `tests/test_timeouts.py`, `tests/test_yandex_client.py`
+- **Примечание**: Retry при временных ошибках не реализован (httpx без retry)
 - **Статус**: ✅ Реализовано и протестировано
 
 ## 🟡 Средние проблемы

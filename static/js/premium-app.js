@@ -4,6 +4,7 @@ class PremiumTTSApp {
         this.currentLanguage = 'ru-RU';
         this.selectedVoice = null;
         this.selectedVoiceRu = null;
+        this.selectedVoiceEn = null;
         this.mixedLanguageMode = false;
         this.isProcessing = false;
         this.currentController = null;
@@ -361,8 +362,8 @@ class PremiumTTSApp {
         if (this.mixedLanguageMode) {
             singleSection.style.display = 'none';
             dualSection.style.display = 'block';
-            this.updateMixedVoiceGrid();
-            this.showStatus('🎯 Mixed language mode: один голос читает все с правильным акцентом!', 'success');
+            this.updateDualVoiceGrids();
+            this.showStatus('🇷🇺🇺🇸 Mixed language: выберите голос для русского и для английского — нативные акценты.', 'success');
         } else {
             singleSection.style.display = 'block';
             dualSection.style.display = 'none';
@@ -410,49 +411,43 @@ class PremiumTTSApp {
     
     selectVoiceRu(voiceId) {
         this.selectedVoiceRu = voiceId;
-        
-        // Update UI - check both old dual grid and new mixed grid
-        document.querySelectorAll('#voiceGridRu .voice-card, #voiceGridMixed .voice-card').forEach(card => {
+        document.querySelectorAll('#voiceGridRu .voice-card').forEach(card => {
             card.classList.toggle('selected', card.dataset.voice === voiceId);
         });
     }
     
     selectVoiceEn(voiceId) {
-        // Deprecated - now using single voice for mixed mode
-        // This method is kept for backward compatibility but does nothing
-        this.selectVoiceRu(voiceId);
+        this.selectedVoiceEn = voiceId;
+        document.querySelectorAll('#voiceGridEn .voice-card').forEach(card => {
+            card.classList.toggle('selected', card.dataset.voice === voiceId);
+        });
     }
     
-    updateMixedVoiceGrid() {
-        // KILLER FEATURE: Show premium voices that work best for mixed language
-        // Prefer Russian premium voices as they adapt better to English
-        const gridMixed = document.getElementById('voiceGridMixed');
-        const allVoicesRu = this.voices['ru-RU'];
-        const premiumVoicesRu = allVoicesRu.filter(v => v.premium);
+    updateDualVoiceGrids() {
+        const gridRu = document.getElementById('voiceGridRu');
+        const gridEn = document.getElementById('voiceGridEn');
+        const ru = (this.voices['ru-RU'] || []).filter(v => v.premium);
+        const en = (this.voices['en-US'] || []).filter(v => v.premium);
         
-        if (premiumVoicesRu.length === 0) {
-            gridMixed.innerHTML = '<div style="text-align: center; padding: 2rem; color: var(--text-secondary);">No premium voices available</div>';
-            return;
-        }
-        
-        gridMixed.innerHTML = premiumVoicesRu.map(voice => `
-            <div class="voice-card" data-voice="${voice.id}" onclick="app.selectVoiceRu('${voice.id}')">
-                <div class="voice-avatar" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);">
-                    ⭐
-                </div>
-                <div class="voice-name">${voice.name}</div>
-                <div class="voice-desc">${voice.description}</div>
+        const render = (list, click, color) => list.map(v => `
+            <div class="voice-card" data-voice="${v.id}" onclick="app.${click}('${v.id}')">
+                <div class="voice-avatar" style="background: ${color};">⭐</div>
+                <div class="voice-name">${v.name}</div>
+                <div class="voice-desc">${v.description}</div>
                 <div style="color: var(--accent-purple); font-size: 0.75rem; margin-top: 0.25rem; font-weight: 600;">PREMIUM</div>
-                <div style="color: var(--accent-blue); font-size: 0.7rem; margin-top: 0.5rem; font-style: italic;">
-                    🌐 Читает русский и английский с правильным акцентом
-                </div>
             </div>
         `).join('');
         
-        // Select default premium voice
-        if (!this.selectedVoiceRu || !premiumVoicesRu.find(v => v.id === this.selectedVoiceRu)) {
-            const premiumRu = premiumVoicesRu.find(v => v.id === 'oksana') || premiumVoicesRu[0];
-            this.selectVoiceRu(premiumRu ? premiumRu.id : premiumVoicesRu[0].id);
+        gridRu.innerHTML = ru.length ? render(ru, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет премиум-голосов</div>';
+        gridEn.innerHTML = en.length ? render(en, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">No premium voices</div>';
+        
+        if (ru.length && (!this.selectedVoiceRu || !ru.find(v => v.id === this.selectedVoiceRu))) {
+            const def = ru.find(v => v.id === 'oksana') || ru[0];
+            this.selectVoiceRu(def.id);
+        }
+        if (en.length && (!this.selectedVoiceEn || !en.find(v => v.id === this.selectedVoiceEn))) {
+            const def = en.find(v => v.id === 'amira') || en[0];
+            this.selectVoiceEn(def.id);
         }
     }
     
@@ -584,8 +579,8 @@ class PremiumTTSApp {
             this.showStatus('Please select a voice', 'error');
             return;
         }
-        if (this.mixedLanguageMode && !this.selectedVoiceRu) {
-            this.showStatus('Пожалуйста, выберите голос для смешанного режима', 'error');
+        if (this.mixedLanguageMode && (!this.selectedVoiceRu || !this.selectedVoiceEn)) {
+            this.showStatus('Выберите голос для русского и для английского', 'error');
             return;
         }
         
@@ -601,15 +596,14 @@ class PremiumTTSApp {
         try {
             const formData = new FormData();
             formData.append('text', text);
-            // KILLER FEATURE: For mixed language, use ONE voice for all segments
             if (this.mixedLanguageMode) {
-                if (!this.selectedVoiceRu) {
-                    this.showStatus('Пожалуйста, выберите голос для смешанного режима', 'error');
+                if (!this.selectedVoiceRu || !this.selectedVoiceEn) {
+                    this.showStatus('Выберите голос для русского и для английского', 'error');
                     return;
                 }
                 formData.append('voice', this.selectedVoiceRu);
-                formData.append('voiceRu', this.selectedVoiceRu); // One voice for all
-                formData.append('voiceEn', this.selectedVoiceRu); // Same voice, different language param
+                formData.append('voiceRu', this.selectedVoiceRu);
+                formData.append('voiceEn', this.selectedVoiceEn);
             } else {
                 if (!this.selectedVoice) {
                     this.showStatus('Please select a voice', 'error');

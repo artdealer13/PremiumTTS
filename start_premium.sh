@@ -1,50 +1,45 @@
 #!/bin/bash
+# MAgNOlia TTS — запуск приложения
 
-# MAgNOlia TTS Startup Script
-# This script starts the MAgNOlia TTS service
+set -e
+cd "$(dirname "$0")"
 
-echo "🎙️ MAgNOlia TTS v2.0.0"
-echo "================================"
-echo "🌟 Powered by Maksim Novihin"
+# Ищем venv: .venv (в проекте) -> venv -> ../venv
+if [ -d ".venv" ]; then
+    VENV=".venv"
+elif [ -d "venv" ]; then
+    VENV="venv"
+elif [ -d "../venv" ]; then
+    VENV="../venv"
+else
+    echo "Virtual environment not found. Creating .venv..."
+    python3 -m venv .venv
+    VENV=".venv"
+fi
 
-# Check if we're in the right directory
+PY="$VENV/bin/python"
+PIP="$VENV/bin/pip"
+
+echo "MAgNOlia TTS v2.0.0"
+echo "=================="
+echo "Activating venv: $VENV"
+source "$VENV/bin/activate"
+
 if [ ! -f "app/tts_service.py" ]; then
-    echo "❌ Error: tts_service.py not found"
-    echo "Please run this script from the PremiumTTS directory"
+    echo "Error: run this script from the PremiumTTS directory"
     exit 1
 fi
 
-# Check if virtual environment exists
-if [ ! -d "../venv" ]; then
-    echo "⚠️  Virtual environment not found. Creating one..."
-    python3 -m venv ../venv
-    echo "✅ Virtual environment created"
-fi
+echo "Installing requirements..."
+"$PIP" install -q -r config/requirements.txt
 
-# Activate virtual environment
-echo "🔧 Activating virtual environment..."
-source ../venv/bin/activate
-
-# Install requirements
-echo "📦 Installing requirements..."
-pip install -r config/requirements.txt
-
-# Copy service account key if it exists in parent directory
 if [ -f "../service_account_key.json" ] && [ ! -f "service_account_key.json" ]; then
-    echo "🔑 Copying service account key..."
-    cp ../service_account_key.json ./
+    cp "../service_account_key.json" ./
 fi
 
-# Start the service
-echo "🚀 Starting MAgNOlia TTS..."
-echo "🌐 The application will be available at: http://127.0.0.1:8084"
-echo "📱 Your browser should open automatically"
-echo ""
-echo "Press Ctrl+C to stop the service"
+echo "Starting at http://127.0.0.1:8084"
+echo "Stop with Ctrl+C"
 echo ""
 
-# Open browser after a delay
-(sleep 3 && open "http://127.0.0.1:8084") &
-
-# Start the Python service
-python3 run_app.py 
+(sleep 3 && open "http://127.0.0.1:8084" 2>/dev/null) &
+"$PY" run_app.py

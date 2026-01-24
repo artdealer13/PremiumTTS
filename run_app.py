@@ -20,31 +20,31 @@ def open_browser():
 
 def main():
     """Main application launcher"""
-    print("🎙️ MAgNOlia TTS v2.0.0")
-    print("================================")
-    print("🌟 Powered by Maksim Novihin")
-    print("Starting MAgNOlia TTS...")
-    print("🌐 The application will be available at: http://127.0.0.1:8084")
-    print("📱 Your browser should open automatically")
-    print("")
-    print("Press Ctrl+C to stop the service")
-    print("")
-    
-    # Start browser in a separate thread
-    browser_thread = threading.Thread(target=open_browser)
-    browser_thread.daemon = True
-    browser_thread.start()
-    
-    # Import and run the service
     try:
         from app.tts_service import service
-        service.run(host="127.0.0.1", port=8084, reload=False)
     except ImportError as e:
-        print(f"Error importing service: {e}")
-        print("Make sure you're running from the PremiumTTS directory")
+        print(f"Import error: {e}")
+        print("Fix: ./start_premium.sh  OR:  source .venv/bin/activate && pip install -r config/requirements.txt")
         sys.exit(1)
+    except FileNotFoundError as e:
+        print(f"Config error: {e}")
+        print("Add service_account_key.json to the project root (or parent folder).")
+        sys.exit(1)
+    except ValueError as e:
+        if "service_account_key" in str(e):
+            print(f"Config error: {e}")
+            print("Fix the JSON in service_account_key.json.")
+            sys.exit(1)
+        raise
+
+    print("MAgNOlia TTS v2.0.0 | http://127.0.0.1:8084 | Ctrl+C to stop")
+    browser_thread = threading.Thread(target=open_browser, daemon=True)
+    browser_thread.start()
+
+    try:
+        service.run(host="127.0.0.1", port=8084, reload=False)
     except KeyboardInterrupt:
-        print("\n👋 MAgNOlia TTS stopped")
+        print("\nStopped.")
         sys.exit(0)
 
 if __name__ == "__main__":

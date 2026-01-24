@@ -8,11 +8,20 @@ logger = logging.getLogger(__name__)
 class LanguageDetector:
     """Detects language segments in mixed text"""
     
-    # Common English words for better detection
+    # Common English words and frequent loanwords for robust detection
     COMMON_ENGLISH_WORDS = {
-        'my', 'is', 'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 
-        'be', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'can', 
-        'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'am', 'are', 'was', 'were'
+        'my', 'is', 'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as',
+        'be', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'can', 'must',
+        'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'am', 'are', 'was', 'were',
+        'not', 'no', 'yes', 'so', 'if', 'all', 'any', 'each', 'every', 'both', 'some', 'such', 'than', 'too', 'very',
+        'when', 'what', 'who', 'which', 'where', 'why', 'how', 'here', 'there', 'then', 'now', 'just', 'also', 'only',
+        'get', 'got', 'make', 'made', 'take', 'took', 'come', 'came', 'see', 'saw', 'know', 'knew', 'think', 'thought',
+        'want', 'need', 'like', 'love', 'work', 'play', 'go', 'went', 'say', 'said', 'tell', 'told', 'find', 'found',
+        'new', 'old', 'good', 'great', 'high', 'small', 'large', 'long', 'big', 'right', 'real', 'best', 'first', 'last',
+        'day', 'way', 'time', 'year', 'thing', 'life', 'world', 'man', 'people', 'child', 'part', 'number', 'fact',
+        'hello', 'hi', 'ok', 'okay', 'hey', 'thanks', 'please', 'sorry', 'yes', 'yeah', 'no', 'well',
+        'english', 'language', 'text', 'file', 'code', 'app', 'web', 'online', 'download', 'login', 'email', 'link',
+        'team', 'project', 'data', 'api', 'ai', 'ml', 'it', 'pc', 'ceo', 'hr', 'qa', 'ux', 'ui',
     }
     
     CYRILLIC_PATTERN = r'[а-яёА-ЯЁ]'
@@ -80,17 +89,18 @@ class LanguageDetector:
             return current_language or 'ru-RU'
     
     def _merge_segments(self, segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Merge small segments with adjacent ones"""
+        """Merge tiny segments with same-language neighbors; avoid choppy single-word flips."""
         merged = []
         for segment in segments:
-            if len(segment['text'].strip()) < 3 and merged:
-                merged[-1]['text'] += ' ' + segment['text']
-            elif merged and merged[-1]['language'] == segment['language']:
-                merged[-1]['text'] += ' ' + segment['text']
+            text = segment["text"].strip()
+            if not text:
+                continue
+            if merged and merged[-1]["language"] == segment["language"]:
+                merged[-1]["text"] += " " + segment["text"]
+            elif len(text) <= 2 and merged:
+                merged[-1]["text"] += " " + segment["text"]
             else:
                 merged.append(segment)
-        
         if len(merged) > 1:
             logger.info(f"Detected {len(merged)} language segments")
-        
         return merged

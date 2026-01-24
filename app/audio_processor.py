@@ -51,7 +51,7 @@ class AudioProcessor:
         """Combine multiple audio chunks into one"""
         logger.info(f"Combining {len(audio_chunks)} audio chunks...")
         
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         
         # Process all chunks in parallel
         tasks = [

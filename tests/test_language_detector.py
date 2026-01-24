@@ -59,5 +59,12 @@ class TestLanguageDetector(unittest.TestCase):
         segments = self.detector.detect_segments(text)
         self.assertEqual(segments[0]['language'], 'en-US')
 
+    def test_english_loanwords(self):
+        """Test tech/common loanwords: english, team, api"""
+        text = "We use the english language and team API."
+        segments = self.detector.detect_segments(text)
+        languages = [s['language'] for s in segments]
+        self.assertIn('en-US', languages)
+
 if __name__ == '__main__':
     unittest.main()

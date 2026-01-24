@@ -88,16 +88,14 @@ class TTSService:
             primaryLanguage: str = Form("ru-RU"),
             outputType: str = Form("combined"),
             voiceRu: Optional[str] = Form(None),
-            voiceEn: Optional[str] = Form(None)  # Deprecated - not used anymore
+            voiceEn: Optional[str] = Form(None)
         ):
-            """Synthesize text to speech with smart mixed language support"""
+            """Synthesize text to speech with mixed language support (pro: two voices for native accents)"""
             try:
-                # KILLER FEATURE: Use ONE voice for mixed language
-                # The voice will adapt to read both languages with proper accent
-                voice_ru = voiceRu or voice  # Primary voice for mixed mode
-                voice_en = voice_ru  # Use same voice for English segments
-                
-                logger.info(f"Synthesis request: lang={language}, voice={voice}, voice_ru={voice_ru}, format={format}")
+                voice_ru = voiceRu or voice
+                # Mixed mode: use two voices (RU + EN) for native accents, or fallback to one
+                voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
+                logger.info(f"Synthesis request: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, format={format}")
                 
                 return await self._process_synthesis(
                     text=text,
@@ -246,7 +244,9 @@ class TTSService:
         # Validate voice
         if language == "mixed":
             if not voice_ru:
-                raise HTTPException(status_code=400, detail="Voice for Russian is required in mixed mode")
+                raise HTTPException(status_code=400, detail="Голос для русского обязателен в режиме микс.")
+            if not voice_en:
+                voice_en = voice_ru
         else:
             if not voice:
                 raise HTTPException(status_code=400, detail="Voice is required")
@@ -267,6 +267,11 @@ class TTSService:
         # Detect language segments
         if language == "mixed":
             segments = self.language_detector.detect_segments(text)
+            if len(segments) > 100:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Слишком много переключений языков (лимит 100 сегментов). Упростите текст или сократите микс."
+                )
             ru_count = sum(1 for s in segments if s['language'] == 'ru-RU')
             en_count = sum(1 for s in segments if s['language'] == 'en-US')
             logger.info(f"Detected {len(segments)} segments: {ru_count} RU, {en_count} EN")
@@ -327,10 +332,11 @@ class TTSService:
         output_path.write_bytes(final_audio)
         logger.info(f"Saved audio file: {output_filename} ({len(final_audio) / 1024 / 1024:.1f} MB)")
         
+        media_type = "audio/mpeg" if format == "mp3" else ("audio/wav" if format == "lpcm" else "audio/ogg")
         return FileResponse(
             path=str(output_path),
             filename=output_filename,
-            media_type="audio/mpeg" if format == "mp3" else "audio/ogg"
+            media_type=media_type
         )
     
     async def _synthesize_segments(
@@ -355,17 +361,11 @@ class TTSService:
             
             tasks = []
             for seg in batch_segments:
-                # KILLER FEATURE: Use ONE voice for all segments, but with correct language parameter
-                # This allows one voice to read both languages with proper accent
                 if language == "mixed":
-                    # Use primary voice (voice_ru) for all segments, but specify correct language
-                    # Yandex will adapt the voice to read with proper accent for that language
-                    seg_voice = voice_ru  # Use Russian voice for everything
+                    # Pro: use RU voice for ru-RU segments, EN voice for en-US — native accents
+                    seg_voice = voice_ru if seg["language"] == "ru-RU" else voice_en
                 else:
                     seg_voice = voice
-                
-                # For mixed mode: use one voice but with correct language parameter
-                # This creates natural transitions while maintaining proper pronunciation
                 actual_voice = seg_voice
                 
                 # Synthesize - FULLY ASYNC (no executor needed!)

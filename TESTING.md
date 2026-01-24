@@ -3,41 +3,35 @@
 ## Запуск тестов
 
 ```bash
-# Активировать виртуальное окружение
-source venv/bin/activate
+# Через скрипт (рекомендуется, использует venv)
+./run_and_test.sh
 
-# Запустить все тесты
-python3 -m unittest discover tests -v
-
-# Или отдельные модули
-python3 -m unittest tests.test_language_detector -v
-python3 -m unittest tests.test_voice_manager -v
-python3 -m unittest tests.test_text_processor -v
+# Или вручную
+source .venv/bin/activate   # или venv / ../venv
+pip install -r config/requirements.txt
+python -m pytest tests/ -v --tb=short
 ```
 
-## Покрытие тестами
+Через unittest:
+```bash
+python -m unittest discover tests -v
+```
 
-### Модули с тестами:
+## Модули с тестами
 
-1. **language_detector.py** - 7 тестов
-   - Определение чистого русского текста
-   - Определение чистого английского текста
-   - Смешанный текст (простой и сложный)
-   - Распространенные английские слова
-   - Короткие английские слова
+| Файл | Описание |
+|------|----------|
+| **test_dependencies** | PyJWT (не jose), httpx, pydub, FastAPI; `test_no_python_jose` — сканирование `app/*.py`, проверка `jwt` |
+| **test_yandex_client** | Кэш токена, таймауты, httpx; async-тесты с моками: timeout, empty, 5xx, успешный синтез |
+| **test_api** | **API с моками**: GET `/`, `/voices`, `/files`; POST `/synthesize_premium` (в т.ч. mixed); DELETE cleanup/all; валидация; лимит 100 сегментов в mixed (400) |
+| **test_mixed_language** | **Качество микса RU/EN**: границы сегментов, нет ложных языков, склейка соседних |
+| **test_language_detector** | RU/EN, микс, типичные слова, заимствования |
+| **test_voice_manager** | Голоса, структура |
+| **test_text_processor** | Разбивка текста |
+| **test_timeouts** | httpx-таймауты, `TimeoutException` |
+| **test_logging** | Файловое логирование, ротация |
 
-2. **voice_manager.py** - 5 тестов
-   - Получение русского голоса
-   - Получение английского голоса
-   - Голоса по умолчанию
-   - Структура определений голосов
+## Важно
 
-3. **text_processor.py** - 4 теста
-   - Короткий текст не разбивается
-   - Длинный текст разбивается
-   - Разбивка по параграфам
-   - Сохранение содержимого
-
-## Результаты
-
-Все тесты проходят успешно: ✅ 15/15
+- **test_api** мокает `Config._load_service_account` и `YandexClient` — реальный `service_account_key.json` не нужен, Yandex API не вызывается.
+- Async-тесты в **test_yandex_client** выполняются через `asyncio.run()` + `AsyncMock`.

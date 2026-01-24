@@ -18,7 +18,6 @@ class YandexClient:
         self._iam_token = None
         self._token_expires = 0
         
-        # Setup async HTTP client with retry strategy
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=10.0),
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
