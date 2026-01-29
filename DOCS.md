@@ -4,6 +4,21 @@
 
 ---
 
+## Архитектура (как швейцарские часы)
+
+**Разделение ответственности:**
+- **tts_service.py** — тонкий HTTP-слой: маршруты, Form, вызов конвейера, маппинг исключений в HTTP.
+- **synthesis.py** — конвейер синтеза: валидация → сегменты → синтез → склейка → сохранение. Без HTTP.
+- **exceptions.py** — типизированные исключения (ValidationError, YandexAuthError, SynthesisError). Без разбора строк.
+- **constants.py** — лимиты, допустимые форматы/частоты. Один источник правды.
+- **database.py**, **voice_manager.py**, **yandex_client.py**, **audio_processor.py**, **language_detector.py**, **text_processor.py** — узкие модули с одной задачей.
+
+**Поток:** Form → tts_service → pipeline.run() → (path, filename) или исключение → HTTP-ответ.
+
+**Отладка:** баг в синтезе → смотреть synthesis.py; баг в HTTP/валидации → tts_service.py; баг в Yandex → yandex_client.py.
+
+---
+
 ## Статус
 
 - **Запуск:** `./start_premium.sh` или `./run_and_test.sh`; приложение на http://127.0.0.1:8084.

@@ -194,14 +194,17 @@ python3 setup_macos.py
 ```
 PremiumTTS/
 ├── app/
-│   ├── tts_service.py            # Main FastAPI application
-│   ├── config.py                  # Configuration
-│   ├── database.py                # SQLite: history, stats (session)
-│   ├── language_detector.py       # Language detection (for mixed)
-│   ├── voice_manager.py           # Voice management
-│   ├── yandex_client.py           # Yandex API client
-│   ├── audio_processor.py         # Audio processing
-│   └── text_processor.py          # Text processing
+│   ├── tts_service.py            # HTTP-слой: маршруты, вызов конвейера
+│   ├── synthesis.py               # Конвейер синтеза (чистая логика)
+│   ├── exceptions.py              # Типизированные исключения
+│   ├── constants.py               # Лимиты, допустимые значения
+│   ├── config.py                  # Конфигурация
+│   ├── database.py                # SQLite: история, статистика
+│   ├── language_detector.py       # Детекция языков (mixed)
+│   ├── voice_manager.py           # Голоса
+│   ├── yandex_client.py           # Yandex API
+│   ├── audio_processor.py         # Склейка аудио
+│   └── text_processor.py          # Разбивка текста
 ├── templates/
 │   └── premium_index.html         # Web interface
 ├── static/js/
