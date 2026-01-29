@@ -4,6 +4,7 @@ TTS Service — тонкий HTTP-слой.
 Вся бизнес-логика — в app.synthesis.SynthesisPipeline.
 """
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 import time
 import uuid
@@ -57,10 +58,18 @@ class TTSService:
             folder_id=self.config.service_account.get("folder_id", "") or "",
         )
 
+        yandex_client = self.yandex_client
+
+        @asynccontextmanager
+        async def lifespan(app):
+            yield
+            await yandex_client.close()
+
         self.app = FastAPI(
             title="MAgNOlia TTS",
             version="2.0.0",
             description="Professional multilingual TTS",
+            lifespan=lifespan,
         )
         self._setup_app()
 
@@ -75,10 +84,6 @@ class TTSService:
         self.app.mount("/static", StaticFiles(directory=str(self.config.static_dir)), name="static")
         self.app.mount("/audio", StaticFiles(directory=str(self.config.audio_dir)), name="audio")
         self._setup_routes()
-
-        @self.app.on_event("shutdown")
-        async def shutdown():
-            await self.yandex_client.close()
 
     def _setup_routes(self):
         @self.app.get("/", response_class=HTMLResponse)

@@ -31,16 +31,21 @@ def _mock_yandex_client():
 
 
 @patch("app.config.Config._load_service_account", return_value=FAKE_SA)
-@patch("app.tts_service.YandexClient", side_effect=lambda _: _mock_yandex_client())
+@patch("app.tts_service.YandexClient", side_effect=lambda cfg: _mock_yandex_client())
 def _get_app(*args, **kwargs):
+    """Приложение с замоканными Config._load_service_account и YandexClient."""
     from app.tts_service import app
     return app
 
 
 def _client():
-    from fastapi.testclient import TestClient
+    """HTTP client для тестов. Используем httpx+ASGITransport (совместимо с httpx 0.27+)."""
+    import httpx
     app = _get_app()
-    return TestClient(app)
+    return httpx.Client(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    )
 
 
 class TestAPI(unittest.TestCase):
@@ -50,13 +55,19 @@ class TestAPI(unittest.TestCase):
     def setUpClass(cls):
         cls.client = _client()
 
+    @classmethod
+    def tearDownClass(cls):
+        if hasattr(cls, "client") and cls.client:
+            cls.client.close()
+
     def setUp(self):
         SYNTHESIZE_CALLS.clear()
 
     def test_get_root(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("text/html", r.headers.get("content-type", ""))
+        ct = r.headers.get("content-type", "")
+        self.assertTrue("text/html" in ct or "text/html" in str(ct))
         self.assertIn("MAgNOlia", r.text or "")
 
     def test_get_voices(self):
@@ -85,7 +96,8 @@ class TestAPI(unittest.TestCase):
             },
         )
         self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")
-        self.assertIn("audio/", r.headers.get("content-type", ""))
+        ct = r.headers.get("content-type", "")
+        self.assertTrue("audio" in (ct or "").lower(), f"Expected audio content-type, got {ct}")
         self.assertGreater(len(r.content), 0)
 
     def test_post_synthesize_mixed_two_voices_mocked(self):
@@ -102,7 +114,8 @@ class TestAPI(unittest.TestCase):
             },
         )
         self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")
-        self.assertIn("audio/", r.headers.get("content-type", ""))
+        ct = r.headers.get("content-type", "")
+        self.assertTrue("audio" in (ct or "").lower(), f"Expected audio content-type, got {ct}")
         self.assertGreater(len(r.content), 0)
 
     def test_post_mixed_voice_en_restricted_to_john_lea(self):
@@ -181,3 +194,17 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         data = r.json()
         self.assertEqual(data.get("status"), "success")
+
+    def test_get_api_history_without_cookie(self):
+        """Без cookie — пустой список."""
+        r = self.client.get("/api/history")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data.get("files"), [])
+
+    def test_get_api_stats_without_cookie(self):
+        """Без cookie — пустая статистика."""
+        r = self.client.get("/api/stats")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data.get("stats"), {})
