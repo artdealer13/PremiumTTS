@@ -889,12 +889,34 @@
             </div>
         </div>
 
-        <!-- File History -->
+        <!-- User Stats (from DB by session) -->
+        <div class="files-section" style="margin-bottom: 1.5rem;">
+            <h3 style="margin-bottom: 1rem;">
+                <i class="fas fa-chart-bar"></i>
+                Моя статистика (этот браузер)
+            </h3>
+            <div id="userStats" class="stats-block">
+                <!-- Loaded by /api/stats -->
+            </div>
+        </div>
+
+        <!-- My History (from DB by session) -->
+        <div class="files-section" style="margin-bottom: 1.5rem;">
+            <h3 style="margin-bottom: 1rem;">
+                <i class="fas fa-folder-open"></i>
+                Моя история синтезов (этот браузер)
+            </h3>
+            <div id="myHistoryList">
+                <!-- Loaded by /api/history -->
+            </div>
+        </div>
+
+        <!-- File History (all files on server) -->
         <div class="files-section">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
                 <h3 style="margin: 0;">
                     <i class="fas fa-history"></i>
-                    Generated Files
+                    Все файлы на сервере
                 </h3>
                 <div style="display: flex; gap: 0.5rem;">
                     <button onclick="app.cleanupFiles(7)" class="action-btn" style="background: var(--accent-orange); padding: 0.5rem 1rem; font-size: 0.875rem;">

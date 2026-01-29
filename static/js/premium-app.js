@@ -172,20 +172,20 @@ class PremiumTTSApp {
                 {
                     id: 'john',
                     name: 'John',
-                    category: 'Standard',
+                    category: 'Premium',
                     gender: 'male',
                     description: 'Classic American male voice',
                     emoji: '👨',
-                    premium: false
+                    premium: true
                 },
                 {
                     id: 'lea',
                     name: 'Lea',
-                    category: 'Standard',
+                    category: 'Premium',
                     gender: 'female',
                     description: 'Professional female voice',
                     emoji: '👩',
-                    premium: false
+                    premium: true
                 },
                 {
                     id: 'brian',
@@ -206,85 +206,22 @@ class PremiumTTSApp {
                     premium: false
                 },
                 {
-                    id: 'amira',
-                    name: 'Amira',
-                    category: 'Premium',
-                    gender: 'female',
-                    description: 'Premium American female voice',
-                    emoji: '⭐',
-                    premium: true
-                },
-                {
-                    id: 'madirus',
-                    name: 'Madirus',
-                    category: 'Premium',
-                    gender: 'male',
-                    description: 'Premium expressive male voice',
-                    emoji: '⭐',
-                    premium: true
-                },
-                {
-                    id: 'nick',
-                    name: 'Nick',
-                    category: 'Premium',
-                    gender: 'male',
-                    description: 'Premium dynamic male voice',
-                    emoji: '⭐',
-                    premium: true
-                },
-                {
-                    id: 'madi',
-                    name: 'Madi',
-                    category: 'Premium',
-                    gender: 'female',
-                    description: 'Premium conversational female voice',
-                    emoji: '⭐',
-                    premium: true
-                },
-                {
-                    id: 'alyss',
-                    name: 'Alyss',
-                    category: 'Premium',
-                    gender: 'female',
-                    description: 'Premium sophisticated female voice',
-                    emoji: '⭐',
-                    premium: true
-                },
-                {
-                    id: 'davis',
-                    name: 'Davis',
-                    category: 'Premium',
-                    gender: 'male',
-                    description: 'Premium authoritative male voice',
-                    emoji: '⭐',
-                    premium: true
-                },
-                {
                     id: 'jordan',
                     name: 'Jordan',
-                    category: 'Premium',
+                    category: 'Standard',
                     gender: 'unisex',
                     description: 'Premium versatile voice',
                     emoji: '⭐',
-                    premium: true
-                },
-                {
-                    id: 'jordan',
-                    name: 'Jordan',
-                    category: 'Premium',
-                    gender: 'unisex',
-                    description: 'Premium versatile voice',
-                    emoji: '⭐',
-                    premium: true
+                    premium: false
                 },
                 {
                     id: 'marina',
                     name: 'Marina',
-                    category: 'Premium',
+                    category: 'Standard',
                     gender: 'female',
                     description: 'Premium elegant female voice',
                     emoji: '⭐',
-                    premium: true
+                    premium: false
                 }
             ]
         };
@@ -296,6 +233,8 @@ class PremiumTTSApp {
         this.setupEventListeners();
         this.updateVoiceGrid();
         this.loadFileHistory();
+        this.loadMyHistory();
+        this.loadUserStats();
         this.setupCharCounter();
     }
     
@@ -446,7 +385,7 @@ class PremiumTTSApp {
             this.selectVoiceRu(def.id);
         }
         if (en.length && (!this.selectedVoiceEn || !en.find(v => v.id === this.selectedVoiceEn))) {
-            const def = en.find(v => v.id === 'amira') || en[0];
+            const def = en.find(v => v.id === 'john') || en[0];
             this.selectVoiceEn(def.id);
         }
     }
@@ -683,8 +622,12 @@ class PremiumTTSApp {
             
             this.showStatus(successMessage, 'success');
             
-            // Refresh file history
-            setTimeout(() => this.loadFileHistory(), 1000);
+            // Refresh file history, my history (DB), and stats
+            setTimeout(() => {
+                this.loadFileHistory();
+                this.loadMyHistory();
+                this.loadUserStats();
+            }, 1000);
             
         } catch (error) {
             if (error.name === 'AbortError') {
@@ -965,6 +908,121 @@ class PremiumTTSApp {
             
         } catch (error) {
             console.error('Error loading file history:', error);
+        }
+    }
+
+    async loadMyHistory() {
+        try {
+            const response = await fetch('/api/history', { credentials: 'include' });
+            const data = await response.json();
+            const files = data.files || [];
+            const el = document.getElementById('myHistoryList');
+            if (files.length === 0) {
+                el.innerHTML = `
+                    <div style="text-align: center; color: var(--text-secondary); padding: 1.5rem;">
+                        <i class="fas fa-folder-open" style="font-size: 1.5rem; opacity: 0.5;"></i>
+                        <p style="margin-top: 0.5rem;">История по этой сессии пуста. Выполните синтез — запись появится здесь.</p>
+                    </div>
+                `;
+                return;
+            }
+            const formatSize = (bytes) => bytes ? (bytes / 1024).toFixed(1) + ' KB' : '—';
+            const formatDate = (ts) => {
+                if (!ts) return '—';
+                try {
+                    const d = new Date(ts);
+                    return isNaN(d.getTime()) ? ts : d.toLocaleString('ru-RU');
+                } catch (_) { return ts; }
+            };
+            el.innerHTML = files.map(f => `
+                <div class="file-item" style="margin-bottom: 0.75rem;">
+                    <div class="file-info">
+                        <div class="file-icon"><i class="fas fa-file-audio"></i></div>
+                        <div class="file-details">
+                            <h4 style="font-size: 0.95rem;">${(f.filename || '').replace(/</g, '&lt;')}</h4>
+                            <div class="file-meta">${formatSize(f.file_size)} • ${f.voice || ''} • ${f.language || ''} • ${formatDate(f.created_at)}</div>
+                            ${f.text_preview ? `<div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">${(f.text_preview + '').substring(0, 60).replace(/</g, '&lt;')}…</div>` : ''}
+                        </div>
+                    </div>
+                    <div class="file-actions">
+                        <button class="action-btn play-btn" onclick="app.playFile('${(f.filename || '').replace(/'/g, "\\'")}')"><i class="fas fa-play"></i> Play</button>
+                        <a href="/audio/${(f.filename || '').replace(/"/g, '&quot;')}" download class="action-btn download-btn"><i class="fas fa-download"></i> Download</a>
+                    </div>
+                </div>
+            `).join('');
+        } catch (error) {
+            console.error('Error loading my history:', error);
+            document.getElementById('myHistoryList').innerHTML = `
+                <div style="text-align: center; color: var(--text-secondary); padding: 1rem;">Не удалось загрузить историю.</div>
+            `;
+        }
+    }
+
+    async loadUserStats() {
+        try {
+            const response = await fetch('/api/stats', { credentials: 'include' });
+            const data = await response.json();
+            const stats = data.stats || {};
+            const el = document.getElementById('userStats');
+            if (!stats.total_syntheses && !stats.successful && !stats.failed) {
+                el.innerHTML = `
+                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem;">
+                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                            <div style="font-size: 1.5rem; font-weight: 600;">0</div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Синтезов</div>
+                        </div>
+                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                            <div style="font-size: 1.5rem; font-weight: 600; color: var(--success);">0</div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Успешно</div>
+                        </div>
+                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                            <div style="font-size: 1.5rem; font-weight: 600; color: var(--danger);">0</div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Ошибок</div>
+                        </div>
+                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                            <div style="font-size: 1.5rem; font-weight: 600;">—</div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Ср. время (мс)</div>
+                        </div>
+                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                            <div style="font-size: 1.5rem; font-weight: 600;">0</div>
+                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Символов</div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+            const total = stats.total_syntheses || 0;
+            const ok = stats.successful || 0;
+            const fail = stats.failed || 0;
+            const avgMs = stats.avg_time_ms != null ? stats.avg_time_ms : 0;
+            const chars = stats.total_characters || 0;
+            el.innerHTML = `
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem;">
+                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 600;">${total}</div>
+                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Синтезов</div>
+                    </div>
+                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 600; color: var(--success);">${ok}</div>
+                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Успешно</div>
+                    </div>
+                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 600; color: var(--danger);">${fail}</div>
+                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Ошибок</div>
+                    </div>
+                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 600;">${avgMs}</div>
+                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Ср. время (мс)</div>
+                    </div>
+                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 600;">${chars}</div>
+                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Символов</div>
+                    </div>
+                </div>
+            `;
+        } catch (error) {
+            console.error('Error loading user stats:', error);
+            document.getElementById('userStats').innerHTML = `<div style="color: var(--text-secondary);">Не удалось загрузить статистику.</div>`;
         }
     }
     

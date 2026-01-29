@@ -26,6 +26,7 @@ audio_files/*.ogg
 audio_files/*.wav
 logs/*.log
 logs/*.log.*
+tts_database.db
 
 # Secrets - КРИТИЧНО!
 service_account_key.json

@@ -2,16 +2,26 @@
 import asyncio
 import logging
 import re
+import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
-from fastapi import FastAPI, HTTPException, Form, Query
+from fastapi import FastAPI, HTTPException, Form, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import Config
+from .database import (
+    init_database,
+    get_or_create_user,
+    save_audio_file,
+    log_synthesis,
+    get_user_files,
+    get_user_stats,
+)
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
 from .yandex_client import YandexClient
@@ -26,13 +36,12 @@ class TTSService:
     def __init__(self):
         self.base_dir = Path(__file__).parent.parent
         self.config = Config(self.base_dir)
-        
+        init_database()
         # Initialize components
         self.language_detector = LanguageDetector()
         self.voice_manager = VoiceManager()
         self.yandex_client = YandexClient(self.config.service_account)
         self.audio_processor = AudioProcessor()
-        
         # Setup FastAPI
         self.app = FastAPI(
             title="MAgNOlia TTS",
@@ -79,6 +88,7 @@ class TTSService:
         
         @self.app.post("/synthesize_premium")
         async def synthesize(
+            request: Request,
             text: str = Form(...),
             voice: str = Form("oksana"),  # Default to premium voice
             format: str = Form("mp3"),
@@ -91,13 +101,17 @@ class TTSService:
             voiceEn: Optional[str] = Form(None)
         ):
             """Synthesize text to speech with mixed language support (pro: two voices for native accents)"""
+            loop = asyncio.get_running_loop()
+            session_id = request.cookies.get("session_id") or str(uuid.uuid4())
+            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            start_time = time.time()
             try:
                 voice_ru = voiceRu or voice
                 # Mixed mode: use two voices (RU + EN) for native accents, or fallback to one
                 voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
                 logger.info(f"Synthesis request: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, format={format}")
                 
-                return await self._process_synthesis(
+                resp = await self._process_synthesis(
                     text=text,
                     voice=voice,
                     format=format,
@@ -108,12 +122,48 @@ class TTSService:
                     voice_en=voice_en,
                     output_type=outputType
                 )
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                file_size = Path(resp.path).stat().st_size
+                await loop.run_in_executor(
+                    None,
+                    lambda: save_audio_file(
+                        user_id=user_id,
+                        filename=resp.filename,
+                        text_preview=text,
+                        voice=voice,
+                        language=language,
+                        format=format,
+                        file_size=file_size,
+                    ),
+                )
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="success",
+                    ),
+                )
+                resp.set_cookie("session_id", session_id, max_age=31536000)
+                return resp
             except HTTPException:
-                # Re-raise HTTP exceptions as-is
+                # Re-raise HTTP exceptions as-is (validation, API errors — не логируем как синтез)
                 raise
             except Exception as e:
                 error_msg = str(e)
                 logger.error(f"Synthesis error: {error_msg}", exc_info=True)
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="error",
+                        error_message=error_msg,
+                    ),
+                )
                 
                 # Provide user-friendly error messages
                 if "timeout" in error_msg.lower():
@@ -220,6 +270,28 @@ class TTSService:
                 "sample_rates": [8000, 16000, 48000],
                 "features": ["mixed_language", "premium_voices", "batch_processing"]
             }
+
+        @self.app.get("/api/history")
+        async def get_history(request: Request):
+            """Получить историю файлов пользователя (по session_id в cookie). БД в executor — не блокирует event loop."""
+            session_id = request.cookies.get("session_id")
+            if not session_id:
+                return {"files": []}
+            loop = asyncio.get_running_loop()
+            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            files = await loop.run_in_executor(None, lambda: get_user_files(user_id))
+            return {"files": files}
+
+        @self.app.get("/api/stats")
+        async def get_stats(request: Request):
+            """Получить статистику пользователя (по session_id в cookie). БД в executor — не блокирует event loop."""
+            session_id = request.cookies.get("session_id")
+            if not session_id:
+                return {"stats": {}}
+            loop = asyncio.get_running_loop()
+            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            stats = await loop.run_in_executor(None, lambda: get_user_stats(user_id))
+            return {"stats": stats}
     
     async def _process_synthesis(
         self,
@@ -261,6 +333,11 @@ class TTSService:
         if sample_rate not in valid_rates:
             raise HTTPException(status_code=400, detail=f"Invalid sample rate. Must be one of: {', '.join(valid_rates)}")
         
+        # Mixed mode: restrict to safe voices (RU from map, EN only john/lea)
+        if language == "mixed":
+            voice_ru = self.voice_manager.get_voice_for_language(voice_ru, "ru-RU")
+            voice_en = self.voice_manager.get_voice_for_language(voice_en, "en-US")
+        
         iam_token = await self.yandex_client.get_iam_token()
         folder_id = self.config.service_account.get("folder_id", "")
         
@@ -280,16 +357,24 @@ class TTSService:
             segments = [{'text': chunk, 'language': language} for chunk in text_chunks]
         
         # Synthesize segments
-        audio_chunks = await self._synthesize_segments(
+        audio_chunks, errors = await self._synthesize_segments(
             segments, voice, voice_ru, voice_en, format, sample_rate, 
             language, iam_token, folder_id
         )
         
         # Validate that we got at least some audio
         if not audio_chunks:
+            first = (errors[0] if errors else "").lower()
+            if "401" in first or "unauthorized" in first or "permissiondenied" in first:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Yandex вернул 401/PermissionDenied. Проверьте folder_id и роли сервисного аккаунта (SpeechKit TTS) в этом folder. Подробно: YANDEX_SETUP.md",
+                )
+            if "tts api error" in first:
+                raise HTTPException(status_code=502, detail=f"Ошибка Yandex TTS: {errors[0]}")
             raise HTTPException(
-                status_code=500, 
-                detail="Synthesis failed - no audio chunks generated. Проверьте правильность голоса и языка."
+                status_code=500,
+                detail="Synthesis failed - no audio chunks generated. Проверьте ключ/права Yandex и выбранные голоса.",
             )
         
         if len(audio_chunks) != len(segments):
@@ -350,10 +435,14 @@ class TTSService:
         language: str,
         iam_token: str,
         folder_id: str
-    ) -> List[bytes]:
-        """Synthesize all segments in parallel"""
+    ) -> tuple[List[bytes], List[str]]:
+        """Synthesize all segments in parallel.
+
+        Returns (audio_chunks, errors) where errors are stringified exceptions.
+        """
         batch_size = 5 if len(segments) > 10 else len(segments)
         audio_chunks = []
+        errors: List[str] = []
         
         for batch_start in range(0, len(segments), batch_size):
             batch_end = min(batch_start + batch_size, len(segments))
@@ -388,6 +477,7 @@ class TTSService:
                     seg = batch_segments[i]
                     error_msg = str(result)
                     logger.error(f"Synthesis failed for segment '{seg['text'][:50]}...': {error_msg}")
+                    errors.append(error_msg)
                     # Don't fail completely - log and continue
                     # But if all segments fail, we'll catch it later
                 else:
@@ -396,7 +486,7 @@ class TTSService:
                     else:
                         logger.warning(f"Empty audio chunk received for segment {i}")
         
-        return audio_chunks
+        return audio_chunks, errors
     
     def run(self, host: str = "0.0.0.0", port: int = 8084, reload: bool = False):
         """Run the service"""

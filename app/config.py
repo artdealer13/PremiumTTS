@@ -1,6 +1,7 @@
 """Configuration management"""
 import json
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Dict, Any
@@ -65,6 +66,17 @@ class Config:
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
                 account = json.load(f)
+
+            # Optional override: allow setting folder id via env without editing secrets file.
+            env_folder_id = os.environ.get("YANDEX_FOLDER_ID") or os.environ.get("YC_FOLDER_ID")
+            if env_folder_id:
+                account["folder_id"] = env_folder_id
+
+            if not account.get("folder_id"):
+                raise ValueError(
+                    "folder_id не найден. Добавьте поле 'folder_id' в service_account_key.json "
+                    "или задайте переменную окружения YANDEX_FOLDER_ID (YC_FOLDER_ID)."
+                )
             logger.info("Service account loaded successfully")
             return account
         except FileNotFoundError:

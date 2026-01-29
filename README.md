@@ -3,25 +3,21 @@
 **Professional AI Voice Synthesis for Russian & English**
 *Powered by Maksim Novihin*
 
-A premium text-to-speech application with advanced features including mixed language support, premium voices, and a beautiful modern interface inspired by ElevenLabs and Cartesia.
+A premium text-to-speech application for **Russian and English** (one language per request or optional mixed RU+EN), with Yandex SpeechKit and a modern web interface.
 
 ## ✨ Features
 
 ### 🌟 Core Features
-- **🇷🇺 Russian Voices**: 6 high-quality voices including premium options
-- **🇺🇸 English Voices**: 4 professional American voices
-- **🌐 Mixed Language**: Automatic language detection in mixed texts
-- **⭐ Premium Quality**: Enhanced voice synthesis with Yandex SpeechKit
-- **🎵 Multiple Formats**: MP3, OGG Opus, LPCM support
-- **📱 Modern UI**: Dark theme with premium aesthetics
+- **🇷🇺 Russian / 🇺🇸 English**: синтез в одном языке (ru-RU или en-US) — основной и самый простой режим
+- **⭐ Premium Quality**: голоса и синтез через Yandex SpeechKit
+- **🎵 Formats**: MP3, OGG Opus, LPCM
+- **📱 Modern UI**: тёмная тема, история файлов, статистика по сессии (БД)
+- **📊 History & Stats**: история синтезов и статистика по сессии (cookie), хранятся в SQLite
 
-### 🚀 Advanced Features
-- **Smart Text Processing**: Automatic text chunking for long content
-- **Real-time Preview**: Instant audio playback and download
-- **File Management**: Complete history of generated files
-- **Keyboard Shortcuts**: Ctrl/Cmd+Enter to synthesize, Escape to cancel
-- **Error Recovery**: Robust error handling with multiple fallback methods
-- **Responsive Design**: Works on desktop and mobile devices
+### Дополнительно
+- **Mixed RU+EN** (опционально): один текст с русским и английским — два голоса, детекция по словам. Для курсовой и обычного использования **достаточно одного языка**; mixed можно не использовать (см. **DOCS.md**).
+- Разбивка длинного текста, воспроизведение и скачивание, автоимена файлов, очистка старых файлов
+- Горячие клавиши: Ctrl/Cmd+Enter — синтез, Escape — отмена
 
 ## 🛠️ Installation
 
@@ -57,6 +53,7 @@ A premium text-to-speech application with advanced features including mixed lang
 3. **Setup Service Account**:
    - Ensure `service_account_key.json` is in the PremiumTTS directory
    - Get your Yandex Cloud service account key from the console
+   - При ошибке **401 Unauthorized** при синтезе см. **YANDEX_SETUP.md**
 
 4. **Run Application**:
    ```bash
@@ -101,19 +98,11 @@ A premium text-to-speech application with advanced features including mixed lang
 - **👩 Amira** - American female voice
 - **👨 Madirus** - Expressive male voice
 
-## 🌐 Mixed Language Support
+## 🌐 Языки и режим Mixed (опционально)
 
-The application supports automatic language detection for texts containing both Russian and English:
+**Основной сценарий:** выберите язык «Русский» или «English» и один голос — синтез стабилен и предсказуем.
 
-```
-Привет! My name is John. Меня зовут Иван. Nice to meet you!
-```
-
-### How it works:
-1. **Enable Mixed Language Mode** — Toggle the switch in the interface.
-2. **Choose two voices** — Select a **Russian** voice and an **English** voice (each grid shows premium options).
-3. **Automatic word-level detection** — Text is split into RU/EN segments; each segment is sent to Yandex with the matching voice and `lang` (`ru-RU` / `en-US`).
-4. **Native accents** — Russian segments use the Russian voice, English segments the English voice. Audio is merged into a single file.
+**Mixed (RU+EN в одном тексте)** — опционально. Нужен только если в одном тексте чередуются русские и английские фразы и важно разное произношение. Включите переключатель «Mixed Language», выберите голос для RU и для EN. Детекция по словам, лимит 100 сегментов. **Для курсовой и простоты можно не использовать mixed** — см. **DOCS.md**.
 
 ## 🎵 Audio Formats
 
@@ -161,7 +150,7 @@ pip install --upgrade -r config/requirements.txt
 
 #### Service Account Errors:
 - Ensure `service_account_key.json` is present
-- Verify the key has TTS permissions in Yandex Cloud
+- Verify the key has TTS permissions in Yandex Cloud (при **401** см. **YANDEX_SETUP.md**)
 - Check that the folder_id is correct
 
 #### Audio Processing Errors:
@@ -206,33 +195,34 @@ python3 setup_macos.py
 PremiumTTS/
 ├── app/
 │   ├── tts_service.py            # Main FastAPI application
-│   ├── config.py                 # Configuration
-│   ├── language_detector.py      # Language detection
-│   ├── voice_manager.py          # Voice management
-│   ├── yandex_client.py          # Yandex API client
-│   ├── audio_processor.py        # Audio processing
-│   └── text_processor.py         # Text processing
+│   ├── config.py                  # Configuration
+│   ├── database.py                # SQLite: history, stats (session)
+│   ├── language_detector.py       # Language detection (for mixed)
+│   ├── voice_manager.py           # Voice management
+│   ├── yandex_client.py           # Yandex API client
+│   ├── audio_processor.py         # Audio processing
+│   └── text_processor.py          # Text processing
 ├── templates/
-│   └── premium_index.html        # Premium web interface
-├── static/
-│   ├── js/
-│   │   └── premium-app.js       # Frontend JavaScript
-│   └── css/                     # Additional styles
-├── config/
-│   └── requirements.txt         # Python dependencies
-├── audio_files/                 # Generated audio files
-├── setup_macos.py              # macOS app builder
-├── start_premium.sh            # Quick start script
-└── README.md                   # This file
+│   └── premium_index.html         # Web interface
+├── static/js/
+│   └── premium-app.js             # Frontend
+├── config/requirements.txt        # Dependencies
+├── audio_files/                   # Generated audio
+├── tts_database.db                # SQLite (created on first run)
+├── start_premium.sh               # Quick start
+└── README.md
 ```
 
 ### API Endpoints:
 
-- `GET /` - Premium web interface
-- `POST /synthesize_premium` - Enhanced synthesis with mixed language
-- `GET /files` - List generated audio files
-- `GET /voices` - Voice information and capabilities
-- `GET /audio/{filename}` - Serve audio files
+- `GET /` — Web interface
+- `POST /synthesize_premium` — Synthesis (ru-RU, en-US or mixed)
+- `GET /files` — List all audio files on server
+- `GET /api/history` — User's synthesis history (by session cookie)
+- `GET /api/stats` — User's stats (by session cookie)
+- `GET /voices` — Voice definitions
+- `GET /audio/{filename}` — Serve audio
+- `DELETE /files/cleanup`, `DELETE /files/all` — Cleanup
 
 ### Contributing:
 
@@ -250,13 +240,11 @@ PremiumTTS/
 4. Click "Synthesize Speech"
 5. Audio plays automatically
 
-### Mixed Language:
-1. Enable "Mixed Language Mode"
-2. Enter text with both languages
-3. System automatically detects segments
-4. Each segment uses appropriate voice
+### Mixed (optional):
+1. Enable "Mixed Language Mode", choose RU and EN voices
+2. Enter text with both languages; system detects segments and merges audio
 
-### Batch Processing:
+### History & files:
 1. Use the file history to manage multiple files
 2. Download or replay any previous synthesis
 3. Files are organized by date and time
@@ -274,13 +262,11 @@ This project is for educational and personal use. Yandex SpeechKit usage subject
 
 ## 📚 Documentation
 
-- **RUN_AND_TEST.md** — How to run the app and tests; what to do if the terminal hangs.
-- **TESTING.md** — Test modules and how to run them.
-- **PROJECT_STATUS.md** — Project readiness and mixed RU/EN accents (honest assessment).
-- **PERFORMANCE.md** — Performance risks, mitigations, and optional improvements.
-- **NEXT_PRIORITIES.md** — What to fix next (critical vs. optional).
-- **CRITICAL_PROBLEMS.md** — Critical issues and their status.
-- **WEAK_POINTS.md** — Known weak points and improvements.
+- **RUN_AND_TEST.md** — Запуск приложения и тестов; что делать при зависании терминала.
+- **TESTING.md** — Какие тесты есть и как их запускать.
+- **YANDEX_SETUP.md** — Устранение 401 (права, folder_id).
+- **DOCS.md** — Статус проекта, режим mixed (опционально), ограничения, производительность.
+- **COURSEWORK_ISSUES_AND_DEBUG.md** — Проблемы и отладка для курсовой.
 
 ## 🆘 Support
 

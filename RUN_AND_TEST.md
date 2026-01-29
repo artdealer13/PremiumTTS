@@ -69,16 +69,6 @@ python run_app.py
 
 ---
 
-## Что поправлено
+**Коммитить часто** (в Terminal.app): `./git_save.sh` (или `./git_save.sh "сообщение"`).
 
-- **test_dependencies**: проверка `httpx` вместо `requests`.
-- **test_timeouts**: тесты переведены на `httpx` (таймауты, `TimeoutException`).
-- **run_and_test.sh**: один скрипт «тесты → запуск приложения».
-- **audio_processor**: `get_running_loop()` вместо устаревшего `get_event_loop()`.
-- **tts_service**: правильный `media_type` для lpcm/wav (`audio/wav`).
-- **config**: понятная ошибка при отсутствии ключа; обработка неверного JSON.
-- **WEAK_POINTS.md**: уточнено про отсутствие retry при httpx.
-
-О готовности проекта и миксе RU/EN с акцентами: **PROJECT_STATUS.md**.
-
-**Коммитить часто** (в Terminal.app): `./git_save.sh` — см. **NEXT_PRIORITIES.md**.
+Статус проекта, mixed (опционально), ограничения: **DOCS.md**. Тесты: **TESTING.md**.
