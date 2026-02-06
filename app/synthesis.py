@@ -178,7 +178,9 @@ class SynthesisPipeline:
             voice_ru = self.voice_manager.get_voice_for_language(voice_ru, "ru-RU")
             voice_en = self.voice_manager.get_voice_for_language(voice_en, "en-US")
 
-        iam_token = await self.yandex_client.get_iam_token()
+        import os
+        api_key = os.environ.get("YANDEX_API_KEY", "").strip()
+        iam_token = "" if api_key else await self.yandex_client.get_iam_token()
         folder_id = self._folder_id or ""
 
         segments = self._prepare_segments(text, language, voice_ru, voice_en)

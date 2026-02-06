@@ -5,6 +5,8 @@
 
 A premium text-to-speech application for **Russian and English** (one language per request or optional mixed RU+EN), with Yandex SpeechKit and a modern web interface.
 
+> **Для курсовой:** см. **КУРСОВАЯ.md** — полная документация: архитектура, API, установка, тестирование, ограничения, что описать в отчёте.
+
 ## ✨ Features
 
 ### 🌟 Core Features
@@ -21,11 +23,15 @@ A premium text-to-speech application for **Russian and English** (one language p
 
 ## 🛠️ Installation
 
-### Method 1: Quick Start (Recommended)
+### Ubuntu Linux
+
+См. **UBUNTU_SETUP.md** — пошаговая инструкция: `apt install python3 ffmpeg`, ключ, запуск.
+
+### Method 1: Quick Start (macOS / Linux)
 
 1. **Clone and Setup**:
    ```bash
-   cd /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS
+   cd PremiumTTS
    chmod +x start_premium.sh
    ./start_premium.sh
    ```
@@ -50,10 +56,10 @@ A premium text-to-speech application for **Russian and English** (one language p
    pip install -r config/requirements.txt
    ```
 
-3. **Setup Service Account**:
-   - Ensure `service_account_key.json` is in the PremiumTTS directory
-   - Get your Yandex Cloud service account key from the console
-   - При ошибке **401 Unauthorized** при синтезе см. **YANDEX_SETUP.md**
+3. **Ключ Yandex** (опционально для запуска):
+   - Без ключа приложение **запустится** — интерфейс откроется, синтез покажет понятную ошибку.
+   - **Вариант A:** `service_account_key.json` — скопируй промпт из **YANDEX_KEY_PROMPT.md** в Yandex GPT / ChatGPT → создай ключ → положи файл в папку проекта.
+   - **Вариант B (API-ключ):** создай `yandex_api_env.sh` из шаблона `yandex_api_env.example.sh`, вставь свой API-ключ и folder_id. `start_premium.sh` загрузит их автоматически.
 
 4. **Run Application**:
    ```bash
@@ -148,10 +154,11 @@ lsof -ti:8084 | xargs kill -9
 pip install --upgrade -r config/requirements.txt
 ```
 
-#### Service Account Errors:
-- Ensure `service_account_key.json` is present
-- Verify the key has TTS permissions in Yandex Cloud (при **401** см. **YANDEX_SETUP.md**)
-- Check that the folder_id is correct
+#### Service Account / 401 Errors:
+- **IAM:** Ensure `service_account_key.json` is present and has TTS role in Yandex Cloud
+- **API-ключ:** Создай `yandex_api_env.sh` (см. `yandex_api_env.example.sh`), `start_premium.sh` загрузит его
+- **Диагностика:** `python diagnose_yandex_401.py` — покажет этап 401 (IAM или TTS API)
+- **Автотест:** `./test_tts_works.sh` — диагностика + проверка синтеза (требует `yandex_api_env.sh` или экспорт переменных)
 
 #### Audio Processing Errors:
 - Install FFmpeg: `brew install ffmpeg` (macOS)
@@ -263,13 +270,18 @@ PremiumTTS/
 
 This project is for educational and personal use. Yandex SpeechKit usage subject to Yandex Cloud terms of service.
 
-## 📚 Documentation
+## 📚 Документация (для курсовой)
 
-- **RUN_AND_TEST.md** — Запуск приложения и тестов; что делать при зависании терминала.
-- **TESTING.md** — Какие тесты есть и как их запускать.
-- **YANDEX_SETUP.md** — Устранение 401 (права, folder_id).
-- **DOCS.md** — Статус проекта, режим mixed (опционально), ограничения, производительность.
-- **COURSEWORK_ISSUES_AND_DEBUG.md** — Проблемы и отладка для курсовой.
+| Файл | Назначение |
+|------|------------|
+| **КУРСОВАЯ.md** | **Главный документ для курсовой** — архитектура, API, установка, тестирование, ограничения, что описать в отчёте |
+| **DOCS.md** | Архитектура, mixed (опционально), ограничения, производительность |
+| **RUN_AND_TEST.md** | Запуск приложения и тестов; зависание терминала в Cursor |
+| **TESTING.md** | Модули тестов, моки, как запускать |
+| **YANDEX_KEY_PROMPT.md** | Промпт для получения ключа Yandex |
+| **YANDEX_SETUP.md** | Устранение 401 (права, folderId, private_key) |
+| **UBUNTU_SETUP.md** | Запуск на Ubuntu Linux |
+| **COURSEWORK_ISSUES_AND_DEBUG.md** | Проблемы, отладка, план улучшений |
 
 ## 🆘 Support
 

@@ -27,10 +27,10 @@ from .database import (
     get_user_files,
     get_user_stats,
 )
-from .exceptions import TTSAppError, ValidationError, YandexAuthError, YandexAPIError, SynthesisError
+from .exceptions import TTSAppError, ValidationError
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
-from .yandex_client import YandexClient
+from .yandex_client import YandexClient, NoKeyYandexClient
 from .audio_processor import AudioProcessor
 from .synthesis import SynthesisPipeline
 
@@ -46,7 +46,13 @@ class TTSService:
         init_database()
 
         self.voice_manager = VoiceManager()
-        self.yandex_client = YandexClient(self.config.service_account)
+        import os
+        api_key = os.environ.get("YANDEX_API_KEY", "").strip()
+        self.yandex_client = (
+            YandexClient(self.config.service_account or {"folder_id": os.environ.get("YANDEX_FOLDER_ID", "")})
+            if self.config.service_account or api_key
+            else NoKeyYandexClient()
+        )
         self.audio_processor = AudioProcessor()
         self.language_detector = LanguageDetector()
         self.pipeline = SynthesisPipeline(
@@ -55,13 +61,15 @@ class TTSService:
             voice_manager=self.voice_manager,
             language_detector=self.language_detector,
             audio_dir=self.config.audio_dir,
-            folder_id=self.config.service_account.get("folder_id", "") or "",
+            folder_id=(self.config.service_account or {}).get("folder_id", "") or os.environ.get("YANDEX_FOLDER_ID", ""),
         )
 
         yandex_client = self.yandex_client
 
         @asynccontextmanager
         async def lifespan(app):
+            auth_mode = "YANDEX_API_KEY" if api_key else "IAM (service_account_key.json)"
+            logger.info(f"Auth mode: {auth_mode}")
             yield
             await yandex_client.close()
 
@@ -207,8 +215,24 @@ class TTSService:
                         error_message=error_msg,
                     ),
                 )
-                if "IAM token" in error_msg or "authentication" in error_msg.lower():
-                    raise HTTPException(status_code=401, detail="Ошибка аутентификации. Проверьте service_account_key.json")
+                if "Нет ключа" in error_msg or "service_account_key" in error_msg:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Нет ключа Yandex. Добавьте service_account_key.json. Инструкция: YANDEX_KEY_PROMPT.md (скопируй промпт в Yandex GPT / ChatGPT).",
+                    )
+                # 401 / Unauthorized — права или ключ. Подробно: YANDEX_SETUP.md
+                err_lower = error_msg.lower()
+                if (
+                    "401" in error_msg
+                    or "unauthorized" in err_lower
+                    or "permissiondenied" in err_lower
+                    or "iam token" in error_msg
+                    or "authentication" in err_lower
+                ):
+                    raise HTTPException(
+                        status_code=401,
+                        detail="401 Unauthorized. Проверьте service_account_key.json, folder_id и роль «Пользователь SpeechKit» в каталоге. Подробно: YANDEX_SETUP.md",
+                    )
                 raise HTTPException(status_code=500, detail=f"Ошибка синтеза речи: {error_msg}")
 
         @self.app.get("/files")

@@ -1,4 +1,5 @@
 """Yandex SpeechKit API client - FULLY ASYNC with httpx"""
+import os
 import time
 import jwt
 import logging
@@ -6,6 +7,27 @@ from typing import Dict, Any
 import httpx
 
 logger = logging.getLogger(__name__)
+
+NO_KEY_MESSAGE = (
+    "Нет ключа Yandex. Добавьте service_account_key.json в папку проекта. "
+    "Инструкция: YANDEX_KEY_PROMPT.md (скопируй промпт в Yandex GPT / ChatGPT)."
+)
+
+
+class NoKeyYandexClient:
+    """Заглушка когда ключа нет — приложение запускается, синтез возвращает понятную ошибку."""
+
+    service_account = {}
+
+    async def get_iam_token(self) -> str:
+        raise Exception(NO_KEY_MESSAGE)
+
+    async def synthesize(self, *args, **kwargs) -> bytes:
+        raise Exception(NO_KEY_MESSAGE)
+
+    async def close(self):
+        pass
+
 
 class YandexClient:
     """Client for Yandex SpeechKit TTS API - Fully async"""
@@ -32,10 +54,12 @@ class YandexClient:
         if self._iam_token and now < self._token_expires:
             return self._iam_token
         
-        # Generate new token
+        # Generate new token (Yandex IAM: iss/sub = service_account_id, aud = IAM URL)
+        sa_id = self.service_account["service_account_id"]
         payload = {
             "aud": self.IAM_URL,
-            "iss": self.service_account["service_account_id"],
+            "iss": sa_id,
+            "sub": sa_id,
             "iat": now,
             "exp": now + 360
         }
@@ -60,6 +84,10 @@ class YandexClient:
             raise Exception("IAM token request timeout - Yandex API не отвечает")
         except httpx.HTTPStatusError as e:
             logger.error(f"IAM token request failed: {e.response.status_code} - {e.response.text[:200]}")
+            if e.response.status_code == 401:
+                raise Exception(
+                    "401 IAM token: неверный ключ или права. Проверьте service_account_key.json и роль в каталоге. См. YANDEX_SETUP.md"
+                )
             raise Exception(f"Failed to get IAM token: {e.response.status_code}")
         except httpx.RequestError as e:
             logger.error(f"IAM token request error: {e}")
@@ -70,22 +98,28 @@ class YandexClient:
         self._token_expires = now + 350  # Refresh before expiry
         return self._iam_token
     
-    async def synthesize(self, text: str, voice: str, language: str, format: str, 
+    async def synthesize(self, text: str, voice: str, language: str, format: str,
                         sample_rate: str, folder_id: str, iam_token: str) -> bytes:
-        """Synthesize text to speech - FULLY ASYNC"""
-        headers = {
-            "Authorization": f"Bearer {iam_token}",
-            "Content-Type": "application/x-www-form-urlencoded"
-        }
-        
-        data = {
-            "text": text,
-            "lang": language,
-            "voice": voice,
-            "format": format,
-            "sampleRateHertz": sample_rate,
-            "folderId": folder_id
-        }
+        """Synthesize text to speech - FULLY ASYNC.
+        По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
+        Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
+        """
+        api_key = os.environ.get("YANDEX_API_KEY", "").strip()
+        if api_key:
+            # Yandex Cloud SpeechKit: Bearer по умолчанию (документация)
+            # export YANDEX_API_KEY_HEADER=Api-Key — если Bearer не работает
+            auth_type = os.environ.get("YANDEX_API_KEY_HEADER", "Bearer").strip() or "Bearer"
+            auth_val = f"{auth_type} {api_key}"
+            headers = {
+                "Authorization": auth_val,
+                "Content-Type": "application/x-www-form-urlencoded",
+            }
+            if folder_id:
+                headers["x-folder-id"] = folder_id
+            data = {"text": text, "lang": language, "voice": voice, "format": format, "sampleRateHertz": sample_rate, "folderId": folder_id}
+        else:
+            headers = {"Authorization": f"Bearer {iam_token}", "Content-Type": "application/x-www-form-urlencoded"}
+            data = {"text": text, "lang": language, "voice": voice, "format": format, "sampleRateHertz": sample_rate}
         
         try:
             response = await self.client.post(

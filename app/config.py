@@ -58,35 +58,34 @@ class Config:
         logger.info(f"File logging configured: {log_file}")
     
     def _load_service_account(self) -> Dict[str, Any]:
-        """Load Yandex service account key"""
-        config_path = self.base_dir / "service_account_key.json"
-        if not config_path.exists():
-            config_path = self.base_dir.parent / "service_account_key.json"
-        
-        try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                account = json.load(f)
+        """Load Yandex service account key. If not found — return empty dict (app runs, synthesis will fail with clear message)."""
+        env_path = os.environ.get("YANDEX_KEY_PATH", "").strip()
+        for path in [
+            self.base_dir / "service_account_key.json",
+            self.base_dir.parent / "service_account_key.json",
+            Path(env_path) if env_path else None,
+        ]:
+            if path and path.exists():
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        account = json.load(f)
+                    # Fix private_key: literal \n or \r\n -> real newlines (PEM requires them)
+                    pk = account.get("private_key", "")
+                    if pk:
+                        if "\\n" in pk or "\\r" in pk:
+                            pk = pk.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+                            account["private_key"] = pk
+                    env_folder_id = os.environ.get("YANDEX_FOLDER_ID") or os.environ.get("YC_FOLDER_ID")
+                    if env_folder_id:
+                        account["folder_id"] = env_folder_id
+                    if not account.get("folder_id"):
+                        raise ValueError(
+                            "folder_id не найден. Добавьте в JSON или: export YANDEX_FOLDER_ID=..."
+                        )
+                    logger.info("Service account loaded successfully")
+                    return account
+                except json.JSONDecodeError as e:
+                    raise ValueError(f"service_account_key.json: неверный JSON ({e})") from e
 
-            # Optional override: allow setting folder id via env without editing secrets file.
-            env_folder_id = os.environ.get("YANDEX_FOLDER_ID") or os.environ.get("YC_FOLDER_ID")
-            if env_folder_id:
-                account["folder_id"] = env_folder_id
-
-            if not account.get("folder_id"):
-                raise ValueError(
-                    "folder_id не найден. Добавьте поле 'folder_id' в service_account_key.json "
-                    "или задайте переменную окружения YANDEX_FOLDER_ID (YC_FOLDER_ID)."
-                )
-            logger.info("Service account loaded successfully")
-            return account
-        except FileNotFoundError:
-            msg = (
-                "service_account_key.json не найден. "
-                "Поместите ключ в корень проекта или в родительскую папку."
-            )
-            logger.error(msg)
-            raise FileNotFoundError(msg) from None
-        except json.JSONDecodeError as e:
-            msg = f"service_account_key.json: неверный JSON ({e})"
-            logger.error(msg)
-            raise ValueError(msg) from e
+        logger.warning("service_account_key.json не найден — приложение запустится, синтез недоступен. См. YANDEX_KEY_PROMPT.md")
+        return {}

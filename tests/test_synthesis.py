@@ -53,7 +53,6 @@ class TestSynthesisPipeline(unittest.TestCase):
             voice_manager=_mock_voice_manager(),
             language_detector=_mock_language_detector(),
             audio_dir=self.tmp_dir,
-            folder_id="test_folder",
         )
 
     def tearDown(self):

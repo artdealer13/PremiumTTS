@@ -39,6 +39,7 @@ python -m unittest discover tests -v
 
 ## Важно
 
-- **test_api** мокает `Config._load_service_account` и `YandexClient` — реальный `service_account_key.json` не нужен, Yandex API не вызывается.
+- **test_api** мокает `Config._load_service_account` и `app.yandex_client.YandexClient` — реальный `service_account_key.json` не нужен, Yandex API не вызывается. **Патч на `app.yandex_client.YandexClient`** (не на tts_service) — чтобы мок применялся до загрузки tts_service.
+- **test_api** использует `httpx.AsyncClient` + `ASGITransport` — тесты асинхронные, обёрнуты в `asyncio.run()`.
 - **test_synthesis** мокает yandex_client, audio_processor, voice_manager, language_detector — тестирует конвейер синтеза изолированно.
 - Async-тесты в **test_yandex_client** выполняются через `asyncio.run()` + `AsyncMock`.

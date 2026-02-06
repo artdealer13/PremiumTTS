@@ -1,5 +1,5 @@
 """Voice management and mapping"""
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 class VoiceManager:
     """Manages voice selection and mapping"""

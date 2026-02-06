@@ -30,6 +30,7 @@ tts_database.db
 
 # Secrets - КРИТИЧНО!
 service_account_key.json
+yandex_api_env.sh
 *.key
 *.pem
 
