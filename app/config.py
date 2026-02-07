@@ -42,7 +42,7 @@ class Config:
             backupCount=5,
             encoding='utf-8'
         )
-        file_handler.setLevel(logging.ERROR)  # Only log errors and above to file
+        file_handler.setLevel(logging.DEBUG)  # Log everything for debugging
         
         # Format: timestamp - logger - level - message
         formatter = logging.Formatter(
@@ -51,8 +51,9 @@ class Config:
         )
         file_handler.setFormatter(formatter)
         
-        # Add handler to root logger
+        # Add handler to root logger and set level
         root_logger = logging.getLogger()
+        root_logger.setLevel(logging.DEBUG)  # Корневой логгер пропускает всё
         root_logger.addHandler(file_handler)
         
         logger.info(f"File logging configured: {log_file}")

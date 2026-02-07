@@ -111,6 +111,9 @@ class YandexClient:
         По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
         Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
         """
+        logger.info(f"Synthesize: text_len={len(text)}, voice={voice}, lang={language}, format={format}")
+        logger.debug(f"IAM token: {iam_token[:20] if iam_token else 'None'}...")
+        
         api_key = os.environ.get("YANDEX_API_KEY", "").strip()
         if api_key:
             # Yandex Cloud SpeechKit: Bearer по умолчанию (документация)
@@ -127,6 +130,7 @@ class YandexClient:
         else:
             headers = {"Authorization": f"Bearer {iam_token}", "Content-Type": "application/x-www-form-urlencoded"}
             data = {"text": text, "lang": language, "voice": voice, "format": format, "sampleRateHertz": sample_rate}
+            logger.debug(f"Using IAM auth, no folderId in request body")
         
         try:
             response = await self.client.post(
