@@ -47,12 +47,17 @@ class YandexClient:
         )
     
     async def get_iam_token(self) -> str:
-        """Get or refresh IAM token - FULLY ASYNC"""
+        """Get or refresh IAM token - FULLY ASYNC
+        IAM токены Yandex живут 12 часов. Обновляем за 1 час до истечения.
+        """
         now = int(time.time())
         
         # Return cached token if still valid
         if self._iam_token and now < self._token_expires:
+            logger.debug(f"Using cached IAM token (expires in {self._token_expires - now}s)")
             return self._iam_token
+        
+        logger.info("Requesting new IAM token...")
         
         # Generate new token (Yandex IAM: iss/sub = service_account_id, aud = IAM URL)
         sa_id = self.service_account["service_account_id"]
@@ -61,7 +66,7 @@ class YandexClient:
             "iss": sa_id,
             "sub": sa_id,
             "iat": now,
-            "exp": now + 360
+            "exp": now + 360  # JWT expires in 6 minutes
         }
         
         encoded_jwt = jwt.encode(
@@ -95,7 +100,9 @@ class YandexClient:
         
         result = response.json()
         self._iam_token = result["iamToken"]
-        self._token_expires = now + 350  # Refresh before expiry
+        # IAM токены живут 12 часов (43200 сек). Обновляем за 1 час до истечения.
+        self._token_expires = now + 39600  # 11 часов = 39600 секунд
+        logger.info(f"New IAM token received (valid for 11 hours)")
         return self._iam_token
     
     async def synthesize(self, text: str, voice: str, language: str, format: str,
