@@ -6,60 +6,105 @@ APP_DIR="$HOME/Applications/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-CURRENT_DIR="$(pwd)"
+PROJECT_DIR="$(pwd)"
 
-echo "🎙️ Creating macOS App Bundle for MAgNOlia TTS"
-echo "🌟 Powered by Maksim Novihin"
-echo "🌟 Powered by Maksim Novihin"
+echo "🎙️ Создание macOS приложения MAgNOlia TTS"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
 
 # Remove existing app if it exists
 if [ -d "$APP_DIR" ]; then
+    echo "🗑️  Удаление старой версии..."
     rm -rf "$APP_DIR"
 fi
 
 # Create app directory structure
+echo "📁 Создание структуры приложения..."
 mkdir -p "$MACOS_DIR"
 mkdir -p "$RESOURCES_DIR"
 
+# Create icon if not exists
+if [ ! -f "AppIcon.icns" ]; then
+    echo "🎨 Создание иконки..."
+    ./create_icon.sh
+fi
+
+# Copy icon to Resources
+if [ -f "AppIcon.icns" ]; then
+    echo "📋 Копирование иконки..."
+    cp "AppIcon.icns" "$RESOURCES_DIR/"
+fi
+
 # Create the main executable script
-cat > "$MACOS_DIR/launch_premium_tts" << 'EOF'
+echo "📝 Создание запускающего скрипта..."
+cat > "$MACOS_DIR/MAgNOliaTTS" << EOF
 #!/bin/bash
 
-# Get the directory where this app is located
-PROJECT_DIR="/Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS"
+# Путь к проекту
+PROJECT_DIR="$PROJECT_DIR"
 
-# Change to project directory
-cd "$PROJECT_DIR" || exit 1
+# Переходим в директорию проекта
+cd "\$PROJECT_DIR" || exit 1
 
-# Activate virtual environment
-source ../venv/bin/activate
+# Проверяем виртуальное окружение
+if [ -d ".venv" ]; then
+    source .venv/bin/activate
+elif [ -d "venv" ]; then
+    source venv/bin/activate
+fi
 
-# Start the application
-python3 run_app.py
+# Запускаем приложение
+./start_premium.sh
+
 EOF
 
 # Make the launcher executable
-chmod +x "$MACOS_DIR/launch_premium_tts"
+chmod +x "$MACOS_DIR/MAgNOliaTTS"
 
 # Create Info.plist
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+echo "📄 Создание Info.plist..."
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
     <string>MAgNOlia TTS</string>
+    <key>CFBundleDisplayName</key>
+    <string>MAgNOlia TTS</string>
     <key>CFBundleExecutable</key>
-    <string>launch_premium_tts</string>
+    <string>MAgNOliaTTS</string>
     <key>CFBundleIdentifier</key>
     <string>com.magnolia.tts</string>
     <key>CFBundleVersion</key>
     <string>2.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>2.0.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>10.13</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
 </dict>
 </plist>
 EOF
 
-echo "✅ macOS App created at: $APP_DIR"
-echo "🚀 Double-click to launch!" 
+echo ""
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "✅ macOS приложение создано!"
+echo ""
+echo "📍 Расположение: $APP_DIR"
+echo ""
+echo "🚀 Для запуска:"
+echo "   1. Откройте Finder"
+echo "   2. Перейдите в папку Applications"
+echo "   3. Найдите 'MAgNOlia TTS'"
+echo "   4. Двойной клик для запуска!"
+echo ""
+echo "💡 Или перетащите в Dock для быстрого доступа"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" 
