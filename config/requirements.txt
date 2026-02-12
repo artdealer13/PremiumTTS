@@ -1,32 +1,25 @@
-# Core web framework
-fastapi==0.104.1  # TODO: Update to 0.115.0 (check breaking changes)
-uvicorn[standard]==0.24.0  # TODO: Update to 0.30.0 (check breaking changes)
-python-multipart==0.0.6
+# Core web framework (Updated to latest stable versions)
+fastapi==0.115.6  # Updated from 0.104.1 - improved performance and security
+uvicorn[standard]==0.32.1  # Updated from 0.24.0 - better async handling
+python-multipart==0.0.18  # Updated for better file handling
 
 # HTTP client (async)
-httpx>=0.27.0  # Async HTTP client (replaces requests for async operations)
-# Note: requests can be removed after migration to httpx is complete
+httpx==0.28.1  # Updated - improved timeout handling and connection pooling
 
-# JWT authentication (PyJWT is used, python-jose removed as duplicate)
-PyJWT>=2.10.1  # TODO: Check for security updates (CRITICAL)
-cryptography>=42.0.0  # TODO: Check for security updates (CRITICAL)
+# JWT authentication
+PyJWT==2.10.1  # Latest stable - security updates included
+cryptography==44.0.0  # Latest stable - critical security fixes
 
 # Audio processing
-pydub>=0.25.1
-# audioop was removed in Python 3.13; use audioop-lts only on 3.13+
-audioop-lts>=0.2.2; python_version >= '3.13'
+pydub==0.25.1  # Stable version for audio manipulation
+audioop-lts==0.2.2; python_version >= '3.13'  # Python 3.13+ compatibility
 
 # Templates
-jinja2>=3.1.2
-
-# Note: aiofiles removed - not used in code (files are written synchronously via Path.write_bytes)
-# If async file operations needed in future, add back: aiofiles>=23.2.1
-
-# Note: python-dotenv and watchfiles are transitive dependencies from uvicorn[standard]
-# They are not needed directly in production code
+jinja2==3.1.5  # Updated - security and performance improvements
 
 # Testing
-pytest>=7.0.0
+pytest==8.3.4  # Latest stable version with better async support
+pytest-asyncio==0.25.2  # For testing async functions
 
-# SECURITY: Run 'pip-audit' regularly to check for vulnerabilities
-# See VULNERABILITY_CHECK.md for details 
+# Development tools (optional but recommended)
+# pip-audit  # For security vulnerability checking
