@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>📖 PremiumTTS Reader - Интерактивная читалка 2026</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --bg-primary: #0a0e17;
+            --bg-secondary: #151b2b;
+            --bg-card: #1a2234;
+            --text-primary: #e8eaed;
+            --text-secondary: #9aa0a6;
+            --accent: #8ab4f8;
+            --accent-hover: #aac7fa;
+            --success: #81c995;
+            --highlight: #ffd60a;
+            --highlight-bg: rgba(255, 214, 10, 0.15);
+            --shadow: rgba(0, 0, 0, 0.5);
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        header {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 1.5rem 2rem;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+        }
+
+        h1 {
+            font-size: 1.75rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .subtitle {
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+            margin-top: 0.25rem;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+
+        .upload-section {
+            background: var(--bg-card);
+            border-radius: 12px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 4px 6px var(--shadow);
+        }
+
+        .file-input-wrapper {
+            position: relative;
+            display: inline-block;
+            width: 100%;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .file-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.75rem;
+            padding: 1.25rem;
+            background: var(--bg-secondary);
+            border: 2px dashed var(--accent);
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 1rem;
+        }
+
+        .file-label:hover {
+            background: var(--bg-primary);
+            border-color: var(--accent-hover);
+        }
+
+        .settings {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+            margin-top: 1.5rem;
+        }
+
+        .setting-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }
+
+        select {
+            width: 100%;
+            padding: 0.75rem;
+            background: var(--bg-secondary);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 6px;
+            color: var(--text-primary);
+            cursor: pointer;
+        }
+
+        .btn {
+            padding: 0.875rem 1.75rem;
+            background: var(--accent);
+            color: #000;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 1rem;
+        }
+
+        .btn:hover:not(:disabled) {
+            background: var(--accent-hover);
+            transform: translateY(-1px);
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .reader-section {
+            display: none;
+        }
+
+        .reader-section.active {
+            display: block;
+        }
+
+        .book-text {
+            background: var(--bg-card);
+            border-radius: 12px;
+            padding: 2.5rem;
+            margin-bottom: 2rem;
+            line-height: 1.8;
+            font-size: 1.125rem;
+            max-height: 60vh;
+            overflow-y: auto;
+            box-shadow: 0 4px 6px var(--shadow);
+        }
+
+        .sentence {
+            display: inline;
+            padding: 2px 0;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .sentence:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .sentence.active {
+            background: var(--highlight-bg);
+            color: var(--highlight);
+            font-weight: 500;
+            box-shadow: 0 0 20px rgba(255, 214, 10, 0.2);
+        }
+
+        .player {
+            background: var(--bg-card);
+            border-radius: 12px;
+            padding: 2rem;
+            position: sticky;
+            bottom: 2rem;
+            box-shadow: 0 8px 16px var(--shadow);
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: var(--bg-secondary);
+            border-radius: 3px;
+            cursor: pointer;
+            margin-bottom: 1.5rem;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: var(--accent);
+            border-radius: 3px;
+            width: 0%;
+            transition: width 0.1s linear;
+        }
+
+        .player-controls {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 1.5rem;
+            margin-bottom: 1rem;
+        }
+
+        .control-btn {
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            border: none;
+            background: var(--accent);
+            color: #000;
+            font-size: 1.5rem;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .control-btn:hover {
+            transform: scale(1.1);
+            background: var(--accent-hover);
+        }
+
+        .control-btn.play {
+            width: 72px;
+            height: 72px;
+            font-size: 2rem;
+        }
+
+        .player-info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 3rem;
+            color: var(--text-secondary);
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 40px;
+            height: 40px;
+            border: 4px solid var(--bg-secondary);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .stats {
+            display: flex;
+            gap: 2rem;
+            margin-top: 1rem;
+            padding: 1rem;
+            background: var(--bg-secondary);
+            border-radius: 8px;
+        }
+
+        .stat {
+            flex: 1;
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 1.5rem;
+            font-weight: 600;
+            color: var(--accent);
+        }
+
+        .stat-label {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            margin-top: 0.25rem;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 1rem;
+            }
+
+            .book-text {
+                padding: 1.5rem;
+                font-size: 1rem;
+            }
+
+            .settings {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>
+            <span>📖</span>
+            <span>PremiumTTS Reader</span>
+        </h1>
+        <div class="subtitle">Интерактивная читалка с синхронной подсветкой текста • 2026</div>
+    </header>
+
+    <div class="container">
+        <!-- Upload Section -->
+        <div class="upload-section">
+            <div class="file-input-wrapper">
+                <input type="file" id="bookFile" class="file-input" accept=".txt">
+                <label for="bookFile" class="file-label">
+                    <span>📄</span>
+                    <span id="fileLabel">Выберите книгу (.txt)</span>
+                </label>
+            </div>
+
+            <div class="settings">
+                <div class="setting-group">
+                    <label for="language">Язык</label>
+                    <select id="language">
+                        <option value="ru-RU">Русский</option>
+                        <option value="en-US">English</option>
+                        <option value="mixed">Смешанный</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label for="voice">Голос</label>
+                    <select id="voice">
+                        <option value="oksana">Оксана (женский)</option>
+                        <option value="filipp">Филипп (мужской)</option>
+                        <option value="alena">Алена (женский)</option>
+                        <option value="ermil">Ермил (мужской)</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label for="speed">Скорость</label>
+                    <select id="speed">
+                        <option value="0.75">0.75x</option>
+                        <option value="1.0" selected>1.0x</option>
+                        <option value="1.25">1.25x</option>
+                        <option value="1.5">1.5x</option>
+                    </select>
+                </div>
+            </div>
+
+            <button class="btn" id="prepareBtn" style="width: 100%; margin-top: 1.5rem;" disabled>
+                🎙️ Подготовить к чтению
+            </button>
+
+            <div id="stats" class="stats" style="display: none;">
+                <div class="stat">
+                    <div class="stat-value" id="sentenceCount">0</div>
+                    <div class="stat-label">Предложений</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-value" id="duration">0:00</div>
+                    <div class="stat-label">Длительность</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-value" id="progress">0%</div>
+                    <div class="stat-label">Готово</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Loading -->
+        <div id="loading" class="loading" style="display: none;">
+            <div class="spinner"></div>
+            <p style="margin-top: 1rem;">Подготовка книги к чтению...</p>
+        </div>
+
+        <!-- Reader Section -->
+        <div id="readerSection" class="reader-section">
+            <div id="bookText" class="book-text"></div>
+
+            <div class="player">
+                <div class="progress-bar" id="progressBar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+
+                <div class="player-controls">
+                    <button class="control-btn" id="prevBtn" title="Предыдущее">⏮</button>
+                    <button class="control-btn play" id="playBtn" title="Воспроизвести">▶</button>
+                    <button class="control-btn" id="nextBtn" title="Следующее">⏭</button>
+                </div>
+
+                <div class="player-info">
+                    <span id="currentSentence">0 / 0</span>
+                    <span id="currentTime">0:00 / 0:00</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/book-reader.js"></script>
+</body>
+</html>

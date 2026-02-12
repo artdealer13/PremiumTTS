@@ -235,6 +235,102 @@ class TTSService:
                     )
                 raise HTTPException(status_code=500, detail=f"Ошибка синтеза речи: {error_msg}")
 
+        @self.app.get("/reader", response_class=HTMLResponse)
+        async def book_reader():
+            """Interactive book reader page"""
+            try:
+                with open(self.config.templates_dir / "book_reader.html", "r", encoding="utf-8") as f:
+                    return HTMLResponse(content=f.read())
+            except Exception as e:
+                logger.error(f"Error loading book reader template: {e}")
+                raise HTTPException(status_code=500, detail="Error loading book reader interface")
+
+        @self.app.post("/book/prepare")
+        async def prepare_book(
+            request: Request,
+            text: str = Form(...),
+            language: str = Form("ru-RU"),
+            voice: str = Form("oksana"),
+            speed: str = Form("1.0"),
+        ):
+            """Prepare book text for interactive reading with synchronized audio"""
+            from .book_reader import BookReader
+            
+            loop = asyncio.get_running_loop()
+            session_id = request.cookies.get("session_id") or str(uuid.uuid4())
+            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            start_time = time.time()
+            
+            try:
+                # Initialize book reader
+                book_reader = BookReader(
+                    yandex_client=self.yandex_client,
+                    audio_processor=self.audio_processor,
+                    voice_manager=self.voice_manager,
+                    language_detector=self.language_detector,
+                    audio_dir=self.config.audio_dir,
+                    folder_id=(self.config.service_account or {}).get("folder_id", "") or os.environ.get("YANDEX_FOLDER_ID", ""),
+                )
+                
+                # Prepare book reading
+                result = await book_reader.prepare_book_reading(
+                    text=text,
+                    language=language,
+                    voice=voice,
+                )
+                
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                
+                # Log synthesis for statistics
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="success",
+                    ),
+                )
+                
+                logger.info(f"Book prepared: {result['metadata']['sentence_count']} sentences, "
+                           f"{result['metadata']['estimated_duration']:.1f}s, "
+                           f"processing time: {processing_time_ms}ms")
+                
+                return result
+                
+            except ValidationError as e:
+                raise HTTPException(status_code=400, detail=e.user_message)
+                
+            except TTSAppError as e:
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="error",
+                        error_message=getattr(e, "user_message", str(e)),
+                    ),
+                )
+                raise HTTPException(status_code=e.http_status, detail=e.user_message)
+                
+            except Exception as e:
+                error_msg = str(e)
+                logger.error(f"Book preparation error: {error_msg}", exc_info=True)
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="error",
+                        error_message=error_msg,
+                    ),
+                )
+                raise HTTPException(status_code=500, detail=f"Ошибка подготовки книги: {error_msg}")
+
         @self.app.get("/files")
         async def get_files():
             try:
