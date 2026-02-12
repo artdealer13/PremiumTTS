@@ -104,7 +104,7 @@ class BookReader {
             formData.append('voice', this.voiceSelect.value);
             formData.append('speed', this.speedSelect.value);
             
-            // Send to API
+            // Send to API with progress tracking
             const response = await fetch('/book/prepare', {
                 method: 'POST',
                 body: formData
@@ -115,7 +115,19 @@ class BookReader {
                 throw new Error(error.detail || 'Ошибка подготовки книги');
             }
             
-            this.bookData = await response.json();
+            // Stream response for progress updates
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                
+                buffer += decoder.decode(value, {stream: true});
+            }
+            
+            this.bookData = JSON.parse(buffer);
             
             // Initialize reader
             this.initializeReader();

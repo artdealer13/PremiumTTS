@@ -31,9 +31,9 @@ class BookReader:
     MAX_BOOK_SIZE = 500_000  # 500K chars ~ 200 pages
     
     # Sentence splitting pattern (improved for books)
+    # Split on .!? but handle abbreviations and numbers
     SENTENCE_PATTERN = re.compile(
-        r'([^.!?]+[.!?]+(?:\s+|$))|'  # Normal sentences
-        r'([^.!?\n]+(?:\n|$))'         # Line breaks as sentence boundary
+        r'(?<!\w\.\w.)(?<![A-Z][a-z]\.)(?<=\.|\?|!)\s+'  # Split after .!? with space
     )
     
     def __init__(
@@ -50,6 +50,7 @@ class BookReader:
         """
         self.synthesis = synthesis_pipeline
         self.audio_dir = audio_dir
+        self.progress_callback = None  # For UI progress updates
     
     def validate_book(self, text: str) -> None:
         """
@@ -62,12 +63,12 @@ class BookReader:
             ValidationError: If validation fails
         """
         if not text or not text.strip():
-            raise ValidationError("Book text cannot be empty")
+            raise ValidationError("Текст книги не может быть пустым")
         
         if len(text) > self.MAX_BOOK_SIZE:
             raise ValidationError(
-                f"Book too large. Maximum {self.MAX_BOOK_SIZE:,} characters "
-                f"(~{self.MAX_BOOK_SIZE // 2500} pages)"
+                f"Текст книги слишком большой. Максимум {self.MAX_BOOK_SIZE:,} символов "
+                f"(~{self.MAX_BOOK_SIZE // 2500} страниц)"
             )
     
     def split_into_sentences(self, text: str) -> List[str]:
@@ -77,7 +78,7 @@ class BookReader:
         Strategy:
         - Split by sentence boundaries (. ! ?)
         - Keep reasonable sentence length (not too short/long)
-        - Merge very short sentences
+        - Merge VERY short sentences (< 5 chars)
         - Preserve paragraph structure
         
         Args:
@@ -86,38 +87,40 @@ class BookReader:
         Returns:
             List of sentence strings
         """
+        if not text:
+            return []
+        
         # Clean text
         text = text.strip()
         
-        # Split into sentences
-        raw_sentences = []
-        for match in self.SENTENCE_PATTERN.finditer(text):
-            sentence = match.group(0).strip()
-            if sentence:
-                raw_sentences.append(sentence)
+        # Simple split using the regex (it's a split pattern, not match pattern)
+        raw_sentences = re.split(self.SENTENCE_PATTERN, text)
         
-        # Merge very short sentences (< 10 chars) with next
+        # Clean and filter
         sentences = []
         buffer = ""
         
         for sentence in raw_sentences:
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            
             if buffer:
                 sentence = buffer + " " + sentence
                 buffer = ""
             
-            # If sentence is very short, buffer it
-            if len(sentence) < 10 and sentences:
-                sentences[-1] += " " + sentence
-            elif len(sentence) < 10:
+            # Only merge VERY short sentences (< 5 chars: "Да.", "Нет." etc)
+            if len(sentence) < 5:
                 buffer = sentence
             else:
                 sentences.append(sentence)
         
         # Add remaining buffer
-        if buffer and sentences:
-            sentences[-1] += " " + buffer
-        elif buffer:
-            sentences.append(buffer)
+        if buffer:
+            if sentences:
+                sentences[-1] += " " + buffer
+            else:
+                sentences.append(buffer)
         
         logger.info(f"Split book into {len(sentences)} sentences")
         return sentences

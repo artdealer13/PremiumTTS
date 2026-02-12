@@ -338,33 +338,36 @@
 
             <div class="settings">
                 <div class="setting-group">
-                    <label for="language">Язык</label>
-                    <select id="language">
-                        <option value="ru-RU">Русский</option>
-                        <option value="en-US">English</option>
-                        <option value="mixed">Смешанный</option>
-                    </select>
-                </div>
-
-                <div class="setting-group">
                     <label for="voice">Голос</label>
                     <select id="voice">
-                        <option value="oksana">Оксана (женский)</option>
+                        <option value="oksana">Оксана (по умолчанию)</option>
                         <option value="filipp">Филипп (мужской)</option>
-                        <option value="alena">Алена (женский)</option>
-                        <option value="ermil">Ермил (мужской)</option>
+                        <option value="jane">Jane (English)</option>
                     </select>
                 </div>
 
-                <div class="setting-group">
-                    <label for="speed">Скорость</label>
-                    <select id="speed">
-                        <option value="0.75">0.75x</option>
-                        <option value="1.0" selected>1.0x</option>
-                        <option value="1.25">1.25x</option>
-                        <option value="1.5">1.5x</option>
-                    </select>
-                </div>
+                <details>
+                    <summary style="cursor: pointer; color: var(--text-secondary); margin-top: 1rem;">⚙️ Дополнительные настройки</summary>
+                    <div style="margin-top: 1rem; display: grid; gap: 1rem;">
+                        <div class="setting-group">
+                            <label for="language">Язык (обычно определяется автоматически)</label>
+                            <select id="language">
+                                <option value="auto">Автоопределение</option>
+                                <option value="ru-RU">Русский</option>
+                                <option value="en-US">English</option>
+                            </select>
+                        </div>
+                        <div class="setting-group">
+                            <label for="speed">Скорость воспроизведения</label>
+                            <select id="speed">
+                                <option value="0.75">0.75x (медленно)</option>
+                                <option value="1.0" selected>1.0x (нормально)</option>
+                                <option value="1.25">1.25x (быстрее)</option>
+                                <option value="1.5">1.5x (очень быстро)</option>
+                            </select>
+                        </div>
+                    </div>
+                </details>
             </div>
 
             <button class="btn" id="prepareBtn" style="width: 100%; margin-top: 1.5rem;" disabled>
