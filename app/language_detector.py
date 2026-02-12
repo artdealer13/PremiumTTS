@@ -1,11 +1,10 @@
 """
 Language detection for mixed Russian/English text.
-Improved version with caching and better performance.
+Simplified and improved version with smarter context-aware detection.
 """
 import re
 import logging
-from functools import lru_cache
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -14,41 +13,53 @@ class LanguageDetector:
     """
     Detects language segments in mixed Russian/English text.
     
-    Features:
-    - Robust detection using character analysis and common word lists
-    - Caching for repeated word detection
-    - Smart segment merging to avoid excessive language switching
+    Strategy:
+    - Analyze text at sentence/phrase level, not word level
+    - Use character ratio to determine dominant language
+    - Treat technical terms and loanwords as part of the dominant language
+    - Avoid excessive language switching for natural speech
     """
     
-    # Common English words and frequent loanwords for robust detection
-    COMMON_ENGLISH_WORDS: frozenset = frozenset({
-        'my', 'is', 'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as',
-        'be', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'can', 'must',
-        'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'am', 'are', 'was', 'were',
-        'not', 'no', 'yes', 'so', 'if', 'all', 'any', 'each', 'every', 'both', 'some', 'such', 'than', 'too', 'very',
-        'when', 'what', 'who', 'which', 'where', 'why', 'how', 'here', 'there', 'then', 'now', 'just', 'also', 'only',
-        'get', 'got', 'make', 'made', 'take', 'took', 'come', 'came', 'see', 'saw', 'know', 'knew', 'think', 'thought',
-        'want', 'need', 'like', 'love', 'work', 'play', 'go', 'went', 'say', 'said', 'tell', 'told', 'find', 'found',
-        'new', 'old', 'good', 'great', 'high', 'small', 'large', 'long', 'big', 'right', 'real', 'best', 'first', 'last',
-        'day', 'way', 'time', 'year', 'thing', 'life', 'world', 'man', 'people', 'child', 'part', 'number', 'fact',
-        'hello', 'hi', 'ok', 'okay', 'hey', 'thanks', 'please', 'sorry', 'yes', 'yeah', 'no', 'well',
-        'english', 'language', 'text', 'file', 'code', 'app', 'web', 'online', 'download', 'login', 'email', 'link',
-        'team', 'project', 'data', 'api', 'ai', 'ml', 'it', 'pc', 'ceo', 'hr', 'qa', 'ux', 'ui',
+    # Common loanwords and technical terms used in Russian speech
+    # These should NOT trigger language switch
+    LOANWORDS: frozenset = frozenset({
+        # Tech terms
+        'api', 'app', 'web', 'email', 'login', 'online', 'offline', 'wifi', 'bluetooth',
+        'iphone', 'android', 'windows', 'mac', 'ios', 'google', 'youtube',
+        'pdf', 'jpeg', 'mp3', 'html', 'css', 'javascript', 'python', 'github',
+        # Common abbreviations  
+        'ok', 'okay', 'it', 'ai', 'ml', 'pc', 'usb', 'ssd', 'ram', 'cpu', 'gpu',
+        'ceo', 'hr', 'pr', 'qa', 'ux', 'ui', 'seo', 'crm', 'vpn',
+        # Other
+        'covid', 'zoom', 'skype', 'telegram', 'whatsapp',
+    })
+    
+    # Pure English function words that indicate true English text
+    ENGLISH_INDICATORS: frozenset = frozenset({
+        'the', 'is', 'are', 'was', 'were', 'have', 'has', 'had', 'will', 'would',
+        'this', 'that', 'these', 'those', 'which', 'what', 'where', 'when', 'how',
+        'i', 'you', 'he', 'she', 'it', 'we', 'they', 'my', 'your', 'his', 'her',
     })
     
     # Compiled patterns for better performance
     CYRILLIC_PATTERN = re.compile(r'[а-яёА-ЯЁ]')
     LATIN_PATTERN = re.compile(r'[a-zA-Z]')
-    WORD_PATTERN = re.compile(r'\S+|\s+')
-    VOWEL_PATTERN = re.compile(r'[aeiouAEIOU]')
+    # Split by sentence boundaries or long pauses
+    SENTENCE_SPLIT = re.compile(r'[.!?]+\s+|[.!?]+$|[\n]{2,}')
     
     def __init__(self):
-        """Initialize language detector with cache."""
-        self._word_cache: Dict[str, str] = {}
+        """Initialize language detector."""
+        pass
     
     def detect_segments(self, text: str) -> List[Dict[str, Any]]:
         """
-        Detect language segments in mixed text.
+        Detect language segments in mixed text using phrase-level analysis.
+        
+        Strategy:
+        1. Split text into phrases (by punctuation/newlines)
+        2. Determine dominant language for each phrase
+        3. Merge adjacent same-language phrases
+        4. Return minimal segments for natural speech
         
         Args:
             text: Input text with potentially mixed languages
@@ -59,154 +70,147 @@ class LanguageDetector:
         if not text or not text.strip():
             return []
         
-        segments: List[Dict[str, Any]] = []
-        words = self.WORD_PATTERN.findall(text)
+        # Split into phrases for analysis
+        phrases = self._split_into_phrases(text)
         
-        current_segment = ""
-        current_language: Optional[str] = None
-        
-        for word in words:
-            word_stripped = word.strip()
-            
-            # Handle whitespace
-            if not word_stripped:
-                if current_segment:
-                    current_segment += word
-                continue
-            
-            # Detect word language (cached)
-            word_language = self._get_word_language(word, word_stripped, current_language)
-            
-            # If language changed, save current segment
-            if current_language and current_language != word_language and current_segment.strip():
-                segments.append({
-                    'text': current_segment.strip(),
-                    'language': current_language,
-                    'confidence': 0.95
-                })
-                current_segment = word
-            else:
-                current_segment += word
-            
-            current_language = word_language
-        
-        # Add last segment
-        if current_segment.strip():
-            segments.append({
-                'text': current_segment.strip(),
-                'language': current_language or 'ru-RU',
-                'confidence': 0.95 if current_language else 0.5
-            })
-        
-        # Merge small segments to avoid choppy switching
-        merged_segments = self._merge_segments(segments)
-        
-        if len(merged_segments) > 1:
-            logger.debug(f"Detected {len(merged_segments)} language segments in text")
-        
-        return merged_segments
-    
-    def _get_word_language(self, word: str, word_stripped: str, current_language: Optional[str]) -> str:
-        """
-        Get language for a word with caching.
-        
-        Args:
-            word: Original word with whitespace/punctuation
-            word_stripped: Stripped word
-            current_language: Current language context
-            
-        Returns:
-            Language code ('ru-RU' or 'en-US')
-        """
-        # Use cache for repeated words
-        cache_key = (word_stripped.lower(), current_language)
-        if cache_key in self._word_cache:
-            return self._word_cache[cache_key]
-        
-        result = self._detect_word_language(word, word_stripped, current_language)
-        
-        # Cache only if cache is not too large (prevent memory bloat)
-        if len(self._word_cache) < 1000:
-            self._word_cache[cache_key] = result
-        
-        return result
-    
-    def _detect_word_language(self, word: str, word_stripped: str, current_language: Optional[str]) -> str:
-        """
-        Detect language for a single word based on character analysis.
-        
-        Args:
-            word: Original word
-            word_stripped: Stripped word
-            current_language: Current language context
-            
-        Returns:
-            Language code ('ru-RU' or 'en-US')
-        """
-        has_cyrillic = bool(self.CYRILLIC_PATTERN.search(word))
-        has_latin = bool(self.LATIN_PATTERN.search(word))
-        
-        # Pure Cyrillic -> Russian
-        if has_cyrillic and not has_latin:
-            return 'ru-RU'
-        
-        # Pure Latin -> Check if it's English
-        elif has_latin and not has_cyrillic:
-            word_lower = word_stripped.lower().rstrip('.,!?;:')
-            
-            # Known English word or contains vowels or reasonable length
-            if (word_lower in self.COMMON_ENGLISH_WORDS or 
-                self.VOWEL_PATTERN.search(word) or 
-                len(word_stripped) >= 2):
-                return 'en-US'
-            
-            return current_language or 'en-US'
-        
-        # Mixed Cyrillic/Latin -> Count which dominates
-        elif has_cyrillic and has_latin:
-            cyrillic_count = len(self.CYRILLIC_PATTERN.findall(word))
-            latin_count = len(self.LATIN_PATTERN.findall(word))
-            return 'ru-RU' if cyrillic_count > latin_count else 'en-US'
-        
-        # No letters detected -> Use context or default to Russian
-        else:
-            return current_language or 'ru-RU'
-    
-    def _merge_segments(self, segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Merge tiny segments with same-language neighbors to avoid choppy single-word flips.
-        
-        Args:
-            segments: List of detected segments
-            
-        Returns:
-            Merged list of segments
-        """
-        if not segments:
+        if not phrases:
             return []
         
-        merged: List[Dict[str, Any]] = []
+        # Detect language for each phrase
+        segments: List[Dict[str, Any]] = []
         
-        for segment in segments:
-            text = segment["text"].strip()
-            
-            if not text:
+        for phrase_text in phrases:
+            if not phrase_text.strip():
                 continue
+                
+            language, confidence = self._detect_phrase_language(phrase_text)
             
-            # Merge with previous if same language
-            if merged and merged[-1]["language"] == segment["language"]:
-                merged[-1]["text"] += " " + segment["text"]
-            
-            # Merge very short segments (≤2 chars) with previous
-            elif len(text) <= 2 and merged:
-                merged[-1]["text"] += " " + segment["text"]
-            
+            # Merge with previous segment if same language
+            if segments and segments[-1]['language'] == language:
+                segments[-1]['text'] += ' ' + phrase_text.strip()
+                # Update confidence to average
+                segments[-1]['confidence'] = (segments[-1]['confidence'] + confidence) / 2
             else:
-                merged.append(segment)
+                segments.append({
+                    'text': phrase_text.strip(),
+                    'language': language,
+                    'confidence': confidence
+                })
         
-        return merged
+        if len(segments) > 1:
+            logger.debug(f"Detected {len(segments)} language segments")
+        
+        return segments
+    
+    def _split_into_phrases(self, text: str) -> List[str]:
+        """
+        Split text into phrases for language analysis.
+        
+        Splits on:
+        - Sentence endings (. ! ?)
+        - Paragraph breaks (double newlines)
+        - Keep punctuation with phrases
+        
+        Args:
+            text: Input text
+            
+        Returns:
+            List of phrase strings
+        """
+        # Split but keep delimiters
+        parts = self.SENTENCE_SPLIT.split(text)
+        
+        phrases = []
+        for part in parts:
+            part = part.strip()
+            if part:
+                phrases.append(part)
+        
+        # If no splits found, return whole text
+        if not phrases:
+            return [text]
+        
+        return phrases
+    
+    def _detect_phrase_language(self, phrase: str) -> Tuple[str, float]:
+        """
+        Detect language of a phrase using character ratio and word analysis.
+        
+        Logic:
+        - If 100% Latin (no Cyrillic) -> English (unless only loanwords)
+        - If >70% Cyrillic -> Russian (even with loanwords)
+        - If mixed -> check for English indicators
+        - Balanced ratio -> use word analysis
+        
+        Args:
+            phrase: Text phrase to analyze
+            
+        Returns:
+            Tuple of (language_code, confidence)
+            where confidence is 0.0-1.0
+        """
+        # Count character types
+        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
+        latin_count = len(self.LATIN_PATTERN.findall(phrase))
+        total_letters = cyrillic_count + latin_count
+        
+        if total_letters == 0:
+            # No letters (numbers, punctuation only)
+            return 'ru-RU', 0.3
+        
+        # Calculate ratios
+        cyrillic_ratio = cyrillic_count / total_letters if total_letters > 0 else 0
+        latin_ratio = latin_count / total_letters if total_letters > 0 else 0
+        
+        # Extract words for analysis
+        words_lower = set(re.findall(r'\b\w+\b', phrase.lower()))
+        has_english_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
+        
+        # CASE 1: Pure Latin (no Cyrillic at all)
+        if cyrillic_count == 0 and latin_count > 0:
+            # Check if it's only loanwords used in Russian context
+            if words_lower and words_lower.issubset(self.LOANWORDS) and not has_english_indicators:
+                # Only loanwords -> probably Russian context
+                return 'ru-RU', 0.7
+            else:
+                # Real English text
+                confidence = 0.9 if has_english_indicators else 0.75
+                return 'en-US', confidence
+        
+        # CASE 2: Pure Cyrillic (no Latin at all)
+        if latin_count == 0 and cyrillic_count > 0:
+            confidence = min(0.95, 0.6 + cyrillic_ratio / 2.5)
+            return 'ru-RU', confidence
+        
+        # CASE 3: Mixed content - determine by dominance
+        # Strong Cyrillic presence (>70%) -> Russian even with loanwords
+        if cyrillic_ratio > 0.7:
+            confidence = min(0.95, 0.6 + cyrillic_ratio / 2.5)
+            return 'ru-RU', confidence
+        
+        # Strong Latin presence (>70%) -> check if really English
+        if latin_ratio > 0.7:
+            if has_english_indicators:
+                # True English text with function words
+                confidence = min(0.95, 0.6 + latin_ratio / 2.5)
+                return 'en-US', confidence
+            else:
+                # Probably Russian with transliteration or many loanwords
+                return 'ru-RU', 0.65
+        
+        # CASE 4: Balanced mix (30-70% each)
+        # Use English indicators as deciding factor
+        if has_english_indicators:
+            return 'en-US', 0.7
+        
+        # Slight Cyrillic advantage -> Russian
+        if cyrillic_count >= latin_count:
+            return 'ru-RU', 0.6
+        else:
+            # Slight Latin advantage but no indicators -> likely Russian with loanwords
+            return 'ru-RU', 0.55
     
     def clear_cache(self) -> None:
-        """Clear the word language detection cache."""
-        self._word_cache.clear()
-        logger.debug("Language detector cache cleared")
+        """Clear cache (kept for API compatibility)."""
+        # Cache removed in simplified version
+        logger.debug("Language detector cache cleared (no cache in current implementation)")

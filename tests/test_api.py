@@ -165,7 +165,9 @@ class TestAPI(unittest.TestCase):
     def test_post_mixed_too_many_segments_rejected(self):
         """Mixed with >100 segments returns 400."""
         async def _test():
-            alternation = "Привет Hello " * 51
+            # Changed: use real English sentences with indicators to force segmentation
+            # "Привет. This is test." creates 2 segments, * 51 = 102 segments
+            alternation = "Привет мир. This is the test. " * 51
             r = await self.client.post(
                 "/synthesize_premium",
                 data={
