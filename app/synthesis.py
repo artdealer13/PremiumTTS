@@ -20,6 +20,7 @@ from .exceptions import ValidationError, YandexAuthError, YandexAPIError, Synthe
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
 from .text_processor import split_text
+from .text_sanitizer import TextSanitizer
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ class SynthesisPipeline:
         self.language_detector = language_detector
         self.audio_dir = audio_dir
         self._folder_id = folder_id
+        self.text_sanitizer = TextSanitizer()  # Input validation and sanitization
 
     def _validate(
         self,
@@ -55,21 +57,27 @@ class SynthesisPipeline:
         format: str,
         sample_rate: str,
         language: str,
-    ) -> None:
-        """Валидация входных данных. Raises ValidationError."""
-        if not text or not text.strip():
-            raise ValidationError("Text cannot be empty.")
-        if len(text) > TEXT_MAX_LENGTH:
-            raise ValidationError(f"Text too long. Maximum {TEXT_MAX_LENGTH:,} characters.")
-        if format not in VALID_FORMATS:
-            raise ValidationError(f"Invalid format. Must be one of: {', '.join(VALID_FORMATS)}")
-        if sample_rate not in VALID_SAMPLE_RATES:
-            raise ValidationError(f"Invalid sample rate. Must be one of: {', '.join(VALID_SAMPLE_RATES)}")
+    ) -> str:
+        """Валидация и санитизация входных данных. Returns sanitized text."""
+        # Sanitize and validate text (includes length check)
+        sanitized_text = self.text_sanitizer.sanitize(text, max_length=TEXT_MAX_LENGTH)
+        logger.debug(f"Text sanitized: {len(text)} → {len(sanitized_text)} chars")
+        
+        # Validate format and sample rate
+        self.text_sanitizer.validate_format(format, list(VALID_FORMATS))
+        self.text_sanitizer.validate_sample_rate(sample_rate, list(VALID_SAMPLE_RATES))
+        
+        # Validate voice parameters
         if language == "mixed":
             if not voice_ru:
                 raise ValidationError("Голос для русского обязателен в режиме микс.")
+            # Note: Voice validation done by VoiceManager, not here
+            if voice_en:  # Optional in mixed mode
+                pass  # Will be validated by VoiceManager
         elif not voice:
             raise ValidationError("Voice is required.")
+        
+        return sanitized_text
 
     def _prepare_segments(
         self,
@@ -172,23 +180,29 @@ class SynthesisPipeline:
         Выполнить синтез. Возвращает (путь_к_файлу, имя_файла).
         Raises: ValidationError, YandexAuthError, YandexAPIError, SynthesisError.
         """
-        self._validate(text, voice, voice_ru, voice_en, format, sample_rate, language)
+        # Validate and sanitize input
+        sanitized_text = self._validate(text, voice, voice_ru, voice_en, format, sample_rate, language)
+        logger.info(f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}")
 
         if language == "mixed":
             voice_ru = self.voice_manager.get_voice_for_language(voice_ru, "ru-RU")
             voice_en = self.voice_manager.get_voice_for_language(voice_en, "en-US")
+            logger.debug(f"Mixed mode: voice_ru={voice_ru}, voice_en={voice_en}")
 
         import os
         api_key = os.environ.get("YANDEX_API_KEY", "").strip()
         iam_token = "" if api_key else await self.yandex_client.get_iam_token()
         folder_id = self._folder_id or ""
 
-        segments = self._prepare_segments(text, language, voice_ru, voice_en)
+        segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
+        logger.debug(f"Prepared {len(segments)} segments for synthesis")
+        
         audio_chunks, errors = await self._synthesize_segments(
             segments, voice, voice_ru, voice_en, format, sample_rate, language, iam_token, folder_id
         )
 
         if not audio_chunks:
+            logger.error(f"No audio chunks generated. Errors: {errors}")
             self._map_errors_to_exception(errors)
 
         if len(audio_chunks) != len(segments):
@@ -196,11 +210,13 @@ class SynthesisPipeline:
 
         if len(audio_chunks) == 1:
             final_audio = audio_chunks[0]
+            logger.debug(f"Single chunk synthesis: {len(final_audio)} bytes")
         else:
             try:
                 final_audio = await self.audio_processor.combine_chunks(
                     audio_chunks, format, len(segments)
                 )
+                logger.debug(f"Combined {len(audio_chunks)} chunks → {len(final_audio)} bytes")
             except Exception as e:
                 logger.error(f"Audio combination failed: {e}")
                 raise SynthesisError(f"Failed to combine audio chunks: {e}") from e
@@ -220,5 +236,6 @@ class SynthesisPipeline:
                 raise SynthesisError("Too many duplicate files")
 
         path.write_bytes(final_audio)
+        logger.info(f"✅ Synthesis complete: {filename} ({len(final_audio):,} bytes)")
         logger.info(f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB)")
         return path, filename
