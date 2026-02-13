@@ -165,6 +165,101 @@ class TestSynthesisPipeline(unittest.TestCase):
             )
         self.assertIn("100", ctx.exception.user_message)
 
+    def test_uses_synthesize_with_retry_not_synthesize(self):
+        """Pipeline должен использовать synthesize_with_retry для надёжности."""
+        # Verify that synthesize_with_retry exists and is called
+        self.assertTrue(hasattr(self.pipeline.yandex_client, 'synthesize_with_retry'))
+        
+        path, _ = self._run(
+            self.pipeline.run(
+                text="Test text",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+            )
+        )
+        
+        # synthesize_with_retry should be called, not synthesize
+        self.pipeline.yandex_client.synthesize_with_retry.assert_called()
+        self.assertTrue(path.exists())
+
+    def test_text_sanitizer_is_used(self):
+        """Pipeline должен использовать TextSanitizer для валидации."""
+        # Verify TextSanitizer is initialized
+        from app.text_sanitizer import TextSanitizer
+        self.assertIsInstance(self.pipeline.text_sanitizer, TextSanitizer)
+
+    def test_sanitized_text_used_in_mixed_mode(self):
+        """В mixed mode должен использоваться sanitized текст."""
+        # Test with text that has extra spaces
+        text_with_spaces = "Привет    Hello  "
+        
+        path, _ = self._run(
+            self.pipeline.run(
+                text=text_with_spaces,
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="mixed",
+            )
+        )
+        
+        # detect_segments should be called with sanitized text (normalized spaces)
+        called_text = self.pipeline.language_detector.detect_segments.call_args[0][0]
+        # Sanitized text should not have multiple consecutive spaces
+        self.assertNotIn("    ", called_text)
+        self.assertTrue(path.exists())
+
+    def test_audio_processor_combines_multiple_chunks(self):
+        """Audio processor должен склеивать несколько chunks."""
+        # Create a detector that returns 3 segments
+        self.pipeline.language_detector.detect_segments = MagicMock(
+            return_value=[
+                {"text": "Привет", "language": "ru-RU"},
+                {"text": "Hello", "language": "en-US"},
+                {"text": "Пока", "language": "ru-RU"},
+            ]
+        )
+        
+        path, _ = self._run(
+            self.pipeline.run(
+                text="Привет Hello Пока",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="mixed",
+            )
+        )
+        
+        # combine_chunks should be called because we have multiple segments
+        self.pipeline.audio_processor.combine_chunks.assert_called_once()
+        self.assertTrue(path.exists())
+
+    def test_single_chunk_skips_combining(self):
+        """Один chunk не должен вызывать combine_chunks."""
+        path, _ = self._run(
+            self.pipeline.run(
+                text="Привет",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+            )
+        )
+        
+        # combine_chunks should NOT be called for single chunk
+        self.pipeline.audio_processor.combine_chunks.assert_not_called()
+        self.assertTrue(path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
