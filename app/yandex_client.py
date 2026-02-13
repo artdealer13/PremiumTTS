@@ -115,6 +115,76 @@ class YandexClient:
         logger.info(f"New IAM token received (valid for 11 hours)")
         return self._iam_token
     
+    async def synthesize_with_retry(
+        self,
+        text: str,
+        voice: str,
+        language: str,
+        format: str,
+        sample_rate: str,
+        folder_id: str,
+        iam_token: str,
+        max_retries: int = 3
+    ) -> bytes:
+        """
+        Synthesize with retry logic for transient failures.
+        
+        Retries on:
+        - Timeout errors (with exponential backoff)
+        - Server errors 5xx (temporary issues)
+        
+        Does NOT retry on:
+        - Auth errors 401/403 (permanent)
+        - Rate limit 429 (needs longer wait)
+        - Validation errors (client-side)
+        
+        Args:
+            ... (same as synthesize)
+            max_retries: Maximum retry attempts (default 3)
+            
+        Returns:
+            Audio bytes
+            
+        Raises:
+            Various YandexAPIError subclasses
+        """
+        last_exception = None
+        
+        for attempt in range(max_retries):
+            try:
+                return await self.synthesize(
+                    text=text,
+                    voice=voice,
+                    language=language,
+                    format=format,
+                    sample_rate=sample_rate,
+                    folder_id=folder_id,
+                    iam_token=iam_token
+                )
+            
+            except (YandexTimeoutError, YandexServerError) as e:
+                last_exception = e
+                
+                if attempt == max_retries - 1:
+                    # Last attempt failed
+                    logger.error(f"Synthesis failed after {max_retries} attempts: {e}")
+                    raise
+                
+                # Exponential backoff: 1s, 2s, 4s
+                wait_time = 2 ** attempt
+                logger.warning(
+                    f"Synthesis attempt {attempt + 1}/{max_retries} failed: {e}. "
+                    f"Retrying in {wait_time}s..."
+                )
+                await asyncio.sleep(wait_time)
+            
+            except (YandexAuthError, YandexRateLimitError, YandexQuotaExceededError, YandexAPIError):
+                # Don't retry on permanent errors or rate limits
+                raise
+        
+        # Should never reach here, but just in case
+        raise last_exception or YandexAPIError("Synthesis failed after retries")
+    
     async def synthesize(self, text: str, voice: str, language: str, format: str,
                         sample_rate: str, folder_id: str, iam_token: str) -> bytes:
         """Synthesize text to speech - FULLY ASYNC.

@@ -27,6 +27,7 @@ def _mock_yandex_client():
         SYNTHESIZE_CALLS.append((args[0], args[1], args[2]))  # text, voice, lang
         return b"\xff\xfb\x90\x00" + b"\x00" * 200
     m.synthesize = AsyncMock(side_effect=_record_synth)
+    m.synthesize_with_retry = AsyncMock(side_effect=_record_synth)
     m.close = AsyncMock(return_value=None)
     return m
 

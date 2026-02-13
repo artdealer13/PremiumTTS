@@ -121,7 +121,7 @@ class SynthesisPipeline:
                     else voice
                 )
                 tasks.append(
-                    self.yandex_client.synthesize(
+                    self.yandex_client.synthesize_with_retry(
                         seg["text"],
                         seg_voice,
                         seg["language"],

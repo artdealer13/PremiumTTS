@@ -141,6 +141,140 @@ class TestYandexClient(unittest.TestCase):
             self.assertGreater(len(out), 0)
 
         asyncio.run(run())
+    
+    def test_retry_on_timeout(self):
+        """Retry should work on timeout errors"""
+        async def run():
+            client = YandexClient(self.mock_sa)
+            
+            # Mock httpx.AsyncClient.post to fail twice with timeout, then succeed
+            call_count = 0
+            async def mock_post(*args, **kwargs):
+                nonlocal call_count
+                call_count += 1
+                if call_count <= 2:
+                    raise httpx.TimeoutException("Simulated timeout")
+                # Third attempt succeeds
+                mock_response = Mock()
+                mock_response.status_code = 200
+                mock_response.content = b"audio_data"
+                return mock_response
+            
+            with patch.object(client.client, 'post', new=mock_post):
+                result = await client.synthesize_with_retry(
+                    text="test",
+                    voice="alena",
+                    language="ru-RU",
+                    format="lpcm",
+                    sample_rate="48000",
+                    folder_id="test_folder",
+                    iam_token="test_token",
+                    max_retries=3
+                )
+                
+                self.assertEqual(call_count, 3)  # 2 failures + 1 success
+                self.assertEqual(result, b"audio_data")
+        
+        asyncio.run(run())
+    
+    def test_retry_on_server_error(self):
+        """Retry should work on 5xx server errors"""
+        async def run():
+            client = YandexClient(self.mock_sa)
+            
+            call_count = 0
+            async def mock_post(*args, **kwargs):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    mock_response = Mock()
+                    mock_response.status_code = 503  # Service unavailable
+                    mock_response.text = "Service temporarily unavailable"
+                    return mock_response
+                # Second attempt succeeds
+                mock_response = Mock()
+                mock_response.status_code = 200
+                mock_response.content = b"audio_data"
+                return mock_response
+            
+            with patch.object(client.client, 'post', new=mock_post):
+                result = await client.synthesize_with_retry(
+                    text="test",
+                    voice="alena",
+                    language="ru-RU",
+                    format="lpcm",
+                    sample_rate="48000",
+                    folder_id="test_folder",
+                    iam_token="test_token",
+                    max_retries=3
+                )
+                
+                self.assertEqual(call_count, 2)  # 1 failure + 1 success
+                self.assertEqual(result, b"audio_data")
+        
+        asyncio.run(run())
+    
+    def test_no_retry_on_auth_error(self):
+        """Should NOT retry on authentication errors (permanent)"""
+        async def run():
+            client = YandexClient(self.mock_sa)
+            
+            call_count = 0
+            async def mock_post(*args, **kwargs):
+                nonlocal call_count
+                call_count += 1
+                mock_response = Mock()
+                mock_response.status_code = 401  # Auth error
+                mock_response.text = "Unauthorized"
+                return mock_response
+            
+            with patch.object(client.client, 'post', new=mock_post):
+                with self.assertRaises(YandexAuthError):
+                    await client.synthesize_with_retry(
+                        text="test",
+                        voice="alena",
+                        language="ru-RU",
+                        format="lpcm",
+                        sample_rate="48000",
+                        folder_id="test_folder",
+                        iam_token="test_token",
+                        max_retries=3
+                    )
+                
+                # Should fail immediately, no retries
+                self.assertEqual(call_count, 1)
+        
+        asyncio.run(run())
+    
+    def test_retry_exhausted(self):
+        """Should raise after max retries exhausted"""
+        async def run():
+            client = YandexClient(self.mock_sa)
+            
+            call_count = 0
+            async def mock_post(*args, **kwargs):
+                nonlocal call_count
+                call_count += 1
+                # Always timeout
+                raise httpx.TimeoutException("Persistent timeout")
+            
+            with patch.object(client.client, 'post', new=mock_post):
+                with self.assertRaises(YandexTimeoutError):
+                    await client.synthesize_with_retry(
+                        text="test",
+                        voice="alena",
+                        language="ru-RU",
+                        format="lpcm",
+                        sample_rate="48000",
+                        folder_id="test_folder",
+                        iam_token="test_token",
+                        max_retries=3
+                    )
+                
+                # Should try 3 times
+                self.assertEqual(call_count, 3)
+        
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ def _mock_yandex():
     m = MagicMock()
     m.get_iam_token = AsyncMock(return_value="fake_token")
     m.synthesize = AsyncMock(return_value=b"\xff\xfb\x90\x00" + b"\x00" * 200)
+    m.synthesize_with_retry = AsyncMock(return_value=b"\xff\xfb\x90\x00" + b"\x00" * 200)
     return m
 
 
