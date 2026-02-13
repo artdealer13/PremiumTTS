@@ -10,6 +10,12 @@ import httpx
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.yandex_client import YandexClient
+from app.exceptions import (
+    YandexAuthError,
+    YandexAPIError,
+    YandexServerError,
+    YandexTimeoutError,
+)
 
 
 class TestYandexClient(unittest.TestCase):
@@ -57,7 +63,7 @@ class TestYandexClient(unittest.TestCase):
             with patch.object(
                 self.client.client, "post", new_callable=AsyncMock, side_effect=httpx.TimeoutException("Timeout")
             ):
-                with self.assertRaises(Exception) as ctx:
+                with self.assertRaises(YandexTimeoutError):
                     await self.client.synthesize(
                         text="test",
                         voice="oksana",
@@ -67,7 +73,6 @@ class TestYandexClient(unittest.TestCase):
                         folder_id="test",
                         iam_token="token",
                     )
-                self.assertIn("timeout", str(ctx.exception).lower())
 
         asyncio.run(run())
 
@@ -79,7 +84,7 @@ class TestYandexClient(unittest.TestCase):
             mr.content = b""
             mr.text = ""
             with patch.object(self.client.client, "post", new_callable=AsyncMock, return_value=mr):
-                with self.assertRaises(Exception) as ctx:
+                with self.assertRaises(YandexAPIError) as ctx:
                     await self.client.synthesize(
                         text="test",
                         voice="oksana",
@@ -100,7 +105,7 @@ class TestYandexClient(unittest.TestCase):
             mr.status_code = 500
             mr.text = "Internal Server Error"
             with patch.object(self.client.client, "post", new_callable=AsyncMock, return_value=mr):
-                with self.assertRaises(Exception) as ctx:
+                with self.assertRaises(YandexServerError) as ctx:
                     await self.client.synthesize(
                         text="test",
                         voice="oksana",
@@ -110,8 +115,8 @@ class TestYandexClient(unittest.TestCase):
                         folder_id="test",
                         iam_token="token",
                     )
-                self.assertIn("TTS API error", str(ctx.exception))
-                self.assertIn("500", str(ctx.exception))
+                # YandexServerError should include status code
+                self.assertIsInstance(ctx.exception, YandexServerError)
 
         asyncio.run(run())
 

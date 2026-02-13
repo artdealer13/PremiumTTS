@@ -26,8 +26,38 @@ class YandexAuthError(TTSAppError):
     )
 
 
+class YandexRateLimitError(TTSAppError):
+    """429 / Too Many Requests - превышен лимит запросов."""
+    http_status = 429
+    user_message = (
+        "Превышен лимит запросов к Yandex API (429 Too Many Requests). "
+        "Подождите 1-2 минуты перед следующей попыткой."
+    )
+
+
+class YandexQuotaExceededError(TTSAppError):
+    """403 / Quota Exceeded - превышена квота API."""
+    http_status = 403
+    user_message = (
+        "Превышена квота Yandex SpeechKit API. "
+        "Проверьте лимиты и биллинг в консоли Yandex Cloud."
+    )
+
+
+class YandexServerError(TTSAppError):
+    """500-599 / Server Error - временная проблема на стороне Yandex."""
+    http_status = 502
+
+    def __init__(self, status_code: int = 500, message: str = ""):
+        super().__init__(message)
+        self.user_message = (
+            f"Ошибка сервера Yandex API ({status_code}). "
+            "Это временная проблема, повторите попытку через несколько минут."
+        )
+
+
 class YandexAPIError(TTSAppError):
-    """502 / ошибка TTS API Yandex."""
+    """Общая ошибка TTS API Yandex (если не подходит ни одна из специфичных)."""
     http_status = 502
 
     def __init__(self, message: str = "Ошибка Yandex TTS API"):
@@ -49,5 +79,14 @@ class SynthesisError(TTSAppError):
     http_status = 500
 
     def __init__(self, message: str = "Ошибка синтеза"):
+        super().__init__(message)
+        self.user_message = message
+
+
+class AudioProcessingError(TTSAppError):
+    """Ошибка обработки аудио файлов (конкатенация, конвертация и т.п.)."""
+    http_status = 500
+
+    def __init__(self, message: str = "Ошибка обработки аудио"):
         super().__init__(message)
         self.user_message = message

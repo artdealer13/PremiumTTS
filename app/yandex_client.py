@@ -3,8 +3,18 @@ import os
 import time
 import jwt
 import logging
+import asyncio
 from typing import Dict, Any
 import httpx
+
+from .exceptions import (
+    YandexAuthError,
+    YandexRateLimitError,
+    YandexQuotaExceededError,
+    YandexServerError,
+    YandexAPIError,
+    YandexTimeoutError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,13 +100,13 @@ class YandexClient:
         except httpx.HTTPStatusError as e:
             logger.error(f"IAM token request failed: {e.response.status_code} - {e.response.text[:200]}")
             if e.response.status_code == 401:
-                raise Exception(
+                raise YandexAuthError(
                     "401 IAM token: неверный ключ или права. Проверьте service_account_key.json и роль в каталоге. См. YANDEX_SETUP.md"
                 )
-            raise Exception(f"Failed to get IAM token: {e.response.status_code}")
+            raise YandexAPIError(f"Failed to get IAM token: {e.response.status_code}")
         except httpx.RequestError as e:
             logger.error(f"IAM token request error: {e}")
-            raise Exception(f"Failed to get IAM token: {e}")
+            raise YandexAPIError(f"Failed to get IAM token: {e}")
         
         result = response.json()
         self._iam_token = result["iamToken"]
@@ -140,22 +150,35 @@ class YandexClient:
                 timeout=60.0  # Longer timeout for synthesis
             )
             
+            # Handle HTTP errors with specific exceptions
             if response.status_code != 200:
                 error_msg = response.text[:200] if response.text else "Unknown error"
                 logger.error(f"TTS API error {response.status_code}: {error_msg}")
-                raise Exception(f"TTS API error: {response.status_code} - {error_msg}")
+                
+                if response.status_code == 401:
+                    raise YandexAuthError()
+                elif response.status_code == 403:
+                    if "quota" in error_msg.lower():
+                        raise YandexQuotaExceededError()
+                    raise YandexAuthError("Отказано в доступе. Проверьте права сервисного аккаунта.")
+                elif response.status_code == 429:
+                    raise YandexRateLimitError()
+                elif 500 <= response.status_code < 600:
+                    raise YandexServerError(response.status_code, error_msg)
+                else:
+                    raise YandexAPIError(f"TTS API error: {response.status_code} - {error_msg}")
             
             if not response.content:
-                raise Exception("Empty response from TTS API")
+                raise YandexAPIError("Empty response from TTS API")
             
             return response.content
             
         except httpx.TimeoutException:
             logger.error("TTS synthesis timeout")
-            raise Exception("TTS synthesis timeout - Yandex API не отвечает (возможно, текст слишком длинный)")
+            raise YandexTimeoutError()
         except httpx.RequestError as e:
             logger.error(f"TTS synthesis request failed: {e}")
-            raise Exception(f"TTS synthesis failed: {e}")
+            raise YandexAPIError(f"TTS synthesis failed: {e}")
     
     async def close(self):
         """Close the HTTP client"""
