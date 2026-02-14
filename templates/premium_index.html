@@ -7,7 +7,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <style>
-        :root {
+        /* Dark Theme (default) */
+        :root, [data-theme="dark"] {
             --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
             --dark-bg: #0a0b0f;
@@ -18,9 +19,30 @@
             --text-secondary: #8b949e;
             --accent-blue: #58a6ff;
             --accent-purple: #a5a6ff;
+            --accent-orange: #ff8c61;
+            --accent-red: #f85149;
             --success: #3fb950;
             --warning: #d29922;
             --danger: #f85149;
+        }
+
+        /* Light Theme */
+        [data-theme="light"] {
+            --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            --dark-bg: #f6f8fa;
+            --card-bg: #ffffff;
+            --hover-bg: #f3f4f6;
+            --border-color: #d0d7de;
+            --text-primary: #24292f;
+            --text-secondary: #57606a;
+            --accent-blue: #0969da;
+            --accent-purple: #8250df;
+            --accent-orange: #d15704;
+            --accent-red: #cf222e;
+            --success: #1a7f37;
+            --warning: #9a6700;
+            --danger: #cf222e;
         }
 
         * {
@@ -35,6 +57,19 @@
             color: var(--text-primary);
             line-height: 1.6;
             overflow-x: hidden;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+
+        /* Smooth transitions for theme change */
+        body *, 
+        .main-card,
+        .card-bg,
+        .hover-bg,
+        button,
+        select,
+        input,
+        textarea {
+            transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
         }
 
         /* Animated background */
@@ -88,6 +123,51 @@
             font-size: 1.1rem;
             color: var(--text-secondary);
             font-weight: 400;
+        }
+
+        /* Theme Toggle */
+        .theme-toggle {
+            position: fixed;
+            top: 1.5rem;
+            right: 2rem;
+            z-index: 1000;
+        }
+
+        .theme-toggle-btn {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            color: var(--text-primary);
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+
+        .theme-toggle-btn:hover {
+            transform: scale(1.1) rotate(20deg);
+            box-shadow: 0 6px 16px rgba(102, 126, 234, 0.3);
+        }
+
+        .theme-toggle-btn .fa-sun {
+            display: none;
+        }
+
+        .theme-toggle-btn .fa-moon {
+            display: block;
+        }
+
+        [data-theme="light"] .theme-toggle-btn .fa-sun {
+            display: block;
+        }
+
+        [data-theme="light"] .theme-toggle-btn .fa-moon {
+            display: none;
         }
 
         /* Container */
@@ -818,6 +898,14 @@
     </style>
 </head>
 <body>
+    <!-- Theme Toggle Button -->
+    <div class="theme-toggle">
+        <button class="theme-toggle-btn" onclick="toggleTheme()" aria-label="Toggle theme" title="Switch theme">
+            <i class="fas fa-sun"></i>
+            <i class="fas fa-moon"></i>
+        </button>
+    </div>
+
     <div class="bg-animation"></div>
     
     <header class="header">
@@ -839,16 +927,16 @@
                     Language Selection
                 </div>
                 <div style="display: flex; gap: 1rem; align-items: center;">
-                    <div class="language-toggle" style="flex: 1;">
-                        <button type="button" class="language-option active" data-lang="ru-RU">
+                    <div class="language-toggle" style="flex: 1;" role="group" aria-label="Language selection">
+                        <button type="button" class="language-option active" data-lang="ru-RU" aria-label="Select Russian language" aria-pressed="true">
                             🇷🇺 Русский
                         </button>
-                        <button type="button" class="language-option" data-lang="en-US">
+                        <button type="button" class="language-option" data-lang="en-US" aria-label="Select English language" aria-pressed="false">
                             🇺🇸 English
                         </button>
                     </div>
-                    <button type="button" onclick="detectLanguage()" class="action-btn" style="padding: 0.75rem 1rem; font-size: 0.875rem; background: var(--accent-blue); white-space: nowrap;">
-                        <i class="fas fa-magic"></i> Auto-Detect
+                    <button type="button" onclick="detectLanguage()" class="action-btn" style="padding: 0.75rem 1rem; font-size: 0.875rem; background: var(--accent-blue); white-space: nowrap;" aria-label="Auto-detect language from text" title="Automatically detect language">
+                        <i class="fas fa-magic" aria-hidden="true"></i> Auto-Detect
                     </button>
                 </div>
             </div>
@@ -876,8 +964,8 @@
                     <i class="fas fa-edit"></i>
                     Text to Synthesize
                     <div class="file-upload-section">
-                        <input type="file" id="textFile" accept=".txt,.md,.docx" style="display: none;">
-                        <button type="button" id="uploadBtn" class="upload-btn">
+                        <input type="file" id="textFile" accept=".txt,.md,.docx" style="display: none;" aria-label="Upload text file">
+                        <button type="button" id="uploadBtn" class="upload-btn" aria-label="Upload text file" aria-controls="text">
                             <i class="fas fa-upload"></i>
                             Upload File
                         </button>
@@ -889,6 +977,10 @@
                         name="text" 
                         class="text-area" 
                         placeholder="Введите текст для синтеза речи... You can also mix English and Russian text! Or upload a .txt/.md file for large documents."
+                        aria-label="Text input for speech synthesis"
+                        aria-describedby="charCount"
+                        role="textbox"
+                        aria-multiline="true"
                         required
                     ></textarea>
                     <div class="char-counter">
@@ -1075,8 +1167,8 @@
 
             <!-- Synthesis Button -->
             <div class="synthesis-section">
-                <button type="submit" id="synthesisBtn" class="synthesis-btn">
-                    <i class="fas fa-play"></i>
+                <button type="submit" id="synthesisBtn" class="synthesis-btn" aria-label="Start speech synthesis" aria-describedby="statusMessage">
+                    <i class="fas fa-play" aria-hidden="true"></i>
                     Synthesize Speech
                 </button>
             </div>
@@ -1138,6 +1230,95 @@
             </div>
         </div>
     </div>
+
+    <script>
+        // Theme Toggle with localStorage
+        function toggleTheme() {
+            const html = document.documentElement;
+            const currentTheme = html.getAttribute('data-theme') || 'dark';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            
+            html.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            
+            // Analytics tracking (if available)
+            if (window.app && window.app.trackEvent) {
+                window.app.trackEvent('theme_toggle', { theme: newTheme });
+            }
+        }
+
+        // Load saved theme on page load
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+
+        // Accordion toggle for Advanced Settings
+        function toggleAdvancedSettings() {
+            const content = document.getElementById('advancedContent');
+            const icon = document.getElementById('advancedIcon');
+            content.classList.toggle('open');
+            icon.classList.toggle('open');
+        }
+
+        // Auto-detect language from text
+        function detectLanguage() {
+            const text = document.getElementById('text').value;
+            if (!text.trim()) return;
+            
+            const cyrillicCount = (text.match(/[а-яё]/gi) || []).length;
+            const latinCount = (text.match(/[a-z]/gi) || []).length;
+            
+            // More than 10 characters and clear majority
+            if (cyrillicCount + latinCount < 10) return;
+            
+            if (cyrillicCount > latinCount * 2) {
+                // Mostly Russian
+                if (window.app) {
+                    window.app.switchLanguage('ru-RU');
+                }
+                console.log('Auto-detected: Russian');
+            } else if (latinCount > cyrillicCount * 2) {
+                // Mostly English
+                if (window.app) {
+                    window.app.switchLanguage('en-US');
+                }
+                console.log('Auto-detected: English');
+            } else if (cyrillicCount > 5 && latinCount > 5) {
+                // Mixed language
+                if (window.app && !window.app.mixedLanguageMode) {
+                    console.log('Auto-detected: Mixed language - consider enabling mixed mode');
+                }
+            }
+        }
+
+        // Enhanced error messages
+        function getErrorMessage(error) {
+            const errorMap = {
+                'Network request failed': '🌐 Network error: Check your internet connection',
+                'Failed to fetch': '🌐 Cannot connect to server',
+                '401': '🔑 Authorization error: Check your Yandex API key',
+                '403': '🚫 Access denied: Invalid API credentials',
+                '429': '⏱️ Rate limit: Too many requests, please wait',
+                '500': '⚠️ Server error: Please try again later',
+                '503': '🔧 Service unavailable: Server maintenance'
+            };
+            
+            for (const [key, message] of Object.entries(errorMap)) {
+                if (error.includes(key)) {
+                    return message;
+                }
+            }
+            
+            return error; // Default: return original error
+        }
+
+        // Keyboard shortcuts hint
+        console.log('%c⌨️ Keyboard Shortcuts:', 'font-weight: bold; font-size: 14px; color: #667eea');
+        console.log('Ctrl/Cmd + Enter - Synthesize speech');
+        console.log('Escape - Cancel synthesis');
+        console.log('Tab - Navigate form elements');
+    </script>
 
     <script src="/static/js/premium-app.js"></script>
 </body>
