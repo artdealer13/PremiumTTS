@@ -239,6 +239,46 @@ class TTSService:
                     )
                 raise HTTPException(status_code=500, detail=f"Ошибка синтеза речи: {error_msg}")
 
+        @self.app.get("/api/voice-preview/{voice_id}")
+        async def voice_preview(voice_id: str, language: str = Query("ru-RU")):
+            """Generate a short voice preview (5-second sample)"""
+            try:
+                # Sample texts for different languages
+                preview_texts = {
+                    "ru-RU": "Привет! Это образец моего голоса. Как вам звучание?",
+                    "en-US": "Hello! This is a sample of my voice. How do you like it?",
+                }
+                
+                sample_text = preview_texts.get(language, preview_texts["ru-RU"])
+                
+                # Synthesize short sample
+                output_path, _ = await self.pipeline.run(
+                    text=sample_text,
+                    voice=voice_id,
+                    voice_ru=voice_id,
+                    voice_en=voice_id,
+                    format="mp3",
+                    sample_rate="48000",
+                    language=language,
+                    speed="1.0",
+                    emotion="neutral",
+                )
+                
+                # Return audio file
+                return FileResponse(
+                    path=str(output_path),
+                    filename=f"preview_{voice_id}.mp3",
+                    media_type="audio/mpeg",
+                    headers={"Cache-Control": "public, max-age=3600"}  # Cache for 1 hour
+                )
+                
+            except Exception as e:
+                logger.error(f"Voice preview error for {voice_id}: {e}")
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to generate voice preview: {str(e)}"
+                )
+
         @self.app.get("/files")
         async def get_files():
             try:

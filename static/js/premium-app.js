@@ -8,6 +8,8 @@ class PremiumTTSApp {
         this.mixedLanguageMode = false;
         this.isProcessing = false;
         this.currentController = null;
+        this.currentPreviewAudio = null;
+        this.currentPreviewBtn = null;
         
         // Simple analytics
         this.analytics = {
@@ -341,6 +343,9 @@ class PremiumTTSApp {
                 <div class="voice-name">${voice.name}</div>
                 <div class="voice-desc">${voice.description}</div>
                 <div style="color: var(--accent-purple); font-size: 0.75rem; margin-top: 0.25rem; font-weight: 600;">PREMIUM</div>
+                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${voice.id}', 'mixed');" title="Preview voice">
+                    <i class="fas fa-play"></i>
+                </button>
             </div>
         `).join('');
         
@@ -379,17 +384,20 @@ class PremiumTTSApp {
         const ru = (this.voices['ru-RU'] || []).filter(v => v.premium);
         const en = (this.voices['en-US'] || []).filter(v => v.premium);
         
-        const render = (list, click, color) => list.map(v => `
+        const render = (list, click, color, lang) => list.map(v => `
             <div class="voice-card" data-voice="${v.id}" onclick="app.${click}('${v.id}')">
                 <div class="voice-avatar" style="background: ${color};">⭐</div>
                 <div class="voice-name">${v.name}</div>
                 <div class="voice-desc">${v.description}</div>
                 <div style="color: var(--accent-purple); font-size: 0.75rem; margin-top: 0.25rem; font-weight: 600;">PREMIUM</div>
+                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${v.id}', '${lang}');" title="Preview voice">
+                    <i class="fas fa-play"></i>
+                </button>
             </div>
         `).join('');
         
-        gridRu.innerHTML = ru.length ? render(ru, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет премиум-голосов</div>';
-        gridEn.innerHTML = en.length ? render(en, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">No premium voices</div>';
+        gridRu.innerHTML = ru.length ? render(ru, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)', 'ru-RU') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет премиум-голосов</div>';
+        gridEn.innerHTML = en.length ? render(en, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)', 'en-US') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">No premium voices</div>';
         
         if (ru.length && (!this.selectedVoiceRu || !ru.find(v => v.id === this.selectedVoiceRu))) {
             const def = ru.find(v => v.id === 'oksana') || ru[0];
@@ -398,6 +406,84 @@ class PremiumTTSApp {
         if (en.length && (!this.selectedVoiceEn || !en.find(v => v.id === this.selectedVoiceEn))) {
             const def = en.find(v => v.id === 'john') || en[0];
             this.selectVoiceEn(def.id);
+        }
+    }
+    
+    async playVoicePreview(voiceId, language) {
+        // Find the button element
+        const allBtns = document.querySelectorAll('.voice-preview-btn');
+        let btn = null;
+        allBtns.forEach(b => {
+            const card = b.closest('.voice-card');
+            if (card && card.dataset.voice === voiceId) {
+                btn = b;
+            }
+        });
+        
+        if (!btn) return;
+        
+        // If already playing this preview, stop it
+        if (this.currentPreviewAudio && !this.currentPreviewAudio.paused) {
+            this.currentPreviewAudio.pause();
+            this.currentPreviewAudio.currentTime = 0;
+            if (this.currentPreviewBtn) {
+                this.currentPreviewBtn.classList.remove('playing');
+                this.currentPreviewBtn.innerHTML = '<i class="fas fa-play"></i>';
+            }
+            // If clicking the same button, just stop
+            if (this.currentPreviewBtn === btn) {
+                this.currentPreviewBtn = null;
+                this.currentPreviewAudio = null;
+                return;
+            }
+        }
+        
+        // Show loading state
+        btn.classList.add('loading');
+        btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
+        
+        try {
+            // Fetch preview audio
+            const langParam = language === 'mixed' ? 'ru-RU' : language;
+            const response = await fetch(`/api/voice-preview/${voiceId}?language=${langParam}`);
+            
+            if (!response.ok) {
+                throw new Error('Failed to generate preview');
+            }
+            
+            // Create audio blob URL
+            const blob = await response.blob();
+            const audioUrl = URL.createObjectURL(blob);
+            
+            // Create and play audio
+            const audio = new Audio(audioUrl);
+            this.currentPreviewAudio = audio;
+            this.currentPreviewBtn = btn;
+            
+            // Update button to playing state
+            btn.classList.remove('loading');
+            btn.classList.add('playing');
+            btn.innerHTML = '<i class="fas fa-stop"></i>';
+            
+            // Handle audio end
+            audio.onended = () => {
+                btn.classList.remove('playing');
+                btn.innerHTML = '<i class="fas fa-play"></i>';
+                URL.revokeObjectURL(audioUrl);
+                this.currentPreviewBtn = null;
+                this.currentPreviewAudio = null;
+            };
+            
+            // Play the preview
+            await audio.play();
+            
+        } catch (error) {
+            console.error('Preview error:', error);
+            btn.classList.remove('loading', 'playing');
+            btn.innerHTML = '<i class="fas fa-exclamation-triangle"></i>';
+            setTimeout(() => {
+                btn.innerHTML = '<i class="fas fa-play"></i>';
+            }, 2000);
         }
     }
     
