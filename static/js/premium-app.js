@@ -2,12 +2,20 @@ class PremiumTTSApp {
     constructor() {
         this.appName = 'MAgNOlia TTS';
         this.currentLanguage = 'ru-RU';
-        this.selectedVoice = null;
+        this.selectedVoice =null;
         this.selectedVoiceRu = null;
         this.selectedVoiceEn = null;
         this.mixedLanguageMode = false;
         this.isProcessing = false;
         this.currentController = null;
+        
+        // Simple analytics
+        this.analytics = {
+            sessionStart: Date.now(),
+            events: [],
+            synthCount: 0,
+            errorCount: 0
+        };
         
         this.voices = {
             'ru-RU': [
@@ -272,6 +280,9 @@ class PremiumTTSApp {
     switchLanguage(lang) {
         this.currentLanguage = lang;
         
+        // Track language change
+        this.trackEvent('language_change', { language: lang });
+        
         // Update UI
         document.querySelectorAll('.language-option').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.lang === lang);
@@ -532,6 +543,14 @@ class PremiumTTSApp {
         
         this.startProcessing();
         
+        // Track synthesis start
+        this.trackEvent('synthesis_start', {
+            textLength: text.length,
+            language: this.currentLanguage,
+            mixedMode: this.mixedLanguageMode,
+            isLargeText: isLargeText
+        });
+        
         try {
             const formData = new FormData();
             formData.append('text', text);
@@ -629,6 +648,15 @@ class PremiumTTSApp {
             
             this.showStatus(successMessage, 'success');
             
+            // Track successful synthesis
+            this.analytics.synthCount++;
+            this.trackEvent('synthesis_success', {
+                textLength: text.length,
+                fileSize: blob.size,
+                outputType: outputTypeUsed,
+                filesCount: savedFilesCount
+            });
+            
             // Refresh file history, my history (DB), and stats
             setTimeout(() => {
                 this.loadFileHistory();
@@ -639,10 +667,17 @@ class PremiumTTSApp {
         } catch (error) {
             if (error.name === 'AbortError') {
                 this.showStatus('Synthesis cancelled', 'warning');
+                this.trackEvent('synthesis_cancelled');
             } else {
                 // Use enhanced error messages
                 const errorMessage = getErrorMessage(error.message);
                 this.showStatus(`❌ ${errorMessage}`, 'error');
+                
+                this.analytics.errorCount++;
+                this.trackEvent('synthesis_error', {
+                    error: error.message,
+                    textLength: text?.length || 0
+                });
             }
         } finally {
             this.stopProcessing();
@@ -1101,7 +1136,43 @@ class PremiumTTSApp {
         
         return cyrillicPattern.test(text) && latinPattern.test(text);
     }
+
+    // Simple analytics tracking (privacy-friendly, no external services)
+    trackEvent(eventName, data = {}) {
+        const event = {
+            name: eventName,
+            timestamp: Date.now(),
+            sessionDuration: Date.now() - this.analytics.sessionStart,
+            ...data
+        };
+        
+        this.analytics.events.push(event);
+        
+        // Log to console in dev mode
+        if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+            console.log('📊 Analytics:', eventName, data);
+        }
+        
+        // Optionally send to backend (commented out for privacy)
+        // fetch('/api/analytics', { 
+        //     method: 'POST', 
+        //     headers: { 'Content-Type': 'application/json' },
+        //     body: JSON.stringify(event)
+        // });
+    }
+
+    // Get analytics summary
+    getAnalyticsSummary() {
+        return {
+            sessionDuration: Math.floor((Date.now() - this.analytics.sessionStart) / 1000),
+            totalEvents: this.analytics.events.length,
+            synthCount: this.analytics.synthCount,
+            errorCount: this.analytics.errorCount,
+            events: this.analytics.events
+        };
+    }
 }
+
 
 // Initialize app when DOM is loaded
 document.addEventListener('DOMContentLoaded', () => {

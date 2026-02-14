@@ -858,6 +858,215 @@
             z-index: 1000;
         }
 
+        /* Keyboard Shortcuts Modal - Apple Style */
+        .shortcuts-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            z-index: 2000;
+            animation: fadeIn 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .shortcuts-modal.show {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .shortcuts-content {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: 2rem;
+            max-width: 600px;
+            width: 90%;
+            max-height: 80vh;
+            overflow-y: auto;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+            animation: slideIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+            position: relative;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: scale(0.9) translateY(20px);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+
+        .shortcuts-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .shortcuts-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            background: var(--primary-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .close-modal {
+            background: var(--hover-bg);
+            border: none;
+            color: var(--text-secondary);
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+
+        .close-modal:hover {
+            background: var(--border-color);
+            color: var(--text-primary);
+            transform: rotate(90deg);
+        }
+
+        .shortcut-section {
+            margin-bottom: 1.5rem;
+        }
+
+        .shortcut-section-title {
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.75rem;
+        }
+
+        .shortcut-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+            background: var(--hover-bg);
+            border-radius: 8px;
+            transition: all 0.2s ease;
+        }
+
+        .shortcut-item:hover {
+            background: var(--border-color);
+            transform: translateX(4px);
+        }
+
+        .shortcut-description {
+            color: var(--text-primary);
+            font-size: 0.9rem;
+        }
+
+        .shortcut-keys {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .key {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            padding: 0.25rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--accent-blue);
+            min-width: 32px;
+            text-align: center;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+
+        /* Apple-style Button Hover Effects */
+        button {
+            position: relative;
+            overflow: hidden;
+        }
+
+        button::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 0;
+            height: 0;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.1);
+            transform: translate(-50%, -50%);
+            transition: width 0.6s, height 0.6s;
+        }
+
+        button:active::before {
+            width: 300px;
+            height: 300px;
+        }
+
+        /* Apple-style Focus States */
+        button:focus-visible,
+        select:focus-visible,
+        input:focus-visible,
+        textarea:focus-visible {
+            outline: 2px solid var(--accent-blue);
+            outline-offset: 2px;
+        }
+
+        /* Smooth Transitions (Apple easing) */
+        * {
+            transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* Help Button */
+        .help-button {
+            position: fixed;
+            bottom: 2rem;
+            right: 2rem;
+            z-index: 1000;
+            background: var(--primary-gradient);
+            color: white;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            border: none;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            font-weight: 600;
+            box-shadow: 0 8px 24px rgba(102, 126, 234, 0.4);
+            transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .help-button:hover {
+            transform: scale(1.1) rotate(15deg);
+            box-shadow: 0 12px 32px rgba(102, 126, 234, 0.6);
+        }
+
+        .help-button:active {
+            transform: scale(0.95);
+        }
+
         /* Responsive */
         @media (max-width: 768px) {
             .container {
@@ -1318,7 +1527,118 @@
         console.log('Ctrl/Cmd + Enter - Synthesize speech');
         console.log('Escape - Cancel synthesis');
         console.log('Tab - Navigate form elements');
+        console.log('? - Show shortcuts guide');
+
+        // Keyboard Shortcuts Modal
+        function showShortcutsModal() {
+            const modal = document.getElementById('shortcutsModal');
+            modal.classList.add('show');
+            document.body.style.overflow = 'hidden';
+            
+            // Analytics
+            if (window.app && window.app.trackEvent) {
+                window.app.trackEvent('shortcuts_modal_opened');
+            }
+        }
+
+        function hideShortcutsModal() {
+            const modal = document.getElementById('shortcutsModal');
+            modal.classList.remove('show');
+            document.body.style.overflow = 'auto';
+        }
+
+        // Show modal on ? key
+        document.addEventListener('keydown', (e) => {
+            if (e.key === '?' && !e.target.matches('input, textarea')) {
+                e.preventDefault();
+                showShortcutsModal();
+            }
+            if (e.key === 'Escape') {
+                hideShortcutsModal();
+            }
+        });
+
+        // Close modal on backdrop click
+        document.querySelector('#shortcutsModal')?.addEventListener('click', (e) => {
+            if (e.target.id === 'shortcutsModal') {
+                hideShortcutsModal();
+            }
+        });
     </script>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <div id="shortcutsModal" class="shortcuts-modal">
+        <div class="shortcuts-content">
+            <div class="shortcuts-header">
+                <h2 class="shortcuts-title">
+                    <i class="fas fa-keyboard" aria-hidden="true"></i>
+                    Keyboard Shortcuts
+                </h2>
+                <button class="close-modal" onclick="hideShortcutsModal()" aria-label="Close modal">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </div>
+
+            <div class="shortcut-section">
+                <div class="shortcut-section-title">Synthesis</div>
+                <div class="shortcut-item">
+                    <span class="shortcut-description">Start speech synthesis</span>
+                    <div class="shortcut-keys">
+                        <span class="key">Ctrl</span>
+                        <span class="key">Enter</span>
+                    </div>
+                </div>
+                <div class="shortcut-item">
+                    <span class="shortcut-description">Cancel synthesis</span>
+                    <div class="shortcut-keys">
+                        <span class="key">Esc</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="shortcut-section">
+                <div class="shortcut-section-title">Navigation</div>
+                <div class="shortcut-item">
+                    <span class="shortcut-description">Navigate form elements</span>
+                    <div class="shortcut-keys">
+                        <span class="key">Tab</span>
+                    </div>
+                </div>
+                <div class="shortcut-item">
+                    <span class="shortcut-description">Open file upload</span>
+                    <div class="shortcut-keys">
+                        <span class="key">Ctrl</span>
+                        <span class="key">O</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="shortcut-section">
+                <div class="shortcut-section-title">Help</div>
+                <div class="shortcut-item">
+                    <span class="shortcut-description">Show this help</span>
+                    <div class="shortcut-keys">
+                        <span class="key">?</span>
+                    </div>
+                </div>
+                <div class="shortcut-item">
+                    <span class="shortcut-description">Close modal</span>
+                    <div class="shortcut-keys">
+                        <span class="key">Esc</span>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-color); font-size: 0.75rem; color: var(--text-secondary); text-align: center;">
+                💡 Tip: Press <span class="key" style="display: inline-block; margin: 0 0.25rem;">?</span> anytime to see shortcuts
+            </div>
+        </div>
+    </div>
+
+    <!-- Help Button (Floating) -->
+    <button class="help-button" onclick="showShortcutsModal()" aria-label="Show keyboard shortcuts" title="Keyboard Shortcuts (?)">
+        ?
+    </button>
 
     <script src="/static/js/premium-app.js"></script>
 </body>
