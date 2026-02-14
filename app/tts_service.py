@@ -116,6 +116,8 @@ class TTSService:
             outputType: str = Form("combined"),
             voiceRu: Optional[str] = Form(None),
             voiceEn: Optional[str] = Form(None),
+            speed: str = Form("1.0"),
+            emotion: str = Form("neutral"),
         ):
             loop = asyncio.get_running_loop()
             session_id = request.cookies.get("session_id") or str(uuid.uuid4())
@@ -124,7 +126,7 @@ class TTSService:
 
             voice_ru = voiceRu or voice
             voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
-            logger.info(f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}")
+            logger.info(f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}")
 
             try:
                 output_path, filename = await self.pipeline.run(
@@ -135,6 +137,8 @@ class TTSService:
                     format=format,
                     sample_rate=sampleRate,
                     language=language,
+                    speed=speed,
+                    emotion=emotion,
                 )
 
                 processing_time_ms = int((time.time() - start_time) * 1000)

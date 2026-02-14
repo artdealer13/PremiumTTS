@@ -552,6 +552,13 @@ class PremiumTTSApp {
             }
             formData.append('format', document.getElementById('format').value);
             formData.append('sampleRate', document.getElementById('sampleRate').value);
+            
+            // Advanced voice parameters for quality improvement
+            const speed = document.getElementById('speed')?.value || '1.0';
+            const emotion = document.getElementById('emotion')?.value || 'neutral';
+            formData.append('speed', speed);
+            formData.append('emotion', emotion);
+            
             // File name is now auto-generated, no need to send it
             formData.append('fileName', '');  // Deprecated parameter
             
@@ -633,7 +640,9 @@ class PremiumTTSApp {
             if (error.name === 'AbortError') {
                 this.showStatus('Synthesis cancelled', 'warning');
             } else {
-                this.showStatus(`❌ ${error.message}`, 'error');
+                // Use enhanced error messages
+                const errorMessage = getErrorMessage(error.message);
+                this.showStatus(`❌ ${errorMessage}`, 'error');
             }
         } finally {
             this.stopProcessing();
@@ -1121,4 +1130,64 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && window.app && window.app.isProcessing && window.app.currentController) {
         window.app.currentController.abort();
     }
-}); 
+});
+
+// Accordion toggle for Advanced Settings
+function toggleAdvancedSettings() {
+    const content = document.getElementById('advancedContent');
+    const icon = document.getElementById('advancedIcon');
+    content.classList.toggle('open');
+    icon.classList.toggle('open');
+}
+
+// Auto-detect language from text
+function detectLanguage() {
+    const text = document.getElementById('text').value;
+    if (!text.trim()) return;
+    
+    const cyrillicCount = (text.match(/[а-яё]/gi) || []).length;
+    const latinCount = (text.match(/[a-z]/gi) || []).length;
+    
+    // More than 10 characters and clear majority
+    if (cyrillicCount + latinCount < 10) return;
+    
+    if (cyrillicCount > latinCount * 2) {
+        // Mostly Russian
+        if (window.app) {
+            window.app.switchLanguage('ru-RU');
+        }
+        console.log('Auto-detected: Russian');
+    } else if (latinCount > cyrillicCount * 2) {
+        // Mostly English
+        if (window.app) {
+            window.app.switchLanguage('en-US');
+        }
+        console.log('Auto-detected: English');
+    } else if (cyrillicCount > 5 && latinCount > 5) {
+        // Mixed language
+        if (window.app && !window.app.mixedLanguageMode) {
+            console.log('Auto-detected: Mixed language - consider enabling mixed mode');
+        }
+    }
+}
+
+// Enhanced error messages
+function getErrorMessage(error) {
+    const errorMap = {
+        'Network request failed': '🌐 Network error: Check your internet connection',
+        'Failed to fetch': '🌐 Cannot connect to server',
+        '401': '🔑 Authorization error: Check your Yandex API key',
+        '403': '🚫 Access denied: Invalid API credentials',
+        '429': '⏱️ Rate limit: Too many requests, please wait',
+        '500': '⚠️ Server error: Please try again later',
+        '503': '🔧 Service unavailable: Server maintenance'
+    };
+    
+    for (const [key, message] of Object.entries(errorMap)) {
+        if (error.includes(key)) {
+            return message;
+        }
+    }
+    
+    return error; // Default: return original error
+} 

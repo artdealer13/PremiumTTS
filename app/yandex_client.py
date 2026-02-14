@@ -124,6 +124,8 @@ class YandexClient:
         sample_rate: str,
         folder_id: str,
         iam_token: str,
+        speed: str = "1.0",
+        emotion: str = "neutral",
         max_retries: int = 3
     ) -> bytes:
         """
@@ -139,7 +141,15 @@ class YandexClient:
         - Validation errors (client-side)
         
         Args:
-            ... (same as synthesize)
+            text: Text to synthesize
+            voice: Voice name
+            language: Language code
+            format: Audio format
+            sample_rate: Sample rate
+            folder_id: Yandex Cloud folder ID
+            iam_token: IAM authentication token
+            speed: Speech speed (0.1 to 3.0, default 1.0)
+            emotion: Voice emotion ('neutral', 'good', 'evil')
             max_retries: Maximum retry attempts (default 3)
             
         Returns:
@@ -159,7 +169,9 @@ class YandexClient:
                     format=format,
                     sample_rate=sample_rate,
                     folder_id=folder_id,
-                    iam_token=iam_token
+                    iam_token=iam_token,
+                    speed=speed,
+                    emotion=emotion
                 )
             
             except (YandexTimeoutError, YandexServerError) as e:
@@ -186,12 +198,27 @@ class YandexClient:
         raise last_exception or YandexAPIError("Synthesis failed after retries")
     
     async def synthesize(self, text: str, voice: str, language: str, format: str,
-                        sample_rate: str, folder_id: str, iam_token: str) -> bytes:
+                        sample_rate: str, folder_id: str, iam_token: str, 
+                        speed: str = "1.0", emotion: str = "neutral") -> bytes:
         """Synthesize text to speech - FULLY ASYNC.
         По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
         Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
+        
+        Args:
+            text: Text to synthesize
+            voice: Voice name (e.g., 'alena', 'filipp')
+            language: Language code (e.g., 'ru-RU')
+            format: Audio format ('lpcm', 'oggopus', 'mp3')
+            sample_rate: Sample rate ('48000', '16000', '8000')
+            folder_id: Yandex Cloud folder ID
+            iam_token: IAM authentication token
+            speed: Speech speed (0.1 to 3.0, default 1.0)
+            emotion: Voice emotion ('neutral', 'good', 'evil')
+        
+        Returns:
+            Audio bytes
         """
-        logger.info(f"Synthesize: text_len={len(text)}, voice={voice}, lang={language}, format={format}")
+        logger.info(f"Synthesize: text_len={len(text)}, voice={voice}, lang={language}, format={format}, speed={speed}, emotion={emotion}")
         logger.debug(f"IAM token: {iam_token[:20] if iam_token else 'None'}...")
         
         api_key = os.environ.get("YANDEX_API_KEY", "").strip()
@@ -206,10 +233,27 @@ class YandexClient:
             }
             if folder_id:
                 headers["x-folder-id"] = folder_id
-            data = {"text": text, "lang": language, "voice": voice, "format": format, "sampleRateHertz": sample_rate, "folderId": folder_id}
+            data = {
+                "text": text, 
+                "lang": language, 
+                "voice": voice, 
+                "format": format, 
+                "sampleRateHertz": sample_rate, 
+                "folderId": folder_id,
+                "speed": speed,
+                "emotion": emotion
+            }
         else:
             headers = {"Authorization": f"Bearer {iam_token}", "Content-Type": "application/x-www-form-urlencoded"}
-            data = {"text": text, "lang": language, "voice": voice, "format": format, "sampleRateHertz": sample_rate}
+            data = {
+                "text": text, 
+                "lang": language, 
+                "voice": voice, 
+                "format": format, 
+                "sampleRateHertz": sample_rate,
+                "speed": speed,
+                "emotion": emotion
+            }
             logger.debug(f"Using IAM auth, no folderId in request body")
         
         try:

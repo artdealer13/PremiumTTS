@@ -113,6 +113,8 @@ class SynthesisPipeline:
         language: str,
         iam_token: str,
         folder_id: str,
+        speed: str,
+        emotion: str,
     ) -> Tuple[List[bytes], List[str]]:
         """Синтез сегментов батчами. Returns (audio_chunks, errors)."""
         batch_size = SYNTHESIS_BATCH_SIZE if len(segments) > 10 else len(segments)
@@ -137,6 +139,8 @@ class SynthesisPipeline:
                         sample_rate,
                         folder_id,
                         iam_token,
+                        speed,
+                        emotion,
                     )
                 )
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -175,14 +179,27 @@ class SynthesisPipeline:
         format: str,
         sample_rate: str,
         language: str,
+        speed: str = "1.0",
+        emotion: str = "neutral",
     ) -> Tuple[Path, str]:
         """
         Выполнить синтез. Возвращает (путь_к_файлу, имя_файла).
         Raises: ValidationError, YandexAuthError, YandexAPIError, SynthesisError.
+        
+        Args:
+            text: Text to synthesize
+            voice: Primary voice name
+            voice_ru: Russian voice (for mixed mode)
+            voice_en: English voice (for mixed mode)
+            format: Audio format
+            sample_rate: Sample rate
+            language: Language mode ('ru-RU', 'en-US', 'mixed')
+            speed: Speech speed (0.1 to 3.0, default 1.0)
+            emotion: Voice emotion ('neutral', 'good', 'evil')
         """
         # Validate and sanitize input
         sanitized_text = self._validate(text, voice, voice_ru, voice_en, format, sample_rate, language)
-        logger.info(f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}")
+        logger.info(f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}")
 
         if language == "mixed":
             voice_ru = self.voice_manager.get_voice_for_language(voice_ru, "ru-RU")
@@ -198,7 +215,7 @@ class SynthesisPipeline:
         logger.debug(f"Prepared {len(segments)} segments for synthesis")
         
         audio_chunks, errors = await self._synthesize_segments(
-            segments, voice, voice_ru, voice_en, format, sample_rate, language, iam_token, folder_id
+            segments, voice, voice_ru, voice_en, format, sample_rate, language, iam_token, folder_id, speed, emotion
         )
 
         if not audio_chunks:

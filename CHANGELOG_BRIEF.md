@@ -1,5 +1,41 @@
 # Краткое резюме улучшений проекта
 
+## 🆕 v2.0.1 - 22 января 2025
+
+### Продвинутые параметры голоса (Speed & Emotion)
+
+**Новые возможности:**
+- ✨ **Speech Speed (0.1x - 3.0x)**: регулировка скорости речи
+  - Медленная речь (0.5x-0.8x) для обучения и изучения языков
+  - Ускоренная речь (1.5x-2.0x) для быстрого прослушивания аудиокниг
+  - Естественная скорость (1.0x) по умолчанию
+  
+- 🎭 **Emotion (neutral/good/evil)**: эмоциональная окраска голоса
+  - **neutral** - нейтральная интонация для новостей и документации
+  - **good** - дружелюбная, тёплая интонация для детских сказок
+  - **evil** - строгая, серьёзная интонация для предупреждений
+
+**Интеграция:**
+- ✅ Frontend: слайдер скорости с live preview, selector эмоций
+- ✅ Backend: FastAPI endpoint → SynthesisPipeline → YandexClient → API
+- ✅ CSS: стильные элементы управления с hover-эффектами
+- ✅ JavaScript: передача параметров через FormData
+- ✅ Тесты: 129/129 passed — полная совместимость
+
+**Документация:**
+- 📖 [VOICE_PARAMETERS.md](VOICE_PARAMETERS.md) - подробная техническая документация
+- 🚀 [VOICE_QUICK_START.md](VOICE_QUICK_START.md) - быстрое руководство с примерами
+- 🧪 [test_voice_params.sh](test_voice_params.sh) - тестовый скрипт для проверки
+
+**Файлы изменены:**
+- `templates/premium_index.html` - UI controls (speed slider, emotion select)
+- `static/js/premium-app.js` - FormData передача параметров
+- `app/tts_service.py` - endpoint `/synthesize_premium` с новыми параметрами
+- `app/synthesis.py` - SynthesisPipeline.run() поддержка speed/emotion
+- `app/yandex_client.py` - передача параметров в Yandex API
+
+---
+
 ## ✅ Что сделано
 
 ### 1. Обновлены библиотеки
