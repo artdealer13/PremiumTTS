@@ -29,6 +29,7 @@ logs/*.log.*
 tts_database.db
 
 # Secrets - КРИТИЧНО!
+.env
 service_account_key.json
 yandex_api_env.sh
 *.key

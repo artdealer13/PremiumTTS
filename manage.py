@@ -32,7 +32,7 @@ def test(args=[]):
 def smoke(): header("Smoke Test", C.YE); r = subprocess.run([sys.executable, "-m", "pytest", "tests/test_constants.py", "tests/test_exceptions.py", "tests/test_voice_manager.py", "-q"]); (ok if r.returncode == 0 else err)("Smoke test " + ("passed!" if r.returncode == 0 else "failed"))
 
 def demo(name=None):
-    demos = {"lang-detect": "demo_language_detector.py", "synthesis": "test_synthesis.py", "mixed": "mixed_audio_test.py", "voice-params": "audio_test_suite.py", "ux": "demo_improvements.py", "langdetect": "test_langdetect_upgrade.py"}
+    demos = {"lang-detect": "demos/demo_language_detector.py", "synthesis": "demos/test_synthesis.py", "mixed": "demos/mixed_audio_test.py", "voice-params": "demos/audio_test_suite.py", "ux": "demos/demo_improvements.py", "langdetect": "demos/test_langdetect_upgrade.py"}
     header("Demo Showcase")
     if not name or name == "all":
         info("Available: " + ", ".join(demos.keys()))
