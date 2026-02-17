@@ -251,11 +251,11 @@ class TTSService:
                 
                 sample_text = preview_texts.get(language, preview_texts["ru-RU"])
                 
-                # Synthesize short sample
+                # Synthesize short sample with proper parameters
                 output_path, _ = await self.pipeline.run(
                     text=sample_text,
                     voice=voice_id,
-                    voice_ru=voice_id,
+                    voice_ru=voice_id,  # Use same voice for both languages in preview
                     voice_en=voice_id,
                     format="mp3",
                     sample_rate="48000",
@@ -351,7 +351,7 @@ class TTSService:
                 "voices": self.voice_manager.get_voice_definitions(),
                 "supported_formats": ["mp3", "oggopus", "lpcm"],
                 "sample_rates": [8000, 16000, 48000],
-                "features": ["mixed_language", "premium_voices", "batch_processing"],
+                "features": ["mixed_language", "tts_voices", "batch_processing"],
             }
 
         @self.app.get("/api/history")

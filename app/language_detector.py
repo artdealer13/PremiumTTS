@@ -1,23 +1,32 @@
 """
 Language detection for mixed Russian/English text.
-Simplified and improved version with smarter context-aware detection.
+Professional implementation using Google's langdetect library with smart filtering.
 """
 import re
 import logging
 from typing import List, Dict, Any, Tuple
+
+try:
+    from langdetect import detect_langs, DetectorFactory, LangDetectException
+    # Set seed for consistent results
+    DetectorFactory.seed = 0
+    LANGDETECT_AVAILABLE = True
+except ImportError:
+    LANGDETECT_AVAILABLE = False
+    logging.warning("langdetect not available, falling back to regex-based detection")
 
 logger = logging.getLogger(__name__)
 
 
 class LanguageDetector:
     """
-    Detects language segments in mixed Russian/English text.
+    Professional language detector combining Google's langdetect with smart filtering.
     
     Strategy:
-    - Analyze text at sentence/phrase level, not word level
-    - Use character ratio to determine dominant language
-    - Treat technical terms and loanwords as part of the dominant language
-    - Avoid excessive language switching for natural speech
+    - Use langdetect (Google quality) for primary detection
+    - Filter out loanwords and technical terms
+    - Context-aware segment merging for natural speech
+    - Fallback to regex-based detection if langdetect unavailable
     """
     
     # Common loanwords and technical terms used in Russian speech
@@ -49,7 +58,11 @@ class LanguageDetector:
     
     def __init__(self):
         """Initialize language detector."""
-        pass
+        self.use_langdetect = LANGDETECT_AVAILABLE
+        if self.use_langdetect:
+            logger.info("Using langdetect (Google's language detector) for professional accuracy")
+        else:
+            logger.warning("Using fallback regex-based detection (install langdetect for better accuracy)")
     
     def detect_segments(self, text: str) -> List[Dict[str, Any]]:
         """
@@ -133,6 +146,103 @@ class LanguageDetector:
         return phrases
     
     def _detect_phrase_language(self, phrase: str) -> Tuple[str, float]:
+        """
+        Detect language of a phrase using langdetect or fallback to regex.
+        
+        Strategy with langdetect (Swiss precision):
+        1. Use langdetect for primary detection with confidence scores
+        2. Filter loanwords - if phrase only contains loanwords, treat as Russian
+        3. Check for strong language indicators
+        4. Smart fallback to Cyrillic ratio if detection uncertain
+        
+        Fallback strategy (regex-based):
+        - Character ratio analysis
+        - Loanword filtering
+        - English indicator detection
+        
+        Args:
+            phrase: Text phrase to analyze
+            
+        Returns:
+            Tuple of (language_code, confidence)
+            where confidence is 0.0-1.0
+        """
+        if self.use_langdetect:
+            return self._detect_with_langdetect(phrase)
+        else:
+            return self._detect_with_regex(phrase)
+    
+    def _detect_with_langdetect(self, phrase: str) -> Tuple[str, float]:
+        """
+        Swiss-precision detection using Google's langdetect.
+        
+        Returns:
+            Tuple of (language_code, confidence)
+        """
+        # Quick checks first
+        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
+        latin_count = len(self.LATIN_PATTERN.findall(phrase))
+        total_letters = cyrillic_count + latin_count
+        
+        if total_letters == 0:
+            return 'ru-RU', 0.3
+        
+        # Pure Cyrillic - definitely Russian
+        if latin_count == 0 and cyrillic_count > 0:
+            return 'ru-RU', 0.95
+        
+        # Check for loanwords - if only loanwords, treat as Russian context
+        words_lower = set(re.findall(r'\b\w+\b', phrase.lower()))
+        has_english_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
+        
+        if latin_count > 0 and words_lower and words_lower.issubset(self.LOANWORDS):
+            # Only technical terms/loanwords - keep in Russian context
+            return 'ru-RU', 0.8
+        
+        # Use langdetect for smart detection
+        try:
+            # detect_langs returns list of DetectedLanguage objects with .lang and .prob
+            detections = detect_langs(phrase)
+            
+            if not detections:
+                # Fallback to regex
+                return self._detect_with_regex(phrase)
+            
+            # Get top detection
+            top_detection = detections[0]
+            detected_lang = top_detection.lang
+            confidence = top_detection.prob
+            
+            # Map langdetect codes to our format
+            lang_map = {
+                'ru': 'ru-RU',
+                'en': 'en-US',
+            }
+            
+            mapped_lang = lang_map.get(detected_lang, 'ru-RU')
+            
+            # Boost confidence if we have strong indicators
+            if mapped_lang == 'en-US' and has_english_indicators:
+                confidence = min(0.95, confidence + 0.15)
+            
+            # If detected as English but high Cyrillic ratio, be skeptical
+            if mapped_lang == 'en-US' and cyrillic_count / total_letters > 0.3:
+                # Probably Russian with transliteration
+                return 'ru-RU', 0.7
+            
+            # If detected as Russian with some Latin but no English indicators
+            # and decent Cyrillic - trust it
+            if mapped_lang == 'ru-RU' and cyrillic_count > 0:
+                confidence = min(0.95, confidence + 0.1)
+            
+            return mapped_lang, float(confidence)
+            
+        except (LangDetectException, Exception) as e:
+            # Fallback to regex on any error
+            logger.debug(f"langdetect failed for phrase '{phrase[:50]}...': {e}")
+            return self._detect_with_regex(phrase)
+    
+    def _detect_with_regex(self, phrase: str) -> Tuple[str, float]:
         """
         Detect language of a phrase using character ratio and word analysis.
         

@@ -34,16 +34,14 @@ class TestVoiceManager(unittest.TestCase):
         self.assertEqual(voice, 'john')  # Default
     
     def test_voice_definitions(self):
-        """Test voice definitions structure - only premium voices now"""
+        """Test voice definitions structure"""
         definitions = self.manager.get_voice_definitions()
         self.assertIn('ru-RU', definitions)
         self.assertIn('en-US', definitions)
-        # Only premium voices are returned now
-        self.assertIn('premium', definitions['ru-RU'])
-        self.assertIn('premium', definitions['en-US'])
-        # Should have at least one premium voice
-        self.assertGreater(len(definitions['ru-RU']['premium']), 0)
-        self.assertGreater(len(definitions['en-US']['premium']), 0)
+        self.assertIn('voices', definitions['ru-RU'])
+        self.assertIn('voices', definitions['en-US'])
+        self.assertGreater(len(definitions['ru-RU']['voices']), 0)
+        self.assertGreater(len(definitions['en-US']['voices']), 0)
 
 if __name__ == '__main__':
     unittest.main()

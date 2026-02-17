@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""
+MAgNOlia TTS Management CLI
+Swiss Army Knife for all project operations
+"""
+import sys
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+# Try importing rich libraries, fallback to basic output
+try:
+    import typer
+    from rich.console import Console
+    from rich.table import Table
+    from rich.panel import Panel
+    from rich.progress import Progress, SpinnerColumn, TextColumn
+    RICH_AVAILABLE = True
+except ImportError:
+    RICH_AVAILABLE = False
+    # Fallback: create dummy classes
+    class Console:
+        def print(self, *args, **kwargs):
+            print(*args)
+    
+    # Simple Typer-like interface without actual typer
+    class SimpleTyper:
+        def __init__(self):
+            self.commands = {}
+        
+        def command(self, name=None):
+            def decorator(func):
+                cmd_name = name or func.__name__.replace('_', '-')
+                self.commands[cmd_name] = func
+                return func
+            return decorator
+        
+        def __call__(self):
+            if len(sys.argv) < 2:
+                self.show_help()
+                return
+            
+            cmd = sys.argv[1]
+            if cmd in self.commands:
+                # Basic argument parsing
+                try:
+                    self.commands[cmd]()
+                except TypeError:
+                    # Command expects arguments
+                    if len(sys.argv) > 2:
+                        self.commands[cmd](sys.argv[2])
+                    else:
+                        self.commands[cmd]()
+            elif cmd in ['--help', '-h', 'help']:
+                self.show_help()
+            else:
+                print(f"❌ Unknown command: {cmd}")
+                self.show_help()
+        
+        def show_help(self):
+            print("\n🎯 MAgNOlia TTS Management CLI\n")
+            print("Available commands:")
+            for cmd_name, func in self.commands.items():
+                doc = func.__doc__ or "No description"
+                print(f"  {cmd_name:15} {doc.strip().split(chr(10))[0]}")
+            print("\nUsage: python manage.py <command>\n")
+    
+    if not RICH_AVAILABLE:
+        typer = type('typer', (), {
+            'Typer': SimpleTyper,
+            'Option': lambda *args, **kwargs: None,
+            'Argument': lambda *args, **kwargs: None,
+            'Exit': SystemExit,
+        })()
+
+# Initialize
+if RICH_AVAILABLE:
+    app = typer.Typer(
+        name="manage",
+        help="🎯 MAgNOlia TTS Management CLI",
+        add_completion=True,
+    )
+    console = Console()
+else:
+    app = typer.Typer()
+    console = Console()
+
+# Project paths
+PROJECT_ROOT = Path(__file__).parent
+APP_DIR = PROJECT_ROOT / "app"
+TESTS_DIR = PROJECT_ROOT / "tests"
+
+
+# ============================================================================
+# SERVER COMMANDS
+# ============================================================================
+
+@app.command()
+def dev(
+    port: int = typer.Option(8084, help="Port to run on"),
+    reload: bool = typer.Option(True, help="Enable auto-reload"),
+    host: str = typer.Option("127.0.0.1", help="Host to bind to"),
+):
+    """
+    🚀 Start development server with auto-reload
+    
+    Example: python manage.py dev --port 8080
+    """
+    console.print(Panel.fit(
+        f"[bold cyan]Starting MAgNOlia TTS Development Server[/bold cyan]\n"
+        f"[green]Host:[/green] {host}:{port}\n"
+        f"[green]Auto-reload:[/green] {'✅ Enabled' if reload else '❌ Disabled'}",
+        border_style="cyan"
+    ))
+    
+    # Load environment
+    subprocess.run("source yandex_api_env.sh 2>/dev/null", shell=True)
+    
+    cmd = [
+        sys.executable, "run_app.py"
+    ]
+    
+    try:
+        subprocess.run(cmd, check=True)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Server stopped by user[/yellow]")
+    except subprocess.CalledProcessError as e:
+        console.print(f"[red]❌ Server crashed with exit code {e.returncode}[/red]")
+        raise typer.Exit(1)
+
+
+@app.command()
+def start():
+    """🎬 Quick start server (alias for dev)"""
+    dev()
+
+
+# ============================================================================
+# TESTING COMMANDS
+# ============================================================================
+
+@app.command()
+def test(
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+    coverage: bool = typer.Option(False, "--coverage", "-c", help="Generate coverage report"),
+    file: Optional[str] = typer.Option(None, "--file", "-f", help="Run specific test file"),
+    keyword: Optional[str] = typer.Option(None, "--keyword", "-k", help="Run tests matching keyword"),
+):
+    """
+    ✅ Run test suite with pytest
+    
+    Examples:
+      python manage.py test
+      python manage.py test --coverage
+      python manage.py test --file test_synthesis.py
+      python manage.py test --keyword "test_mixed"
+    """
+    console.print(Panel.fit(
+        "[bold green]Running Test Suite[/bold green]",
+        border_style="green"
+    ))
+    
+    cmd = [sys.executable, "-m", "pytest", "tests/"]
+    
+    if verbose:
+        cmd.append("-v")
+    else:
+        cmd.append("-q")
+    
+    if coverage:
+        cmd.extend(["--cov=app", "--cov-report=term-missing", "--cov-report=html"])
+    
+    if file:
+        cmd[-1] = f"tests/{file}" if not file.startswith("tests/") else file
+    
+    if keyword:
+        cmd.extend(["-k", keyword])
+    
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        progress.add_task(description="Running tests...", total=None)
+        
+        result = subprocess.run(cmd)
+    
+    if result.returncode == 0:
+        console.print("\n[bold green]✅ All tests passed![/bold green]")
+        if coverage:
+            console.print(f"[cyan]📊 Coverage report: {PROJECT_ROOT}/htmlcov/index.html[/cyan]")
+    else:
+        console.print("\n[bold red]❌ Some tests failed[/bold red]")
+        raise typer.Exit(result.returncode)
+
+
+@app.command()
+def smoke():
+    """💨 Quick smoke test (fast sanity check)"""
+    console.print("[cyan]Running smoke test...[/cyan]")
+    cmd = [
+        sys.executable, "-m", "pytest",
+        "tests/test_constants.py",
+        "tests/test_exceptions.py",
+        "tests/test_voice_manager.py",
+        "-v"
+    ]
+    subprocess.run(cmd)
+
+
+# ============================================================================
+# DEMO COMMANDS
+# ============================================================================
+
+@app.command()
+def demo(
+    name: str = typer.Argument("all", help="Demo name: lang-detect, synthesis, mixed, voice-params, ux, all"),
+):
+    """
+    🎭 Run interactive demos
+    
+    Available demos:
+      - lang-detect: Language detection showcase
+      - synthesis: TTS synthesis demo
+      - mixed: Mixed language demo
+      - voice-params: Voice parameters demo
+      - ux: UX improvements showcase
+      - all: Run all demos
+    
+    Example: python manage.py demo lang-detect
+    """
+    demos_map = {
+        "lang-detect": "demo_language_detector.py",
+        "synthesis": "test_synthesis.py",
+        "mixed": "mixed_audio_test.py",
+        "voice-params": "audio_test_suite.py",
+        "ux": "demo_improvements.py",
+    }
+    
+    if name == "all":
+        console.print(Panel.fit(
+            "[bold cyan]Running All Demos[/bold cyan]",
+            border_style="cyan"
+        ))
+        for demo_name, demo_file in demos_map.items():
+            console.print(f"\n[yellow]▶ Demo: {demo_name}[/yellow]")
+            if (PROJECT_ROOT / demo_file).exists():
+                subprocess.run([sys.executable, demo_file])
+            else:
+                console.print(f"[red]  ❌ Not found: {demo_file}[/red]")
+    elif name in demos_map:
+        demo_file = demos_map[name]
+        if (PROJECT_ROOT / demo_file).exists():
+            console.print(f"[cyan]Running {name} demo...[/cyan]")
+            subprocess.run([sys.executable, demo_file])
+        else:
+            console.print(f"[red]❌ Demo file not found: {demo_file}[/red]")
+            raise typer.Exit(1)
+    else:
+        console.print(f"[red]❌ Unknown demo: {name}[/red]")
+        console.print(f"[yellow]Available demos: {', '.join(demos_map.keys())}, all[/yellow]")
+        raise typer.Exit(1)
+
+
+# ============================================================================
+# GIT COMMANDS
+# ============================================================================
+
+@app.command()
+def git_save(
+    message: str = typer.Argument(..., help="Commit message"),
+    push: bool = typer.Option(True, help="Push to remote after commit"),
+):
+    """
+    💾 Git add, commit, and optionally push
+    
+    Example: python manage.py git-save "Added new feature"
+    """
+    console.print(Panel.fit(
+        "[bold blue]Git Operations[/bold blue]",
+        border_style="blue"
+    ))
+    
+    # Git add
+    console.print("[cyan]📦 Adding files...[/cyan]")
+    subprocess.run(["git", "add", "."], check=True)
+    
+    # Git commit
+    console.print(f"[cyan]💬 Committing: {message}[/cyan]")
+    result = subprocess.run(["git", "commit", "-m", message])
+    
+    if result.returncode != 0:
+        console.print("[yellow]⚠️  Nothing to commit[/yellow]")
+        return
+    
+    # Git push
+    if push:
+        console.print("[cyan]🚀 Pushing to remote...[/cyan]")
+        subprocess.run(["git", "push"], check=True)
+        console.print("[bold green]✅ Changes pushed successfully![/bold green]")
+    else:
+        console.print("[yellow]⏭️  Skipped push[/yellow]")
+
+
+@app.command()
+def git_status():
+    """📊 Show git status with rich formatting"""
+    result = subprocess.run(
+        ["git", "status", "--short"],
+        capture_output=True,
+        text=True
+    )
+    
+    if result.stdout:
+        table = Table(title="Git Status", border_style="blue")
+        table.add_column("Status", style="cyan")
+        table.add_column("File", style="white")
+        
+        for line in result.stdout.strip().split("\n"):
+            if line:
+                status = line[:2].strip()
+                file = line[3:].strip()
+                table.add_row(status, file)
+        
+        console.print(table)
+    else:
+        console.print("[green]✅ Working tree clean[/green]")
+
+
+# ============================================================================
+# QUALITY CHECKS
+# ============================================================================
+
+@app.command()
+def check(
+    security: bool = typer.Option(True, help="Run security checks"),
+    lint: bool = typer.Option(True, help="Run linting"),
+):
+    """
+    🔍 Run quality and security checks
+    
+    Example: python manage.py check
+    """
+    console.print(Panel.fit(
+        "[bold yellow]Running Quality Checks[/bold yellow]",
+        border_style="yellow"
+    ))
+    
+    all_passed = True
+    
+    # Python syntax check
+    console.print("\n[cyan]1️⃣ Checking Python syntax...[/cyan]")
+    py_files = list(APP_DIR.glob("*.py"))
+    for py_file in py_files:
+        result = subprocess.run(
+            [sys.executable, "-m", "py_compile", str(py_file)],
+            capture_output=True
+        )
+        if result.returncode != 0:
+            console.print(f"[red]❌ Syntax error in {py_file.name}[/red]")
+            all_passed = False
+    
+    if all_passed:
+        console.print("[green]✅ All Python files valid[/green]")
+    
+    # Imports check
+    console.print("\n[cyan]2️⃣ Checking imports...[/cyan]")
+    result = subprocess.run(
+        [sys.executable, "-c", "from app import tts_service, synthesis, yandex_client"],
+        capture_output=True
+    )
+    if result.returncode == 0:
+        console.print("[green]✅ All core imports working[/green]")
+    else:
+        console.print("[red]❌ Import errors found[/red]")
+        all_passed = False
+    
+    # Test quick run
+    console.print("\n[cyan]3️⃣ Running quick tests...[/cyan]")
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests/test_constants.py", "-q"],
+        capture_output=True
+    )
+    if result.returncode == 0:
+        console.print("[green]✅ Quick tests passed[/green]")
+    else:
+        console.print("[red]❌ Quick tests failed[/red]")
+        all_passed = False
+    
+    # Summary
+    console.print()
+    if all_passed:
+        console.print(Panel.fit(
+            "[bold green]✅ All checks passed![/bold green]",
+            border_style="green"
+        ))
+    else:
+        console.print(Panel.fit(
+            "[bold red]❌ Some checks failed[/bold red]",
+            border_style="red"
+        ))
+        raise typer.Exit(1)
+
+
+# ============================================================================
+# INFO COMMANDS
+# ============================================================================
+
+@app.command()
+def info():
+    """
+    📊 Show project information
+    """
+    table = Table(title="🎯 MAgNOlia TTS Project Info", border_style="cyan")
+    table.add_column("Component", style="cyan", width=20)
+    table.add_column("Details", style="white")
+    
+    # Count files
+    py_files = len(list(APP_DIR.glob("*.py")))
+    test_files = len(list(TESTS_DIR.glob("test_*.py")))
+    
+    # Count lines of code
+    total_lines = 0
+    for py_file in APP_DIR.glob("*.py"):
+        with open(py_file) as f:
+            total_lines += len(f.readlines())
+    
+    table.add_row("Version", "2.0.0")
+    table.add_row("Core Modules", str(py_files))
+    table.add_row("Test Files", str(test_files))
+    table.add_row("Lines of Code", f"~{total_lines:,}")
+    table.add_row("Framework", "FastAPI 0.115.6")
+    table.add_row("Language Detection", "langdetect (Google)")
+    table.add_row("CLI Framework", f"Typer {typer.__version__}")
+    
+    console.print(table)
+    
+    # Features
+    console.print("\n[bold cyan]✨ Key Features:[/bold cyan]")
+    features = [
+        "🎤 Premium TTS with Yandex Cloud",
+        "🌍 Mixed language support (RU/EN)",
+        "🎨 Dark/Light theme toggle",
+        "⌨️  Keyboard shortcuts modal",
+        "♿ ARIA accessibility",
+        "🎭 Voice preview (5-sec samples)",
+        "📊 Privacy-friendly analytics",
+    ]
+    for feature in features:
+        console.print(f"  {feature}")
+
+
+@app.command()
+def docs():
+    """📚 Show documentation links"""
+    table = Table(title="📚 Documentation", border_style="blue")
+    table.add_column("Document", style="cyan")
+    table.add_column("Description", style="white")
+    
+    table.add_row("README.md", "Project overview and quick start")
+    table.add_row("DEVELOPMENT.md", "Development guide and architecture")
+    table.add_row("DEPLOYMENT.md", "Production deployment guide")
+    table.add_row("YANDEX_SETUP.md", "Yandex Cloud API setup")
+    table.add_row("TESTING.md", "Testing guidelines")
+    
+    console.print(table)
+
+
+# ============================================================================
+# CLEANUP COMMANDS
+# ============================================================================
+
+@app.command()
+def clean(
+    cache: bool = typer.Option(True, help="Clean Python cache"),
+    logs: bool = typer.Option(False, help="Clean log files"),
+    audio: bool = typer.Option(False, help="Clean generated audio files"),
+):
+    """
+    🧹 Clean up generated files
+    
+    Example: python manage.py clean --logs --audio
+    """
+    console.print("[cyan]🧹 Cleaning up...[/cyan]")
+    
+    if cache:
+        console.print("[yellow]Removing Python cache...[/yellow]")
+        subprocess.run("find . -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null", shell=True)
+        subprocess.run("find . -type d -name '.pytest_cache' -exec rm -rf {} + 2>/dev/null", shell=True)
+        console.print("[green]✅ Cache cleaned[/green]")
+    
+    if logs:
+        console.print("[yellow]Removing log files...[/yellow]")
+        log_dir = PROJECT_ROOT / "logs"
+        if log_dir.exists():
+            for log_file in log_dir.glob("*.log"):
+                log_file.unlink()
+        console.print("[green]✅ Logs cleaned[/green]")
+    
+    if audio:
+        console.print("[yellow]Removing generated audio...[/yellow]")
+        audio_dir = PROJECT_ROOT / "audio_files"
+        if audio_dir.exists():
+            for audio_file in audio_dir.glob("*.mp3"):
+                audio_file.unlink()
+        console.print("[green]✅ Audio files cleaned[/green]")
+    
+    console.print("\n[bold green]✅ Cleanup complete![/bold green]")
+
+
+# ============================================================================
+# MAIN
+# ============================================================================
+
+if __name__ == "__main__":
+    app()

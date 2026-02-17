@@ -1191,9 +1191,6 @@
                             🇺🇸 English
                         </button>
                     </div>
-                    <button type="button" onclick="detectLanguage()" class="action-btn" style="padding: 0.75rem 1rem; font-size: 0.875rem; background: var(--accent-blue); white-space: nowrap;" aria-label="Auto-detect language from text" title="Automatically detect language">
-                        <i class="fas fa-magic" aria-hidden="true"></i> Auto-Detect
-                    </button>
                 </div>
             </div>
 
@@ -1272,14 +1269,11 @@
             <!-- Voice Selection -->
             <div class="form-section" id="singleVoiceSection">
                 <div class="section-title">
-                    <i class="fas fa-star"></i>
-                    Premium Voice Selection
-                </div>
-                <div style="margin-bottom: 1rem; padding: 1rem; background: rgba(165, 166, 255, 0.1); border-radius: 8px; font-size: 0.875rem;">
-                    <strong>⭐ Premium Quality:</strong> Только лучшие голоса высочайшего качества
+                    <i class="fas fa-microphone-alt"></i>
+                    Выбор голоса
                 </div>
                 <div class="voice-grid" id="voiceGrid">
-                    <!-- Premium voices will be populated by JavaScript -->
+                    <!-- Voices populated by JavaScript -->
                 </div>
             </div>
 
@@ -1295,11 +1289,11 @@
                 </div>
                 <div class="section-subtitle" style="margin-bottom: 0.5rem; font-size: 0.9rem; color: var(--accent-purple);">Голос для русского</div>
                 <div class="voice-grid" id="voiceGridRu" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 1.5rem;">
-                    <!-- RU premium voices -->
+                    <!-- RU voices -->
                 </div>
                 <div class="section-subtitle" style="margin-bottom: 0.5rem; font-size: 0.9rem; color: var(--accent-blue);">Голос для английского</div>
                 <div class="voice-grid" id="voiceGridEn" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
-                    <!-- EN premium voices -->
+                    <!-- EN voices -->
                 </div>
             </div>
 
@@ -1515,37 +1509,6 @@
             const icon = document.getElementById('advancedIcon');
             content.classList.toggle('open');
             icon.classList.toggle('open');
-        }
-
-        // Auto-detect language from text
-        function detectLanguage() {
-            const text = document.getElementById('text').value;
-            if (!text.trim()) return;
-            
-            const cyrillicCount = (text.match(/[а-яё]/gi) || []).length;
-            const latinCount = (text.match(/[a-z]/gi) || []).length;
-            
-            // More than 10 characters and clear majority
-            if (cyrillicCount + latinCount < 10) return;
-            
-            if (cyrillicCount > latinCount * 2) {
-                // Mostly Russian
-                if (window.app) {
-                    window.app.switchLanguage('ru-RU');
-                }
-                console.log('Auto-detected: Russian');
-            } else if (latinCount > cyrillicCount * 2) {
-                // Mostly English
-                if (window.app) {
-                    window.app.switchLanguage('en-US');
-                }
-                console.log('Auto-detected: English');
-            } else if (cyrillicCount > 5 && latinCount > 5) {
-                // Mixed language
-                if (window.app && !window.app.mixedLanguageMode) {
-                    console.log('Auto-detected: Mixed language - consider enabling mixed mode');
-                }
-            }
         }
 
         // Enhanced error messages

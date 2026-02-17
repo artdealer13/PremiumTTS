@@ -14,12 +14,41 @@ cryptography==44.0.0  # Latest stable - critical security fixes
 pydub==0.25.1  # Stable version for audio manipulation
 audioop-lts==0.2.2; python_version >= '3.13'  # Python 3.13+ compatibility
 
+# Language detection (Google's library)
+langdetect==1.0.9  # Professional language detection for mixed text
+
 # Templates
 jinja2==3.1.5  # Updated - security and performance improvements
+
+# Configuration Management (Enterprise-grade)
+pydantic-settings==2.13.0  # Centralized config with validation and .env support (latest stable)
+python-dotenv==1.0.1  # Load .env files automatically
+
+# CLI Framework (Professional command-line interface)
+typer[all]==0.15.1  # Modern CLI with auto-completion and help (includes rich)
+click==8.1.8  # Backup CLI framework (typer dependency)
+
+# Beautiful Terminal Output
+rich==13.9.4  # Beautiful formatting, progress bars, tables, syntax highlighting
+colorama==0.4.6  # Cross-platform colored terminal text
+
+# Advanced Logging (Better than standard logging)
+loguru==0.7.3  # Beautiful, powerful logging with rotation and formatting
+
+# Caching (Performance optimization)
+cachetools==5.5.0  # In-memory caching for API calls and voice preview
+
+# Retry Logic (Network resilience)
+tenacity==9.0.0  # Advanced retry/backoff for API calls (better than manual retry)
+
+# HTTP Utilities
+python-multipart==0.0.18  # Already present but good for file uploads
 
 # Testing
 pytest==8.3.4  # Latest stable version with better async support
 pytest-asyncio==0.25.2  # For testing async functions
+pytest-cov==6.0.0  # Code coverage reports
+pytest-mock==3.14.0  # Mocking support for tests
 
 # Development tools (optional but recommended)
 # pip-audit  # For security vulnerability checking

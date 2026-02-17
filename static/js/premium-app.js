@@ -21,218 +21,16 @@ class PremiumTTSApp {
         
         this.voices = {
             'ru-RU': [
-                // Standard voices
-                {
-                    id: 'alena',
-                    name: 'Алена',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Приятный женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'filipp',
-                    name: 'Филипп',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Мужской голос среднего тембра',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'ermil',
-                    name: 'Ермил',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Выразительный мужской голос',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'jane',
-                    name: 'Джейн',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Энергичный женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'omazh',
-                    name: 'Омаж',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Глубокий мужской голос',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'zahar',
-                    name: 'Захар',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Спокойный мужской голос',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'dasha',
-                    name: 'Даша',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Молодой женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'julia',
-                    name: 'Юлия',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Профессиональный женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'lera',
-                    name: 'Лера',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Дружелюбный женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'masha',
-                    name: 'Маша',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Теплый женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'marina',
-                    name: 'Марина',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Элегантный женский голос',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'alexander',
-                    name: 'Александр',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Авторитетный мужской голос',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'kirill',
-                    name: 'Кирилл',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Современный мужской голос',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'anton',
-                    name: 'Антон',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Динамичный мужской голос',
-                    emoji: '👨',
-                    premium: false
-                },
-                // Premium voices
-                {
-                    id: 'oksana',
-                    name: 'Оксана',
-                    category: 'Premium',
-                    gender: 'female',
-                    description: 'Премиальный женский голос',
-                    emoji: '⭐',
-                    premium: true
-                },
-                // Children voices
-                {
-                    id: 'amira',
-                    name: 'Амира',
-                    category: 'Children',
-                    gender: 'female',
-                    description: 'Детский женский голос',
-                    emoji: '👧',
-                    premium: false
-                },
-                {
-                    id: 'madi',
-                    name: 'Мади',
-                    category: 'Children',
-                    gender: 'male',
-                    description: 'Детский мужской голос',
-                    emoji: '👦',
-                    premium: false
-                }
+                { id: 'oksana', name: 'Оксана', category: 'Standard', gender: 'female', description: 'Женский голос высокого качества', emoji: '👩', premium: false },
+                { id: 'alena', name: 'Алена', category: 'Standard', gender: 'female', description: 'Приятный женский голос', emoji: '👩', premium: false },
+                { id: 'filipp', name: 'Филипп', category: 'Standard', gender: 'male', description: 'Мужской голос среднего тембра', emoji: '👨', premium: false },
+                { id: 'jane', name: 'Джейн', category: 'Standard', gender: 'female', description: 'Энергичный женский голос', emoji: '👩', premium: false }
             ],
             'en-US': [
-                {
-                    id: 'john',
-                    name: 'John',
-                    category: 'Premium',
-                    gender: 'male',
-                    description: 'Classic American male voice',
-                    emoji: '👨',
-                    premium: true
-                },
-                {
-                    id: 'lea',
-                    name: 'Lea',
-                    category: 'Premium',
-                    gender: 'female',
-                    description: 'Professional female voice',
-                    emoji: '👩',
-                    premium: true
-                },
-                {
-                    id: 'brian',
-                    name: 'Brian',
-                    category: 'Standard',
-                    gender: 'male',
-                    description: 'Friendly American male voice',
-                    emoji: '👨',
-                    premium: false
-                },
-                {
-                    id: 'linda',
-                    name: 'Linda',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Warm female voice',
-                    emoji: '👩',
-                    premium: false
-                },
-                {
-                    id: 'jordan',
-                    name: 'Jordan',
-                    category: 'Standard',
-                    gender: 'unisex',
-                    description: 'Premium versatile voice',
-                    emoji: '⭐',
-                    premium: false
-                },
-                {
-                    id: 'marina',
-                    name: 'Marina',
-                    category: 'Standard',
-                    gender: 'female',
-                    description: 'Premium elegant female voice',
-                    emoji: '⭐',
-                    premium: false
-                }
+                { id: 'john', name: 'John', category: 'Standard', gender: 'male', description: 'Classic American male voice', emoji: '👨', premium: false },
+                { id: 'lea', name: 'Lea', category: 'Standard', gender: 'female', description: 'Professional female voice', emoji: '👩', premium: false },
+                { id: 'brian', name: 'Brian', category: 'Standard', gender: 'male', description: 'Friendly American male voice', emoji: '👨', premium: false },
+                { id: 'linda', name: 'Linda', category: 'Standard', gender: 'female', description: 'Warm female voice', emoji: '👩', premium: false }
             ]
         };
         
@@ -326,32 +124,27 @@ class PremiumTTSApp {
     
     updateVoiceGrid() {
         const grid = document.getElementById('voiceGrid');
-        // Show only premium voices
-        const allVoices = this.voices[this.currentLanguage];
-        const premiumVoices = allVoices.filter(v => v.premium);
+        const allVoices = this.voices[this.currentLanguage] || [];
         
-        if (premiumVoices.length === 0) {
-            grid.innerHTML = '<div style="text-align: center; padding: 2rem; color: var(--text-secondary);">No premium voices available</div>';
+        if (allVoices.length === 0) {
+            grid.innerHTML = '<div style="text-align: center; padding: 2rem; color: var(--text-secondary);">Нет доступных голосов</div>';
             return;
         }
         
-        grid.innerHTML = premiumVoices.map(voice => `
+        const lang = this.currentLanguage;
+        grid.innerHTML = allVoices.map(voice => `
             <div class="voice-card" data-voice="${voice.id}" onclick="app.selectVoice('${voice.id}')">
-                <div class="voice-avatar" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);">
-                    ⭐
-                </div>
+                <div class="voice-avatar" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);">${voice.emoji}</div>
                 <div class="voice-name">${voice.name}</div>
                 <div class="voice-desc">${voice.description}</div>
-                <div style="color: var(--accent-purple); font-size: 0.75rem; margin-top: 0.25rem; font-weight: 600;">PREMIUM</div>
-                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${voice.id}', 'mixed');" title="Preview voice">
+                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${voice.id}', '${lang}');" title="Прослушать">
                     <i class="fas fa-play"></i>
                 </button>
             </div>
         `).join('');
         
-        // Select first premium voice by default
-        if (!this.selectedVoice || !premiumVoices.find(v => v.id === this.selectedVoice)) {
-            this.selectVoice(premiumVoices[0].id);
+        if (!this.selectedVoice || !allVoices.find(v => v.id === this.selectedVoice)) {
+            this.selectVoice(allVoices[0].id);
         }
     }
     
@@ -381,23 +174,22 @@ class PremiumTTSApp {
     updateDualVoiceGrids() {
         const gridRu = document.getElementById('voiceGridRu');
         const gridEn = document.getElementById('voiceGridEn');
-        const ru = (this.voices['ru-RU'] || []).filter(v => v.premium);
-        const en = (this.voices['en-US'] || []).filter(v => v.premium);
+        const ru = this.voices['ru-RU'] || [];
+        const en = this.voices['en-US'] || [];
         
         const render = (list, click, color, lang) => list.map(v => `
             <div class="voice-card" data-voice="${v.id}" onclick="app.${click}('${v.id}')">
-                <div class="voice-avatar" style="background: ${color};">⭐</div>
+                <div class="voice-avatar" style="background: ${color};">${v.emoji}</div>
                 <div class="voice-name">${v.name}</div>
                 <div class="voice-desc">${v.description}</div>
-                <div style="color: var(--accent-purple); font-size: 0.75rem; margin-top: 0.25rem; font-weight: 600;">PREMIUM</div>
-                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${v.id}', '${lang}');" title="Preview voice">
+                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${v.id}', '${lang}');" title="Прослушать">
                     <i class="fas fa-play"></i>
                 </button>
             </div>
         `).join('');
         
-        gridRu.innerHTML = ru.length ? render(ru, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)', 'ru-RU') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет премиум-голосов</div>';
-        gridEn.innerHTML = en.length ? render(en, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)', 'en-US') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">No premium voices</div>';
+        gridRu.innerHTML = ru.length ? render(ru, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)', 'ru-RU') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет голосов</div>';
+        gridEn.innerHTML = en.length ? render(en, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)', 'en-US') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет голосов</div>';
         
         if (ru.length && (!this.selectedVoiceRu || !ru.find(v => v.id === this.selectedVoiceRu))) {
             const def = ru.find(v => v.id === 'oksana') || ru[0];
@@ -443,9 +235,9 @@ class PremiumTTSApp {
         btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
         
         try {
-            // Fetch preview audio
-            const langParam = language === 'mixed' ? 'ru-RU' : language;
-            const response = await fetch(`/api/voice-preview/${voiceId}?language=${langParam}`);
+            // Fetch preview audio (language: ru-RU or en-US)
+            const langParam = (language === 'ru-RU' || language === 'en-US') ? language : 'ru-RU';
+            const response = await fetch(`/api/voice-preview/${voiceId}?language=${encodeURIComponent(langParam)}`);
             
             if (!response.ok) {
                 throw new Error('Failed to generate preview');
