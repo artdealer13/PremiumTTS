@@ -1540,9 +1540,7 @@ class PremiumTTSApp {
         audioPlayer.src = audioUrl;
         audioPlayer.load();
         
-        if (fileNameSpan) file
-
-NameSpan.textContent = filename;
+        if (fileNameSpan) fileNameSpan.textContent = filename;
         if (fileSizeSpan) fileSizeSpan.textContent = Utils.formatSize(fileSize);
         if (downloadBtn) {
             downloadBtn.href = audioUrl;

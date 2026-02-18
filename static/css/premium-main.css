@@ -807,6 +807,12 @@
             color: var(--warning);
         }
 
+        .status-info {
+            background: rgba(88, 166, 255, 0.1);
+            border: 1px solid var(--accent-blue);
+            color: var(--accent-blue);
+        }
+
         /* Output Type Selection */
         .output-option input[type="radio"]:checked + .option-card {
             border-color: var(--accent-purple);

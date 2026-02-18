@@ -49,7 +49,6 @@
     border-radius: 3px;
     position: relative;
     cursor: pointer;
-    overflow: hidden;
 }
 
 .highlight-player .progress-fill {
