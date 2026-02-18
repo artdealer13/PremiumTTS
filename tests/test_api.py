@@ -1,5 +1,6 @@
 """API tests with mocked Yandex client — no real HTTP calls"""
 import asyncio
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -263,6 +264,27 @@ class TestAPI(unittest.TestCase):
             data = r.json()
             self.assertEqual(data.get("status"), "success")
             self.assertIn("deleted_count", data)
+
+        _run(_test())
+
+    def test_delete_cleanup_removes_managed_temp_files(self):
+        async def _test():
+            temp_dir = Path(tempfile.gettempdir())
+            temp_file = temp_dir / "premiumtts_api_cleanup_test.mp3"
+            temp_file.write_bytes(b"test-audio-bytes")
+
+            try:
+                r = await self.client.delete("/files/cleanup?delete_all=true")
+                self.assertEqual(r.status_code, 200)
+                data = r.json()
+
+                self.assertEqual(data.get("status"), "success")
+                self.assertIn("deleted_temp_count", data)
+                self.assertGreaterEqual(data.get("deleted_temp_count", 0), 1)
+                self.assertFalse(temp_file.exists())
+            finally:
+                if temp_file.exists():
+                    temp_file.unlink()
 
         _run(_test())
 
