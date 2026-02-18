@@ -256,6 +256,14 @@ class TTSService:
         async def voice_preview(voice_id: str, language: str = Query("ru-RU")):
             """Generate a short voice preview (5-second sample)"""
             try:
+                if language not in ("ru-RU", "en-US"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Unsupported language for preview. Use ru-RU or en-US.",
+                    )
+
+                normalized_voice = self.voice_manager.get_voice_for_language(voice_id, language)
+
                 # Sample texts for different languages
                 preview_texts = {
                     "ru-RU": "Привет! Это образец моего голоса. Как вам звучание?",
@@ -267,9 +275,9 @@ class TTSService:
                 # Synthesize short sample with proper parameters
                 output_path, _ = await self.pipeline.run(
                     text=sample_text,
-                    voice=voice_id,
-                    voice_ru=voice_id,  # Use same voice for both languages in preview
-                    voice_en=voice_id,
+                    voice=normalized_voice,
+                    voice_ru=normalized_voice,  # Use same voice for both languages in preview
+                    voice_en=normalized_voice,
                     format="mp3",
                     sample_rate="48000",
                     language=language,
@@ -280,11 +288,13 @@ class TTSService:
                 # Return audio file
                 return FileResponse(
                     path=str(output_path),
-                    filename=f"preview_{voice_id}.mp3",
+                    filename=f"preview_{normalized_voice}.mp3",
                     media_type="audio/mpeg",
                     headers={"Cache-Control": "public, max-age=3600"},  # Cache for 1 hour
                 )
 
+            except HTTPException:
+                raise
             except Exception as e:
                 logger.error(f"Voice preview error for {voice_id}: {e}")
                 raise HTTPException(

@@ -260,6 +260,38 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.pipeline.audio_processor.combine_chunks.assert_not_called()
         self.assertTrue(path.exists())
 
+    def test_run_invalid_language_raises_validation_error(self):
+        """Неподдерживаемый язык должен падать на валидации (400)."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._run(
+                self.pipeline.run(
+                    text="Hello",
+                    voice="john",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="de-DE",
+                )
+            )
+        self.assertEqual(ctx.exception.http_status, 400)
+
+    def test_run_non_mixed_normalizes_voice_by_language(self):
+        """Для non-mixed режимов голос нормализуется VoiceManager-ом."""
+        self._run(
+            self.pipeline.run(
+                text="Hello world",
+                voice="unknown_voice",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="en-US",
+            )
+        )
+        args = self.pipeline.yandex_client.synthesize_with_retry.call_args[0]
+        self.assertEqual(args[1], "john")
+
 
 if __name__ == "__main__":
     unittest.main()

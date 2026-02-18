@@ -59,6 +59,11 @@ class SynthesisPipeline:
         language: str,
     ) -> str:
         """Валидация и санитизация входных данных. Returns sanitized text."""
+        if language not in ("ru-RU", "en-US", "mixed"):
+            raise ValidationError(
+                "Неподдерживаемый язык. Используйте ru-RU, en-US или mixed."
+            )
+
         # Sanitize and validate text (includes length check)
         sanitized_text = self.text_sanitizer.sanitize(text, max_length=TEXT_MAX_LENGTH)
         logger.debug(f"Text sanitized: {len(text)} → {len(sanitized_text)} chars")
@@ -208,6 +213,14 @@ class SynthesisPipeline:
         logger.info(
             f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}"
         )
+
+        if language in ("ru-RU", "en-US"):
+            normalized_voice = self.voice_manager.get_voice_for_language(voice, language)
+            if normalized_voice != voice:
+                logger.warning(
+                    f"Voice '{voice}' is not valid for {language}; using '{normalized_voice}'"
+                )
+            voice = normalized_voice
 
         if language == "mixed":
             voice_ru = self.voice_manager.get_voice_for_language(voice_ru, "ru-RU")

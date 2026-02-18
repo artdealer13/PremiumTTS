@@ -218,6 +218,40 @@ class TestAPI(unittest.TestCase):
 
         _run(_test())
 
+    def test_post_synthesize_invalid_language_rejected(self):
+        async def _test():
+            r = await self.client.post(
+                "/synthesize_premium",
+                data={
+                    "text": "Hello",
+                    "voice": "john",
+                    "format": "mp3",
+                    "sampleRate": "48000",
+                    "language": "de-DE",
+                },
+            )
+            self.assertEqual(r.status_code, 400, r.text[:500] if r.text else "")
+            self.assertIn("Неподдерживаемый язык", (r.json() or {}).get("detail", ""))
+
+        _run(_test())
+
+    def test_voice_preview_invalid_language_rejected(self):
+        async def _test():
+            r = await self.client.get("/api/voice-preview/oksana?language=de-DE")
+            self.assertEqual(r.status_code, 400, r.text[:500] if r.text else "")
+
+        _run(_test())
+
+    def test_voice_preview_unknown_voice_falls_back(self):
+        async def _test():
+            r = await self.client.get("/api/voice-preview/unknown_voice?language=en-US")
+            self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")
+            en_calls = [(t, v, lang) for t, v, lang in SYNTHESIZE_CALLS if lang == "en-US"]
+            self.assertGreater(len(en_calls), 0)
+            self.assertEqual(en_calls[-1][1], "john")
+
+        _run(_test())
+
     def test_delete_cleanup(self):
         async def _test():
             r = await self.client.delete("/files/cleanup?days=7")
