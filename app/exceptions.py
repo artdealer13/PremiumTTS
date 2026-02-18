@@ -74,6 +74,15 @@ class YandexTimeoutError(TTSAppError):
     )
 
 
+class YandexNoKeyError(TTSAppError):
+    """Отсутствует ключ/конфиг для Yandex."""
+    http_status = 503
+    user_message = (
+        "Нет ключа Yandex. Добавьте service_account_key.json. "
+        "Инструкция: YANDEX_KEY_PROMPT.md (скопируй промпт в Yandex GPT / ChatGPT)."
+    )
+
+
 class SynthesisError(TTSAppError):
     """Ошибка синтеза (нет аудио, склейка и т.п.)."""
     http_status = 500

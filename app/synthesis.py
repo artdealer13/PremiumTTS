@@ -13,7 +13,6 @@ from loguru import logger
 
 from .constants import (
     TEXT_MAX_LENGTH,
-    SEGMENT_LIMIT_MIXED,
     VALID_FORMATS,
     VALID_SAMPLE_RATES,
     SYNTHESIS_BATCH_SIZE,
@@ -23,6 +22,7 @@ from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
 from .text_processor import split_text
 from .text_sanitizer import TextSanitizer
+from .settings import settings
 
 
 class SynthesisPipeline:
@@ -94,9 +94,9 @@ class SynthesisPipeline:
         """Подготовка сегментов. Mixed: детекция. Иначе: разбивка по длине."""
         if language == "mixed":
             segments = self.language_detector.detect_segments(text)
-            if len(segments) > SEGMENT_LIMIT_MIXED:
+            if len(segments) > settings.mixed_segment_limit:
                 raise ValidationError(
-                    f"Слишком много переключений языков (лимит {SEGMENT_LIMIT_MIXED} сегментов). "
+                    f"Слишком много переключений языков (лимит {settings.mixed_segment_limit} сегментов). "
                     "Упростите текст или сократите микс."
                 )
             ru_count = sum(1 for s in segments if s["language"] == "ru-RU")

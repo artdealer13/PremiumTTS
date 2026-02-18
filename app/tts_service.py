@@ -218,9 +218,28 @@ class TTSService:
                     detail="Превышено время ожидания ответа от Yandex API. Попробуйте уменьшить размер текста или повторить запрос.",
                 )
 
+            except (OSError, IOError) as e:
+                error_msg = f"Filesystem error: {e}"
+                logger.error(error_msg, exc_info=True)
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="error",
+                        error_message="filesystem",
+                    ),
+                )
+                raise HTTPException(
+                    status_code=500,
+                    detail="Ошибка сохранения аудио. Проверьте доступ к диску.",
+                )
+
             except Exception as e:
                 error_msg = str(e)
-                logger.error(f"Synthesis error: {error_msg}", exc_info=True)
+                logger.error(f"Unexpected synthesis error: {error_msg}", exc_info=True)
                 processing_time_ms = int((time.time() - start_time) * 1000)
                 await loop.run_in_executor(
                     None,
@@ -295,10 +314,18 @@ class TTSService:
 
             except HTTPException:
                 raise
-            except Exception as e:
-                logger.error(f"Voice preview error for {voice_id}: {e}")
+            except TTSAppError as e:
+                logger.warning(f"Voice preview known error for {voice_id}: {e.user_message}")
+                raise HTTPException(status_code=e.http_status, detail=e.user_message)
+            except (OSError, IOError) as e:
+                logger.error(f"Filesystem error in voice preview {voice_id}: {e}")
                 raise HTTPException(
-                    status_code=500, detail=f"Failed to generate voice preview: {str(e)}"
+                    status_code=500, detail="Ошибка файловой системы при генерации превью."
+                )
+            except Exception as e:
+                logger.error(f"Unexpected voice preview error for {voice_id}: {e}", exc_info=True)
+                raise HTTPException(
+                    status_code=500, detail="Не удалось создать превью голоса."
                 )
 
         @self.app.get("/files")

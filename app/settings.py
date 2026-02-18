@@ -172,6 +172,41 @@ class AppSettings(BaseSettings):
         default=True,
         description="Enable mixed language detection"
     )
+
+    # ============ Mixed Detection Thresholds ============
+
+    mixed_segment_limit: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+        description="Maximum number of language segments in mixed mode"
+    )
+
+    mixed_dominance_threshold: float = Field(
+        default=0.7,
+        gt=0,
+        lt=1,
+        description="Dominance threshold for deciding language in mixed phrases"
+    )
+
+    mixed_cyrillic_skeptic_threshold: float = Field(
+        default=0.3,
+        gt=0,
+        lt=1,
+        description="If EN detected but Cyrillic ratio is above this, fallback to RU"
+    )
+
+    mixed_langdetect_cache_size: int = Field(
+        default=1000,
+        ge=10,
+        description="Max cache entries for language detection"
+    )
+
+    mixed_langdetect_cache_ttl: int = Field(
+        default=3600,
+        ge=30,
+        description="TTL (seconds) for language detection cache"
+    )
     
     # ============ Rate Limiting ============
     
@@ -231,6 +266,15 @@ class AppSettings(BaseSettings):
         allowed = {'48000', '16000', '8000'}
         if v not in allowed:
             raise ValueError(f"Sample rate must be one of {allowed}")
+        return v
+
+    @field_validator('mixed_cyrillic_skeptic_threshold')
+    @classmethod
+    def validate_mixed_thresholds(cls, v: float, info) -> float:
+        """Ensure mixed detection thresholds are consistent."""
+        dominance = info.data.get('mixed_dominance_threshold')
+        if dominance is not None and v >= dominance:
+            raise ValueError("mixed_cyrillic_skeptic_threshold must be less than mixed_dominance_threshold")
         return v
     
     # ============ Helper Methods ============

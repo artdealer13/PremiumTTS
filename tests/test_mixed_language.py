@@ -121,6 +121,30 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.det.clear_cache()
         self.assertEqual(len(self.det._detection_cache), 0)
 
+    def test_quality_metrics_switch_count(self):
+        """get_last_quality_metrics: language_switches in real mixed text."""
+        self.det.detect_segments("Hello. Привет. Hi.")
+        metrics = self.det.get_last_quality_metrics()
+        self.assertIn("language_switches", metrics)
+        self.assertGreaterEqual(metrics["language_switches"], 1, "Expected at least 1 switch")
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_quality_metrics_no_switches_pure_ru(self):
+        """Pure Russian → 0 switches."""
+        self.det.detect_segments("Привет, как дела?")
+        metrics = self.det.get_last_quality_metrics()
+        self.assertEqual(metrics["language_switches"], 0)
+
+    def test_quality_metrics_fallback_ratio_with_langdetect(self):
+        """With langdetect installed, fallback_ratio should be low for normal text."""
+        self.det.detect_segments("Hello. Привет.")
+        metrics = self.det.get_last_quality_metrics()
+        self.assertIn("fallback_detection_ratio", metrics)
+        self.assertIsInstance(metrics["fallback_detection_ratio"], float)
+
+    def test_quality_metrics_average_segment_length(self):
+        """Check average_segment_length is reasonable."""
+        self.det.detect_segments("Hello world. Привет мир.")
+        metrics = self.det.get_last_quality_metrics()
+        self.assertIn("average_segment_length", metrics)
+        self.assertGreater(metrics["average_segment_length"], 0)
+

@@ -17,6 +17,7 @@ from tenacity import (
 
 from .exceptions import (
     YandexAuthError,
+    YandexNoKeyError,
     YandexRateLimitError,
     YandexQuotaExceededError,
     YandexServerError,
@@ -36,10 +37,13 @@ class NoKeyYandexClient:
     service_account = {}
 
     async def get_iam_token(self) -> str:
-        raise Exception(NO_KEY_MESSAGE)
+        raise YandexNoKeyError()
 
     async def synthesize(self, *args, **kwargs) -> bytes:
-        raise Exception(NO_KEY_MESSAGE)
+        raise YandexNoKeyError()
+
+    async def synthesize_with_retry(self, *args, **kwargs) -> bytes:
+        raise YandexNoKeyError()
 
     async def close(self):
         pass

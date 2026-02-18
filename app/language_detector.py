@@ -9,6 +9,8 @@ from typing import List, Dict, Any, Tuple
 from loguru import logger
 from cachetools import TTLCache
 
+from .settings import settings
+
 try:
     from langdetect import detect_langs, DetectorFactory, LangDetectException
 
@@ -134,11 +136,21 @@ class LanguageDetector:
 
     # Detection cache: 1000 most recent phrases, 1 hour TTL
     # Speeds up repeated detections (e.g., common greetings, UI text)
-    _detection_cache = TTLCache(maxsize=1000, ttl=3600)
+    _detection_cache = TTLCache(
+        maxsize=settings.mixed_langdetect_cache_size,
+        ttl=settings.mixed_langdetect_cache_ttl,
+    )
 
     def __init__(self):
         """Initialize language detector."""
         self.use_langdetect = LANGDETECT_AVAILABLE
+        self._last_quality_metrics: Dict[str, Any] = {
+            "language_switches": 0,
+            "fallback_detection_ratio": 0.0,
+            "average_segment_length": 0.0,
+            "segments_count": 0,
+            "phrases_count": 0,
+        }
         if self.use_langdetect:
             logger.info("Using langdetect (Google's language detector) with TTL cache")
         else:
@@ -174,11 +186,18 @@ class LanguageDetector:
         # Detect language for each phrase
         segments: List[Dict[str, Any]] = []
 
+        fallback_count = 0
+        phrase_count = 0
+
         for phrase_text in phrases:
             if not phrase_text.strip():
                 continue
 
-            language, confidence = self._detect_phrase_language(phrase_text)
+            language, confidence, used_fallback = self._detect_phrase_language_with_meta(
+                phrase_text
+            )
+            phrase_count += 1
+            fallback_count += int(used_fallback)
 
             # Merge with previous segment if same language
             if segments and segments[-1]["language"] == language:
@@ -193,7 +212,31 @@ class LanguageDetector:
         if len(segments) > 1:
             logger.debug(f"Detected {len(segments)} language segments")
 
+        switch_count = sum(
+            1
+            for i in range(1, len(segments))
+            if segments[i]["language"] != segments[i - 1]["language"]
+        )
+        avg_segment_length = (
+            sum(len(segment["text"]) for segment in segments) / len(segments)
+            if segments
+            else 0.0
+        )
+        fallback_ratio = (fallback_count / phrase_count) if phrase_count else 0.0
+
+        self._last_quality_metrics = {
+            "language_switches": switch_count,
+            "fallback_detection_ratio": round(fallback_ratio, 3),
+            "average_segment_length": round(avg_segment_length, 2),
+            "segments_count": len(segments),
+            "phrases_count": phrase_count,
+        }
+
         return segments
+
+    def get_last_quality_metrics(self) -> Dict[str, Any]:
+        """Get mixed-quality metrics for the latest detection run."""
+        return dict(self._last_quality_metrics)
 
     def _split_into_phrases(self, text: str) -> List[str]:
         """
@@ -226,6 +269,11 @@ class LanguageDetector:
         return phrases
 
     def _detect_phrase_language(self, phrase: str) -> Tuple[str, float]:
+        """Compatibility wrapper returning language + confidence."""
+        language, confidence, _used_fallback = self._detect_phrase_language_with_meta(phrase)
+        return language, confidence
+
+    def _detect_phrase_language_with_meta(self, phrase: str) -> Tuple[str, float, bool]:
         """
         Detect language of a phrase using langdetect or fallback to regex.
 
@@ -254,18 +302,72 @@ class LanguageDetector:
         if cache_key in self._detection_cache:
             result = self._detection_cache[cache_key]
             logger.debug(f"Cache hit for phrase detection (len={len(phrase)})")
-            return result
+            return result[0], result[1], False
 
         # Perform detection
         if self.use_langdetect:
-            result = self._detect_with_langdetect(phrase)
+            result, used_fallback = self._detect_with_langdetect_with_meta(phrase)
         else:
             result = self._detect_with_regex(phrase)
+            used_fallback = True
 
         # Store in cache
         self._detection_cache[cache_key] = result
 
-        return result
+        return result[0], result[1], used_fallback
+
+    def _detect_with_langdetect_with_meta(self, phrase: str) -> Tuple[Tuple[str, float], bool]:
+        """Detect with langdetect and indicate if regex fallback was used."""
+        # Quick checks first
+        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
+        latin_count = len(self.LATIN_PATTERN.findall(phrase))
+        total_letters = cyrillic_count + latin_count
+
+        if total_letters == 0:
+            return ("ru-RU", 0.3), False
+
+        # Pure Cyrillic - definitely Russian
+        if latin_count == 0 and cyrillic_count > 0:
+            return ("ru-RU", 0.95), False
+
+        # Check for loanwords - if only loanwords, treat as Russian context
+        words_lower = set(re.findall(r"\b\w+\b", phrase.lower()))
+        has_english_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
+
+        if latin_count > 0 and words_lower and words_lower.issubset(self.LOANWORDS):
+            return ("ru-RU", 0.8), False
+
+        try:
+            detections = detect_langs(phrase)
+            if not detections:
+                return self._detect_with_regex(phrase), True
+
+            top_detection = detections[0]
+            detected_lang = top_detection.lang
+            confidence = top_detection.prob
+
+            lang_map = {"ru": "ru-RU", "en": "en-US"}
+            if detected_lang not in lang_map:
+                return self._detect_with_regex(phrase), True
+
+            mapped_lang = lang_map[detected_lang]
+
+            if mapped_lang == "en-US" and has_english_indicators:
+                confidence = min(0.95, confidence + 0.15)
+
+            if (
+                mapped_lang == "en-US"
+                and cyrillic_count / total_letters > settings.mixed_cyrillic_skeptic_threshold
+            ):
+                return ("ru-RU", 0.7), False
+
+            if mapped_lang == "ru-RU" and cyrillic_count > 0:
+                confidence = min(0.95, confidence + 0.1)
+
+            return (mapped_lang, float(confidence)), False
+        except (LangDetectException, Exception) as e:
+            logger.debug(f"langdetect failed for phrase '{phrase[:50]}...': {e}")
+            return self._detect_with_regex(phrase), True
 
     def _detect_with_langdetect(self, phrase: str) -> Tuple[str, float]:
         """
@@ -274,72 +376,8 @@ class LanguageDetector:
         Returns:
             Tuple of (language_code, confidence)
         """
-        # Quick checks first
-        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
-        latin_count = len(self.LATIN_PATTERN.findall(phrase))
-        total_letters = cyrillic_count + latin_count
-
-        if total_letters == 0:
-            return "ru-RU", 0.3
-
-        # Pure Cyrillic - definitely Russian
-        if latin_count == 0 and cyrillic_count > 0:
-            return "ru-RU", 0.95
-
-        # Check for loanwords - if only loanwords, treat as Russian context
-        words_lower = set(re.findall(r"\b\w+\b", phrase.lower()))
-        has_english_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
-
-        if latin_count > 0 and words_lower and words_lower.issubset(self.LOANWORDS):
-            # Only technical terms/loanwords - keep in Russian context
-            return "ru-RU", 0.8
-
-        # Use langdetect for smart detection
-        try:
-            # detect_langs returns list of DetectedLanguage objects with .lang and .prob
-            detections = detect_langs(phrase)
-
-            if not detections:
-                # Fallback to regex
-                return self._detect_with_regex(phrase)
-
-            # Get top detection
-            top_detection = detections[0]
-            detected_lang = top_detection.lang
-            confidence = top_detection.prob
-
-            # Map langdetect codes to our format
-            lang_map = {
-                "ru": "ru-RU",
-                "en": "en-US",
-            }
-
-            if detected_lang not in lang_map:
-                # Unknown/short-text language: fallback to regex for stability
-                return self._detect_with_regex(phrase)
-
-            mapped_lang = lang_map[detected_lang]
-
-            # Boost confidence if we have strong indicators
-            if mapped_lang == "en-US" and has_english_indicators:
-                confidence = min(0.95, confidence + 0.15)
-
-            # If detected as English but high Cyrillic ratio, be skeptical
-            if mapped_lang == "en-US" and cyrillic_count / total_letters > 0.3:
-                # Probably Russian with transliteration
-                return "ru-RU", 0.7
-
-            # If detected as Russian with some Latin but no English indicators
-            # and decent Cyrillic - trust it
-            if mapped_lang == "ru-RU" and cyrillic_count > 0:
-                confidence = min(0.95, confidence + 0.1)
-
-            return mapped_lang, float(confidence)
-
-        except (LangDetectException, Exception) as e:
-            # Fallback to regex on any error
-            logger.debug(f"langdetect failed for phrase '{phrase[:50]}...': {e}")
-            return self._detect_with_regex(phrase)
+        result, _used_fallback = self._detect_with_langdetect_with_meta(phrase)
+        return result
 
     def _detect_with_regex(self, phrase: str) -> Tuple[str, float]:
         """
@@ -393,12 +431,12 @@ class LanguageDetector:
 
         # CASE 3: Mixed content - determine by dominance
         # Strong Cyrillic presence (>70%) -> Russian even with loanwords
-        if cyrillic_ratio > 0.7:
+        if cyrillic_ratio > settings.mixed_dominance_threshold:
             confidence = min(0.95, 0.6 + cyrillic_ratio / 2.5)
             return "ru-RU", confidence
 
         # Strong Latin presence (>70%) -> check if really English
-        if latin_ratio > 0.7:
+        if latin_ratio > settings.mixed_dominance_threshold:
             if has_english_indicators:
                 # True English text with function words
                 confidence = min(0.95, 0.6 + latin_ratio / 2.5)
