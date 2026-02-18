@@ -210,6 +210,7 @@ class PremiumTTSApp {
             <div class="voice-card" data-voice="${voice.id}" onclick="app.selectVoice('${voice.id}')">
                 <div class="voice-avatar" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);">${voice.emoji}</div>
                 <div class="voice-name">${voice.name}</div>
+                <span class="voice-badge ${voice.gender === 'male' ? 'male' : ''}">${voice.gender === 'female' ? '♀' : '♂'} ${voice.category}</span>
                 <div class="voice-desc">${voice.description}</div>
                 <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${voice.id}', '${lang}');" title="Прослушать">
                     <i class="fas fa-play"></i>
@@ -255,6 +256,7 @@ class PremiumTTSApp {
             <div class="voice-card" data-voice="${v.id}" onclick="app.${click}('${v.id}')">
                 <div class="voice-avatar" style="background: ${color};">${v.emoji}</div>
                 <div class="voice-name">${v.name}</div>
+                <span class="voice-badge ${v.gender === 'male' ? 'male' : ''}">${v.gender === 'female' ? '♀' : '♂'} ${v.category}</span>
                 <div class="voice-desc">${v.description}</div>
                 <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${v.id}', '${lang}');" title="Прослушать">
                     <i class="fas fa-play"></i>
@@ -920,7 +922,14 @@ class PremiumTTSApp {
         };
 
         // Strip leading/trailing punctuation to detect language, keep original token
-        const stripPunct = (s) => s.replace(/^[«"'([\-–—]+|[»"'.!?,;:)\]–—]+$/g, '');
+        const stripPunct = (s) => s
+            .replace(/^[«"'([\-–—]+/g, '')
+            .replace(/[»"'.!?,;:)\]–—]+$/g, '');
+
+        const tokenizePara = (paragraph) => {
+            const tokenPattern = /(\s+|[«"“][^»"”]+[»"”]|[\p{L}\p{N}]+(?:[-–—'][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}])/gu;
+            return paragraph.match(tokenPattern) || [];
+        };
 
         const paragraphs = text.split(/\n\s*\n|\n/).filter(p => p.trim());
         let wordIdx = 0;
@@ -931,8 +940,7 @@ class PremiumTTSApp {
             if (!para.trim()) continue;
             html += '<p class="rm-para">';
 
-            // Split preserving whitespace tokens
-            const tokens = para.trim().split(/(\s+)/);
+            const tokens = tokenizePara(para.trim());
             for (const token of tokens) {
                 // Preserve whitespace as-is
                 if (/^\s+$/.test(token) || !token) {
@@ -941,6 +949,10 @@ class PremiumTTSApp {
                 }
 
                 const core = stripPunct(token);
+                if (!core || !/[a-zA-Zа-яёА-ЯЁ]/.test(core)) {
+                    html += token;
+                    continue;
+                }
                 const langClass = isMostlyLatin(core) ? 'lang-en' : 'lang-ru';
                 if (langClass === 'lang-en') enTerms++;
 
@@ -993,11 +1005,16 @@ class PremiumTTSApp {
         const audioPlayer = document.getElementById('audioPlayer');
         const fileNameSpan = document.getElementById('audioFileName');
         const fileSizeSpan = document.getElementById('audioFileSize');
-        
+        const downloadBtn = document.getElementById('audioDownloadBtn');
+
         audioPlayer.src = audioUrl;
         audioPlayer.load();
         fileNameSpan.textContent = filename;
         fileSizeSpan.textContent = `${(fileSize / 1024 / 1024).toFixed(1)} MB`;
+        if (downloadBtn) {
+            downloadBtn.href = audioUrl;
+            downloadBtn.download = filename;
+        }
         
         audioSection.style.display = 'block';
         audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

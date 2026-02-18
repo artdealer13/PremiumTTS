@@ -148,3 +148,28 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertIn("average_segment_length", metrics)
         self.assertGreater(metrics["average_segment_length"], 0)
 
+    def test_abbreviation_does_not_force_extra_split(self):
+        """Abbreviations like Dr./e.g./т.д. should not create noisy switches."""
+        text = "Dr. Smith сказал: это т.д. важно. The system is ready."
+        segs = self.det.detect_segments(text)
+        self.assertGreaterEqual(len(segs), 2)
+        langs = [s["language"] for s in segs]
+        self.assertIn("ru-RU", langs)
+        self.assertIn("en-US", langs)
+
+    def test_math_expression_kept_stable(self):
+        """Math group should stay in same phrase and not fragment detection."""
+        text = "Формула 2+2=4 проста. Then the result is correct."
+        segs = self.det.detect_segments(text)
+        self.assertGreaterEqual(len(segs), 2)
+        self.assertIn("ru-RU", [s["language"] for s in segs])
+        self.assertIn("en-US", [s["language"] for s in segs])
+
+    def test_quoted_group_preserved(self):
+        """Quoted phrase should be processed as a coherent group."""
+        text = "Он сказал «The system is stable». Потом продолжил по-русски."
+        segs = self.det.detect_segments(text)
+        self.assertGreaterEqual(len(segs), 1)
+        joined = " ".join(s["text"] for s in segs)
+        self.assertIn("«The system is stable»", joined)
+

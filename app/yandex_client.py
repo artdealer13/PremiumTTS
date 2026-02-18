@@ -67,7 +67,7 @@ class YandexClient:
     ):
         self.service_account = service_account
         self._iam_token = None
-        self._token_expires = 0
+        self._token_expires_monotonic = 0.0
         self._token_lock = None
         self._breaker = CircuitBreaker(
             failure_threshold=circuit_failure_threshold,
@@ -84,11 +84,12 @@ class YandexClient:
         """Get or refresh IAM token - FULLY ASYNC
         IAM токены Yandex живут 12 часов. Обновляем за 1 час до истечения.
         """
-        now = int(time.time())
+        now_mono = time.monotonic()
 
         # Return cached token if still valid
-        if self._iam_token and now < self._token_expires:
-            logger.debug(f"Using cached IAM token (expires in {self._token_expires - now}s)")
+        if self._iam_token and now_mono < self._token_expires_monotonic:
+            remaining = int(self._token_expires_monotonic - now_mono)
+            logger.debug(f"Using cached IAM token (expires in {remaining}s)")
             return self._iam_token
 
         if self._token_lock is None:
@@ -96,21 +97,23 @@ class YandexClient:
 
         async with self._token_lock:
             # Double-check after lock acquisition
-            now = int(time.time())
-            if self._iam_token and now < self._token_expires:
-                logger.debug(f"Using cached IAM token (expires in {self._token_expires - now}s)")
+            now_mono = time.monotonic()
+            if self._iam_token and now_mono < self._token_expires_monotonic:
+                remaining = int(self._token_expires_monotonic - now_mono)
+                logger.debug(f"Using cached IAM token (expires in {remaining}s)")
                 return self._iam_token
 
             logger.info("Requesting new IAM token...")
 
             # Generate new token (Yandex IAM: iss/sub = service_account_id, aud = IAM URL)
             sa_id = self.service_account["service_account_id"]
+            now_wall = int(time.time())
             payload = {
                 "aud": self.IAM_URL,
                 "iss": sa_id,
                 "sub": sa_id,
-                "iat": now,
-                "exp": now + 360,  # JWT expires in 6 minutes
+                "iat": now_wall,
+                "exp": now_wall + 360,  # JWT expires in 6 minutes
             }
 
             encoded_jwt = jwt.encode(
@@ -160,7 +163,7 @@ class YandexClient:
 
             self._iam_token = iam_token
             # IAM токены живут 12 часов (43200 сек). Обновляем за 1 час до истечения.
-            self._token_expires = now + 39600  # 11 часов = 39600 секунд
+            self._token_expires_monotonic = time.monotonic() + 39600  # 11h
             logger.info("New IAM token received (valid for 11 hours)")
             return self._iam_token
 

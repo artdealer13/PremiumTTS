@@ -133,6 +133,13 @@ class LanguageDetector:
     LATIN_PATTERN = re.compile(r"[a-zA-Z]")
     # Split by sentence boundaries or long pauses
     SENTENCE_SPLIT = re.compile(r"[.!?]+\s+|[.!?]+$|[\n]{2,}")
+    # Common abbreviations that should not trigger sentence boundary splits
+    ABBREVIATION_PATTERN = re.compile(
+        r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|vs|etc|e\.g|i\.e|т\.д|т\.п|г|ул|рис|см)\."
+    )
+    MULTI_DOT_ABBREVIATION_PATTERN = re.compile(r"\b(?:[A-Za-zА-Яа-яЁё]\.){2,}")
+    MATH_EXPR_PATTERN = re.compile(r"\b\d+(?:[.,]\d+)?\s*[+\-*/=]\s*\d+(?:[.,]\d+)?\b")
+    QUOTED_GROUP_PATTERN = re.compile(r'[«"“][^»”"]+[»”"]')
 
     # Detection cache: 1000 most recent phrases, 1 hour TTL
     # Speeds up repeated detections (e.g., common greetings, UI text)
@@ -253,13 +260,38 @@ class LanguageDetector:
         Returns:
             List of phrase strings
         """
-        # Split but keep delimiters
-        parts = self.SENTENCE_SPLIT.split(text)
+        protected_text = text
+        placeholder_map: Dict[str, str] = {}
+        placeholder_idx = 0
+
+        def _protect(pattern: re.Pattern, source: str) -> str:
+            nonlocal placeholder_idx
+
+            def repl(match: re.Match) -> str:
+                nonlocal placeholder_idx
+                key = f"__LDP_{placeholder_idx}__"
+                placeholder_idx += 1
+                placeholder_map[key] = match.group(0)
+                return key
+
+            return pattern.sub(repl, source)
+
+        # Protect constructs where punctuation must stay inside a single phrase
+        protected_text = _protect(self.QUOTED_GROUP_PATTERN, protected_text)
+        protected_text = _protect(self.MULTI_DOT_ABBREVIATION_PATTERN, protected_text)
+        protected_text = _protect(self.ABBREVIATION_PATTERN, protected_text)
+        protected_text = _protect(self.MATH_EXPR_PATTERN, protected_text)
+
+        # Split but keep semantic boundaries outside protected spans
+        parts = self.SENTENCE_SPLIT.split(protected_text)
 
         phrases = []
         for part in parts:
             part = part.strip()
             if part:
+                for key, original in placeholder_map.items():
+                    if key in part:
+                        part = part.replace(key, original)
                 phrases.append(part)
 
         # If no splits found, return whole text

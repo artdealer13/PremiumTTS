@@ -6,9 +6,21 @@ from typing import List, Dict, Any, Optional
 DATABASE_PATH = Path(__file__).parent.parent / "tts_database.db"
 
 
+def _connect(row_factory: bool = False) -> sqlite3.Connection:
+    """Create SQLite connection with production-safe pragmas."""
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    if row_factory:
+        conn.row_factory = sqlite3.Row
+    return conn
+
+
 def init_database() -> None:
     """Создать таблицы при первом запуске."""
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     # Таблица пользователей (по session_id)
@@ -51,13 +63,30 @@ def init_database() -> None:
         )
     """)
 
+    # Hot-path indexes for session, chronology, and status queries
+    cursor.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_session_id ON users(session_id)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audio_files_user_created ON audio_files(user_id, created_at DESC)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audio_files_created ON audio_files(created_at DESC)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_synthesis_logs_user_created ON synthesis_logs(user_id, created_at DESC)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_synthesis_logs_status_created ON synthesis_logs(status, created_at DESC)"
+    )
+
     conn.commit()
     conn.close()
 
 
 def get_or_create_user(session_id: str) -> int:
     """Получить или создать пользователя по session_id."""
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     cursor.execute("SELECT id FROM users WHERE session_id = ?", (session_id,))
@@ -85,7 +114,7 @@ def save_audio_file(
     duration_ms: Optional[int] = None,
 ) -> None:
     """Сохранить информацию об аудиофайле."""
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     preview = (text_preview or "")[:100]
@@ -106,7 +135,7 @@ def log_synthesis(
     error_message: Optional[str] = None,
 ) -> None:
     """Записать лог синтеза."""
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -120,8 +149,7 @@ def log_synthesis(
 
 def get_user_files(user_id: int) -> List[Dict[str, Any]]:
     """Получить файлы пользователя."""
-    conn = sqlite3.connect(DATABASE_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = _connect(row_factory=True)
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -137,7 +165,7 @@ def get_user_files(user_id: int) -> List[Dict[str, Any]]:
 
 def get_user_stats(user_id: int) -> Dict[str, Any]:
     """Получить статистику пользователя."""
-    conn = sqlite3.connect(DATABASE_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     cursor.execute("""

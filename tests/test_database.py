@@ -37,6 +37,31 @@ class TestDatabase(unittest.TestCase):
         self.assertIn("audio_files", tables)
         self.assertIn("synthesis_logs", tables)
 
+    def test_init_database_sets_pragmas_and_indexes(self):
+        db.init_database()
+        sqlite3 = __import__("sqlite3")
+        conn = sqlite3.connect(db.DATABASE_PATH)
+        cur = conn.cursor()
+
+        cur.execute("PRAGMA journal_mode")
+        journal_mode = (cur.fetchone() or [""])[0]
+        self.assertEqual(str(journal_mode).lower(), "wal")
+
+        cur.execute("PRAGMA busy_timeout")
+        busy_timeout = (cur.fetchone() or [0])[0]
+        self.assertGreaterEqual(int(busy_timeout), 5000)
+
+        cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%' ORDER BY name"
+        )
+        indexes = {row[0] for row in cur.fetchall()}
+        conn.close()
+
+        self.assertIn("idx_users_session_id", indexes)
+        self.assertIn("idx_audio_files_user_created", indexes)
+        self.assertIn("idx_synthesis_logs_user_created", indexes)
+        self.assertIn("idx_synthesis_logs_status_created", indexes)
+
     def test_get_or_create_user_creates_and_returns_same_id(self):
         db.init_database()
         uid1 = db.get_or_create_user("session-abc")

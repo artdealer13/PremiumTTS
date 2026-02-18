@@ -39,14 +39,14 @@ class TestYandexClient(unittest.TestCase):
 
     def test_token_caching(self):
         self.client._iam_token = "cached_token"
-        self.client._token_expires = int(time.time()) + 300
+        self.client._token_expires_monotonic = time.monotonic() + 300
         self.assertEqual(self.client._iam_token, "cached_token")
-        self.assertGreater(self.client._token_expires, int(time.time()))
+        self.assertGreater(self.client._token_expires_monotonic, time.monotonic())
 
     def test_token_expiry(self):
         self.client._iam_token = "old_token"
-        self.client._token_expires = int(time.time()) - 100
-        self.assertLess(self.client._token_expires, int(time.time()))
+        self.client._token_expires_monotonic = time.monotonic() - 100
+        self.assertLess(self.client._token_expires_monotonic, time.monotonic())
 
     def test_timeout_configuration(self):
         self.assertIsNotNone(self.client.client)
