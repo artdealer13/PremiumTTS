@@ -420,6 +420,6 @@ class LanguageDetector:
             return "ru-RU", 0.55
 
     def clear_cache(self) -> None:
-        """Clear cache (kept for API compatibility)."""
-        # Cache removed in simplified version
-        logger.debug("Language detector cache cleared (no cache in current implementation)")
+        """Clear detection cache."""
+        self._detection_cache.clear()
+        logger.debug("Language detector cache cleared")

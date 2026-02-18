@@ -14,6 +14,7 @@ class TestMixedSegmentationQuality(unittest.TestCase):
 
     def setUp(self):
         self.det = LanguageDetector()
+        self.det.clear_cache()
 
     def _seg_langs(self, text):
         segs = self.det.detect_segments(text)
@@ -87,6 +88,38 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         segs = self.det.detect_segments("Hello. Hi. How are you?")
         self.assertEqual(len(segs), 1)
         self.assertEqual(segs[0]["language"], "en-US")
+
+    def test_numbers_and_symbols_default_to_ru(self):
+        """Текст без букв (цифры/символы) должен быть стабильным ru-RU."""
+        segs = self.det.detect_segments("2026 !!! $$$")
+        self.assertEqual(len(segs), 1)
+        self.assertEqual(segs[0]["language"], "ru-RU")
+
+    def test_russian_with_ai_ml_api_stays_russian(self):
+        """RU текст с AI/ML/API не должен ложнопереключаться на EN."""
+        langs = self._seg_langs("Мы делаем AI ML API для бизнеса и команды.")
+        self.assertEqual(len(langs), 1)
+        self.assertEqual(langs[0], "ru-RU")
+
+    def test_short_english_with_indicators_stays_en(self):
+        """Короткая EN фраза с индикаторами должна уверенно давать en-US."""
+        langs = self._seg_langs("I will update the API today.")
+        self.assertEqual(len(langs), 1)
+        self.assertEqual(langs[0], "en-US")
+
+    def test_cache_returns_deterministic_result(self):
+        """Повторная детекция одной фразы должна быть детерминированной."""
+        text = "Привет. Hello there, my friend."
+        first = self.det.detect_segments(text)
+        second = self.det.detect_segments(text)
+        self.assertEqual(first, second)
+
+    def test_clear_cache_actually_empties_cache(self):
+        """clear_cache должен действительно очищать внутренний TTL cache."""
+        self.det.detect_segments("Hello. Привет.")
+        self.assertGreater(len(self.det._detection_cache), 0)
+        self.det.clear_cache()
+        self.assertEqual(len(self.det._detection_cache), 0)
 
 
 if __name__ == "__main__":
