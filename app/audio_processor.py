@@ -46,6 +46,15 @@ class AudioProcessor:
             except OSError:
                 pass
     
+    def get_chunk_duration_ms(self, audio_content: bytes, format: str) -> int:
+        """Get duration of audio chunk in milliseconds."""
+        try:
+            segment = self.process_chunk(audio_content, 0, format)
+            return len(segment)  # pydub AudioSegment length is in ms
+        except Exception as e:
+            logger.warning(f"Could not determine audio duration: {e}")
+            return 0
+
     async def combine_chunks(self, audio_chunks: List[bytes], format: str, 
                             total_segments: int) -> bytes:
         """Combine multiple audio chunks into one"""

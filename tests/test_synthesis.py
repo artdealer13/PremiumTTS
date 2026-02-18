@@ -23,6 +23,7 @@ def _mock_yandex():
 def _mock_audio_processor():
     m = MagicMock()
     m.combine_chunks = AsyncMock(return_value=b"\xff\xfb\x90\x00" + b"\x00" * 400)
+    m.get_chunk_duration_ms = MagicMock(return_value=2000)  # Mock 2 seconds per chunk
     return m
 
 
@@ -66,7 +67,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_run_returns_path_and_filename(self):
         """Успешный синтез возвращает (path, filename)."""
-        path, filename = self._run(
+        path, filename, _ = self._run(
             self.pipeline.run(
                 text="Привет",
                 voice="oksana",
@@ -132,7 +133,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_run_mixed_calls_language_detector(self):
         """Mixed mode вызывает language_detector.detect_segments."""
-        path, _ = self._run(
+        path, _, _ = self._run(
             self.pipeline.run(
                 text="Привет Hello",
                 voice="oksana",
@@ -170,7 +171,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         # Verify that synthesize_with_retry exists and is called
         self.assertTrue(hasattr(self.pipeline.yandex_client, 'synthesize_with_retry'))
         
-        path, _ = self._run(
+        path, _, _ = self._run(
             self.pipeline.run(
                 text="Test text",
                 voice="oksana",
@@ -197,7 +198,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         # Test with text that has extra spaces
         text_with_spaces = "Привет    Hello  "
         
-        path, _ = self._run(
+        path, _, _ = self._run(
             self.pipeline.run(
                 text=text_with_spaces,
                 voice="oksana",
@@ -226,7 +227,7 @@ class TestSynthesisPipeline(unittest.TestCase):
             ]
         )
         
-        path, _ = self._run(
+        path, _, _ = self._run(
             self.pipeline.run(
                 text="Привет Hello Пока",
                 voice="oksana",
@@ -244,7 +245,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_single_chunk_skips_combining(self):
         """Один chunk не должен вызывать combine_chunks."""
-        path, _ = self._run(
+        path, _, _ = self._run(
             self.pipeline.run(
                 text="Привет",
                 voice="oksana",

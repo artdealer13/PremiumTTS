@@ -137,7 +137,7 @@ class TTSService:
             )
 
             try:
-                output_path, filename = await self.pipeline.run(
+                output_path, filename, timed_segments = await self.pipeline.run(
                     text=text,
                     voice=voice,
                     voice_ru=voice_ru,
@@ -271,6 +271,102 @@ class TTSService:
                     )
                 raise HTTPException(status_code=500, detail=f"Ошибка синтеза речи: {error_msg}")
 
+        @self.app.post("/synthesize_v2")
+        async def synthesize_v2(
+            request: Request,
+            text: str = Form(...),
+            voice: str = Form("oksana"),
+            format: str = Form("mp3"),
+            sampleRate: str = Form("48000"),
+            language: str = Form("ru-RU"),
+            voiceRu: Optional[str] = Form(None),
+            voiceEn: Optional[str] = Form(None),
+            speed: str = Form("1.0"),
+            emotion: str = Form("neutral"),
+        ):
+            """
+            Synthesize text and return JSON with file URL and segment timings.
+            Response: {status, file_url, file_name, segments: [{text, language, start_ms, end_ms}]}
+            """
+            loop = asyncio.get_running_loop()
+            session_id = request.cookies.get("session_id") or str(uuid.uuid4())
+            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            start_time = time.time()
+
+            voice_ru = voiceRu or voice
+            voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
+
+            try:
+                output_path, filename, timed_segments = await self.pipeline.run(
+                    text=text,
+                    voice=voice,
+                    voice_ru=voice_ru,
+                    voice_en=voice_en,
+                    format=format,
+                    sample_rate=sampleRate,
+                    language=language,
+                    speed=speed,
+                    emotion=emotion,
+                )
+
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                file_size = output_path.stat().st_size
+
+                await loop.run_in_executor(
+                    None,
+                    lambda: save_audio_file(
+                        user_id=user_id,
+                        filename=filename,
+                        text_preview=text,
+                        voice=voice,
+                        language=language,
+                        format=format,
+                        file_size=file_size,
+                    ),
+                )
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="success",
+                    ),
+                )
+
+                response = {
+                    "status": "success",
+                    "file_url": f"/audio/{filename}",
+                    "file_name": filename,
+                    "segments": timed_segments,
+                    "processing_time_ms": processing_time_ms,
+                }
+                from fastapi.responses import JSONResponse
+                resp = JSONResponse(content=response)
+                resp.set_cookie("session_id", session_id, max_age=31536000)
+                return resp
+
+            except ValidationError as e:
+                raise HTTPException(status_code=400, detail=e.user_message)
+
+            except TTSAppError as e:
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                await loop.run_in_executor(
+                    None,
+                    lambda: log_synthesis(
+                        user_id=user_id,
+                        text_length=len(text),
+                        processing_time_ms=processing_time_ms,
+                        status="error",
+                        error_message=e.user_message,
+                    ),
+                )
+                raise HTTPException(status_code=e.http_status, detail=e.user_message)
+
+            except Exception as e:
+                logger.error(f"synthesize_v2 unexpected error: {e}", exc_info=True)
+                raise HTTPException(status_code=500, detail="Internal server error")
+
         @self.app.get("/api/voice-preview/{voice_id}")
         async def voice_preview(voice_id: str, language: str = Query("ru-RU")):
             """Generate a short voice preview (5-second sample)"""
@@ -292,7 +388,7 @@ class TTSService:
                 sample_text = preview_texts.get(language, preview_texts["ru-RU"])
 
                 # Synthesize short sample with proper parameters
-                output_path, _ = await self.pipeline.run(
+                output_path, _, _ = await self.pipeline.run(
                     text=sample_text,
                     voice=normalized_voice,
                     voice_ru=normalized_voice,  # Use same voice for both languages in preview

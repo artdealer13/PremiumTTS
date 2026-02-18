@@ -120,11 +120,14 @@ class SynthesisPipeline:
         folder_id: str,
         speed: str,
         emotion: str,
-    ) -> Tuple[List[bytes], List[str]]:
-        """Синтез сегментов батчами. Returns (audio_chunks, errors)."""
+    ) -> Tuple[List[bytes], List[str], List[Dict[str, Any]]]:
+        """Синтез сегментов батчами. Returns (audio_chunks, errors, timed_segments)."""
         batch_size = SYNTHESIS_BATCH_SIZE if len(segments) > 10 else len(segments)
         audio_chunks: List[bytes] = []
         errors: List[str] = []
+        timed_segments: List[Dict[str, Any]] = []
+        current_time_ms = 0
+        pause_ms = 100 if len(segments) > 10 else 50
 
         for start in range(0, len(segments), batch_size):
             batch = segments[start : start + batch_size]
@@ -160,10 +163,20 @@ class SynthesisPipeline:
                     errors.append(msg)
                 elif res and len(res) > 0:
                     audio_chunks.append(res)
+                    # Calculate duration
+                    duration_ms = self.audio_processor.get_chunk_duration_ms(res, format)
+                    end_time_ms = current_time_ms + duration_ms
+                    timed_segments.append({
+                        "text": batch[i]["text"],
+                        "language": batch[i]["language"],
+                        "start_ms": current_time_ms,
+                        "end_ms": end_time_ms,
+                    })
+                    current_time_ms = end_time_ms + pause_ms
                 else:
                     logger.warning(f"Empty audio chunk for segment {i}")
 
-        return audio_chunks, errors
+        return audio_chunks, errors, timed_segments
 
     def _map_errors_to_exception(self, errors: List[str]) -> None:
         """Преобразует список ошибок в типизированное исключение."""
@@ -190,9 +203,9 @@ class SynthesisPipeline:
         language: str,
         speed: str = "1.0",
         emotion: str = "neutral",
-    ) -> Tuple[Path, str]:
+    ) -> Tuple[Path, str, List[Dict[str, Any]]]:
         """
-        Выполнить синтез. Возвращает (путь_к_файлу, имя_файла).
+        Выполнить синтез. Возвращает (путь_к_файлу, имя_файла, сегменты_с_таймингами).
         Raises: ValidationError, YandexAuthError, YandexAPIError, SynthesisError.
 
         Args:
@@ -205,6 +218,10 @@ class SynthesisPipeline:
             language: Language mode ('ru-RU', 'en-US', 'mixed')
             speed: Speech speed (0.1 to 3.0, default 1.0)
             emotion: Voice emotion ('neutral', 'good', 'evil')
+
+        Returns:
+            Tuple of (file_path, file_name, segments_with_timing)
+            segments_with_timing: [{text, language, start_ms, end_ms}, ...]
         """
         # Validate and sanitize input
         sanitized_text = self._validate(
@@ -236,7 +253,7 @@ class SynthesisPipeline:
         segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
         logger.debug(f"Prepared {len(segments)} segments for synthesis")
 
-        audio_chunks, errors = await self._synthesize_segments(
+        audio_chunks, errors, timed_segments = await self._synthesize_segments(
             segments,
             voice,
             voice_ru,
@@ -286,5 +303,5 @@ class SynthesisPipeline:
 
         path.write_bytes(final_audio)
         logger.info(f"✅ Synthesis complete: {filename} ({len(final_audio):,} bytes)")
-        logger.info(f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB)")
-        return path, filename
+        logger.info(f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB, {len(timed_segments)} segments)")
+        return path, filename, timed_segments
