@@ -109,6 +109,18 @@ class TTSService:
                 logger.error(f"Error loading template: {e}")
                 raise HTTPException(status_code=500, detail="Error loading interface")
 
+        @self.app.get("/demo/highlight", response_class=HTMLResponse)
+        async def highlight_demo():
+            """Demo page for highlight player (killer feature)"""
+            try:
+                with open(
+                    self.config.templates_dir / "highlight_demo.html", "r", encoding="utf-8"
+                ) as f:
+                    return HTMLResponse(content=f.read())
+            except (FileNotFoundError, OSError) as e:
+                logger.error(f"Error loading highlight demo template: {e}")
+                raise HTTPException(status_code=500, detail="Error loading demo")
+
         @self.app.post("/synthesize_premium")
         async def synthesize(
             request: Request,
