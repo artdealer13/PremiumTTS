@@ -5,6 +5,7 @@ import tempfile
 import os
 from typing import List
 from pydub import AudioSegment
+from pydub.exceptions import CouldntDecodeError
 
 from loguru import logger
 
@@ -21,7 +22,7 @@ class AudioProcessor:
                 return AudioSegment.from_wav(audio_io)
             else:
                 return AudioSegment.from_mp3(audio_io)
-        except Exception:
+        except (CouldntDecodeError, OSError, ValueError):
             # Fallback: use temp file
             return self._process_via_temp_file(audio_content, format)
     
@@ -42,7 +43,7 @@ class AudioProcessor:
         finally:
             try:
                 os.unlink(temp_path)
-            except:
+            except OSError:
                 pass
     
     async def combine_chunks(self, audio_chunks: List[bytes], format: str, 
@@ -70,7 +71,7 @@ class AudioProcessor:
                 valid_segments.append(segment)
         
         if not valid_segments:
-            raise Exception("No audio chunks could be processed")
+            raise RuntimeError("No audio chunks could be processed")
         
         # Combine in thread pool
         pause_duration = 100 if total_segments > 10 else 50

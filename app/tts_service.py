@@ -105,7 +105,7 @@ class TTSService:
                     self.config.templates_dir / "premium_index.html", "r", encoding="utf-8"
                 ) as f:
                     return HTMLResponse(content=f.read())
-            except Exception as e:
+            except (FileNotFoundError, OSError) as e:
                 logger.error(f"Error loading template: {e}")
                 raise HTTPException(status_code=500, detail="Error loading interface")
 
@@ -319,7 +319,7 @@ class TTSService:
                         )
                 files.sort(key=lambda x: x["time"], reverse=True)
                 return files
-            except Exception as e:
+            except OSError as e:
                 logger.error(f"Error getting files: {e}")
                 return []
 
@@ -346,7 +346,7 @@ class TTSService:
                     "deleted_size_mb": f"{deleted_size / 1024 / 1024:.1f}",
                     "message": f"Удалено {deleted_count} файлов ({deleted_size / 1024 / 1024:.1f} MB)",
                 }
-            except Exception as e:
+            except OSError as e:
                 logger.error(f"Error cleaning up files: {e}")
                 raise HTTPException(status_code=500, detail=f"Ошибка очистки: {str(e)}")
 
@@ -368,7 +368,7 @@ class TTSService:
                     "deleted_size_mb": f"{deleted_size / 1024 / 1024:.1f}",
                     "message": f"Удалено {deleted_count} файлов ({deleted_size / 1024 / 1024:.1f} MB)",
                 }
-            except Exception as e:
+            except OSError as e:
                 logger.error(f"Error deleting all files: {e}")
                 raise HTTPException(status_code=500, detail=f"Ошибка удаления: {str(e)}")
 
