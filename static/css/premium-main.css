@@ -1220,3 +1220,142 @@
             color: var(--accent-blue);
             border-color: rgba(88,166,255,0.3);
         }
+
+        /* ── Section h3 headers (Tailwind reset kills defaults) ───────────── */
+        .audio-section h3,
+        .files-section h3,
+        .reader-section h3 {
+            font-size: 1.1rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            color: var(--text-primary);
+        }
+
+        .audio-section h3 i,
+        .files-section h3 i {
+            color: var(--accent-purple);
+            font-size: 1rem;
+        }
+
+        /* ── Download area below audio player ─────────────────────────────── */
+        .audio-download-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 1rem;
+            padding-top: 1rem;
+            border-top: 1px solid var(--border-color);
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .audio-download-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1.25rem;
+            border-radius: 8px;
+            background: rgba(102, 126, 234, 0.15);
+            border: 1px solid rgba(102, 126, 234, 0.35);
+            color: var(--accent-purple);
+            font-size: 0.875rem;
+            font-weight: 500;
+            text-decoration: none;
+            transition: all 0.2s ease;
+            cursor: pointer;
+        }
+
+        .audio-download-btn:hover {
+            background: rgba(102, 126, 234, 0.28);
+            border-color: rgba(102, 126, 234, 0.6);
+            transform: translateY(-1px);
+        }
+
+        /* ── Stat cards (used in loadUserStats) ───────────────────────────── */
+        .stat-card {
+            background: var(--hover-bg);
+            border: 1px solid var(--border-color);
+            padding: 1rem 0.75rem;
+            border-radius: 10px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.25rem;
+            transition: border-color 0.2s ease, background 0.2s ease;
+        }
+
+        .stat-card:hover {
+            border-color: var(--accent-purple);
+            background: rgba(165, 166, 255, 0.05);
+        }
+
+        .stat-card .stat-icon {
+            font-size: 1.1rem;
+            opacity: 0.75;
+            margin-bottom: 0.2rem;
+        }
+
+        .stat-card .stat-value {
+            font-size: 1.5rem;
+            font-weight: 700;
+            line-height: 1.1;
+        }
+
+        .stat-card .stat-label {
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            margin-top: 0.15rem;
+        }
+
+        /* ── Voice card gender badge ──────────────────────────────────────── */
+        .voice-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.2rem;
+            padding: 0.1rem 0.5rem;
+            border-radius: 20px;
+            font-size: 0.68rem;
+            font-weight: 500;
+            background: rgba(165, 166, 255, 0.12);
+            color: var(--accent-purple);
+            margin: 0.25rem auto 0.25rem;
+        }
+
+        .voice-badge.male {
+            background: rgba(88, 166, 255, 0.12);
+            color: var(--accent-blue);
+        }
+
+        /* Stronger selected glow */
+        .voice-card.selected {
+            border-color: var(--accent-purple);
+            background: rgba(165, 166, 255, 0.1);
+            box-shadow: 0 0 0 1px rgba(165, 166, 255, 0.3), 0 8px 20px rgba(165, 166, 255, 0.15);
+        }
+
+        /* ── History item language pills ──────────────────────────────────── */
+        .lang-pill {
+            display: inline-block;
+            padding: 0.1rem 0.45rem;
+            border-radius: 20px;
+            font-size: 0.68rem;
+            font-weight: 500;
+        }
+
+        .lang-pill.ru {
+            background: rgba(165, 166, 255, 0.15);
+            color: var(--accent-purple);
+        }
+
+        .lang-pill.en {
+            background: rgba(88, 166, 255, 0.15);
+            color: var(--accent-blue);
+        }
+
+        .lang-pill.mixed {
+            background: linear-gradient(90deg, rgba(165,166,255,0.15) 0%, rgba(88,166,255,0.15) 100%);
+            color: var(--text-primary);
+        }

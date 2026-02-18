@@ -1104,19 +1104,32 @@ class PremiumTTSApp {
                     return isNaN(d.getTime()) ? ts : d.toLocaleString('ru-RU');
                 } catch (_) { return ts; }
             };
+            const langPill = (lang) => {
+                if (!lang) return '';
+                const cls = lang === 'ru-RU' ? 'ru' : lang === 'en-US' ? 'en' : 'mixed';
+                const label = lang === 'ru-RU' ? '🇷🇺 RU' : lang === 'en-US' ? '🇺🇸 EN' : '🌐 Mix';
+                return `<span class="lang-pill ${cls}">${label}</span>`;
+            };
             el.innerHTML = files.map(f => `
                 <div class="file-item" style="margin-bottom: 0.75rem;">
                     <div class="file-info">
                         <div class="file-icon"><i class="fas fa-file-audio"></i></div>
                         <div class="file-details">
-                            <h4 style="font-size: 0.95rem;">${(f.filename || '').replace(/</g, '&lt;')}</h4>
-                            <div class="file-meta">${formatSize(f.file_size)} • ${f.voice || ''} • ${f.language || ''} • ${formatDate(f.created_at)}</div>
-                            ${f.text_preview ? `<div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">${(f.text_preview + '').substring(0, 60).replace(/</g, '&lt;')}…</div>` : ''}
+                            <h4 style="font-size: 0.9rem;font-weight:600;">${(f.filename || '').replace(/</g, '&lt;')}</h4>
+                            <div class="file-meta" style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-top:0.2rem;">
+                                ${langPill(f.language)}
+                                <span>${f.voice || ''}</span>
+                                <span>·</span>
+                                <span>${formatSize(f.file_size)}</span>
+                                <span>·</span>
+                                <span>${formatDate(f.created_at)}</span>
+                            </div>
+                            ${f.text_preview ? `<div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.3rem; font-style:italic;">"${(f.text_preview + '').substring(0, 55).replace(/</g, '&lt;')}…"</div>` : ''}
                         </div>
                     </div>
                     <div class="file-actions">
                         <button class="action-btn play-btn" onclick="app.playFile('${(f.filename || '').replace(/'/g, "\\'")}')"><i class="fas fa-play"></i> Play</button>
-                        <a href="/audio/${(f.filename || '').replace(/"/g, '&quot;')}" download class="action-btn download-btn"><i class="fas fa-download"></i> Download</a>
+                        <a href="/audio/${(f.filename || '').replace(/"/g, '&quot;')}" download class="action-btn download-btn"><i class="fas fa-download"></i></a>
                     </div>
                 </div>
             `).join('');
@@ -1134,62 +1147,28 @@ class PremiumTTSApp {
             const data = await response.json();
             const stats = data.stats || {};
             const el = document.getElementById('userStats');
-            if (!stats.total_syntheses && !stats.successful && !stats.failed) {
-                el.innerHTML = `
-                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem;">
-                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                            <div style="font-size: 1.5rem; font-weight: 600;">0</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Синтезов</div>
-                        </div>
-                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                            <div style="font-size: 1.5rem; font-weight: 600; color: var(--success);">0</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Успешно</div>
-                        </div>
-                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                            <div style="font-size: 1.5rem; font-weight: 600; color: var(--danger);">0</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Ошибок</div>
-                        </div>
-                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                            <div style="font-size: 1.5rem; font-weight: 600;">—</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Ср. время (мс)</div>
-                        </div>
-                        <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                            <div style="font-size: 1.5rem; font-weight: 600;">0</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Символов</div>
-                        </div>
-                    </div>
-                `;
-                return;
-            }
+
             const total = stats.total_syntheses || 0;
             const ok = stats.successful || 0;
             const fail = stats.failed || 0;
-            const avgMs = stats.avg_time_ms != null ? stats.avg_time_ms : 0;
+            const avgMs = stats.avg_time_ms || 0;
             const chars = stats.total_characters || 0;
+
+            const sc = (icon, value, label, color = '') => `
+                <div class="stat-card">
+                    <i class="fas ${icon} stat-icon" ${color ? `style="color:${color}"` : ''}></i>
+                    <div class="stat-value" ${color ? `style="color:${color}"` : ''}>${value}</div>
+                    <div class="stat-label">${label}</div>
+                </div>`;
+
             el.innerHTML = `
-                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem;">
-                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                        <div style="font-size: 1.5rem; font-weight: 600;">${total}</div>
-                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Синтезов</div>
-                    </div>
-                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                        <div style="font-size: 1.5rem; font-weight: 600; color: var(--success);">${ok}</div>
-                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Успешно</div>
-                    </div>
-                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                        <div style="font-size: 1.5rem; font-weight: 600; color: var(--danger);">${fail}</div>
-                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Ошибок</div>
-                    </div>
-                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                        <div style="font-size: 1.5rem; font-weight: 600;">${avgMs}</div>
-                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Ср. время (мс)</div>
-                    </div>
-                    <div style="background: var(--hover-bg); padding: 1rem; border-radius: 8px; text-align: center;">
-                        <div style="font-size: 1.5rem; font-weight: 600;">${chars}</div>
-                        <div style="font-size: 0.8rem; color: var(--text-secondary);">Символов</div>
-                    </div>
-                </div>
-            `;
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0.75rem;">
+                    ${sc('fa-wave-square', total, 'Синтезов')}
+                    ${sc('fa-check-circle', ok, 'Успешно', ok > 0 ? 'var(--success)' : '')}
+                    ${sc('fa-times-circle', fail, 'Ошибок', fail > 0 ? 'var(--danger)' : '')}
+                    ${sc('fa-clock', avgMs ? avgMs + ' мс' : '—', 'Ср. время')}
+                    ${sc('fa-font', chars > 999 ? (chars / 1000).toFixed(1) + 'K' : chars, 'Символов')}
+                </div>`;
         } catch (error) {
             console.error('Error loading user stats:', error);
             document.getElementById('userStats').innerHTML = `<div style="color: var(--text-secondary);">Не удалось загрузить статистику.</div>`;
