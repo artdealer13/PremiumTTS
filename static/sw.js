@@ -1,0 +1,96 @@
+const APP_CACHE = 'magnolia-app-v1';
+const AUDIO_CACHE = 'magnolia-audio-v1';
+const RUNTIME_CACHE = 'magnolia-runtime-v1';
+
+const APP_SHELL = [
+  '/',
+  '/offline.html',
+  '/manifest.webmanifest',
+  '/static/js/premium-app.js',
+  '/static/js/highlight-player.js',
+  '/static/css/highlight-player.css'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(APP_CACHE).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => ![APP_CACHE, AUDIO_CACHE, RUNTIME_CACHE].includes(key))
+          .map((key) => caches.delete(key))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+
+  if (url.pathname.startsWith('/audio/')) {
+    event.respondWith(
+      caches.open(AUDIO_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+
+        try {
+          const response = await fetch(request);
+          if (response && response.status === 200) {
+            cache.put(request, response.clone());
+          }
+          return response;
+        } catch (error) {
+          return cached || caches.match('/offline.html');
+        }
+      })
+    );
+    return;
+  }
+
+  if (url.origin !== self.location.origin) {
+    event.respondWith(
+      caches.open(RUNTIME_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        try {
+          const response = await fetch(request);
+          if (response && (response.status === 200 || response.type === 'opaque')) {
+            cache.put(request, response.clone());
+          }
+          return response;
+        } catch {
+          return cached || Response.error();
+        }
+      })
+    );
+    return;
+  }
+
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        const responseClone = response.clone();
+        caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, responseClone));
+        return response;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+
+        if (request.mode === 'navigate') {
+          return caches.match('/offline.html');
+        }
+
+        return Response.error();
+      })
+  );
+});

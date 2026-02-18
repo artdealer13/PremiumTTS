@@ -57,6 +57,8 @@ class SynthesisPipeline:
         format: str,
         sample_rate: str,
         language: str,
+        speed: str,
+        emotion: str,
     ) -> str:
         """Валидация и санитизация входных данных. Returns sanitized text."""
         if language not in ("ru-RU", "en-US", "mixed"):
@@ -71,6 +73,21 @@ class SynthesisPipeline:
         # Validate format and sample rate
         self.text_sanitizer.validate_format(format, list(VALID_FORMATS))
         self.text_sanitizer.validate_sample_rate(sample_rate, list(VALID_SAMPLE_RATES))
+
+        # Validate speech parameters
+        try:
+            speed_value = float(speed)
+        except (TypeError, ValueError):
+            raise ValidationError("Неподдерживаемая скорость речи. Допустимо: от 0.1 до 3.0")
+
+        if not 0.1 <= speed_value <= 3.0:
+            raise ValidationError("Неподдерживаемая скорость речи. Допустимо: от 0.1 до 3.0")
+
+        allowed_emotions = {"neutral", "good", "evil"}
+        if not emotion or str(emotion).strip().lower() not in allowed_emotions:
+            raise ValidationError(
+                "Неподдерживаемая эмоция. Используйте: neutral, good или evil"
+            )
 
         # Validate voice parameters
         if language == "mixed":
@@ -164,7 +181,9 @@ class SynthesisPipeline:
                 elif res and len(res) > 0:
                     audio_chunks.append(res)
                     # Calculate duration
-                    duration_ms = self.audio_processor.get_chunk_duration_ms(res, format)
+                    duration_ms = await self.audio_processor.get_chunk_duration_ms_async(
+                        res, format
+                    )
                     end_time_ms = current_time_ms + duration_ms
                     timed_segments.append({
                         "text": batch[i]["text"],
@@ -225,7 +244,7 @@ class SynthesisPipeline:
         """
         # Validate and sanitize input
         sanitized_text = self._validate(
-            text, voice, voice_ru, voice_en, format, sample_rate, language
+            text, voice, voice_ru, voice_en, format, sample_rate, language, speed, emotion
         )
         logger.info(
             f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}"
@@ -244,10 +263,7 @@ class SynthesisPipeline:
             voice_en = self.voice_manager.get_voice_for_language(voice_en, "en-US")
             logger.debug(f"Mixed mode: voice_ru={voice_ru}, voice_en={voice_en}")
 
-        import os
-
-        api_key = os.environ.get("YANDEX_API_KEY", "").strip()
-        iam_token = "" if api_key else await self.yandex_client.get_iam_token()
+        iam_token = "" if settings.yandex_api_key else await self.yandex_client.get_iam_token()
         folder_id = self._folder_id or ""
 
         segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)

@@ -1,5 +1,6 @@
 """Yandex SpeechKit API client - FULLY ASYNC with httpx"""
 
+import asyncio
 import os
 import time
 import jwt
@@ -24,6 +25,7 @@ from .exceptions import (
     YandexAPIError,
     YandexTimeoutError,
 )
+from .circuit_breaker import CircuitBreaker
 
 NO_KEY_MESSAGE = (
     "Нет ключа Yandex. Добавьте service_account_key.json в папку проекта. "
@@ -55,10 +57,22 @@ class YandexClient:
     IAM_URL = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
     TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 
-    def __init__(self, service_account: Dict[str, Any]):
+    _ALLOWED_API_KEY_AUTH_TYPES = {"Bearer", "Api-Key"}
+
+    def __init__(
+        self,
+        service_account: Dict[str, Any],
+        circuit_failure_threshold: int = 5,
+        circuit_recovery_timeout_seconds: int = 30,
+    ):
         self.service_account = service_account
         self._iam_token = None
         self._token_expires = 0
+        self._token_lock = None
+        self._breaker = CircuitBreaker(
+            failure_threshold=circuit_failure_threshold,
+            recovery_timeout_seconds=circuit_recovery_timeout_seconds,
+        )
 
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=10.0),
@@ -77,55 +91,89 @@ class YandexClient:
             logger.debug(f"Using cached IAM token (expires in {self._token_expires - now}s)")
             return self._iam_token
 
-        logger.info("Requesting new IAM token...")
+        if self._token_lock is None:
+            self._token_lock = asyncio.Lock()
 
-        # Generate new token (Yandex IAM: iss/sub = service_account_id, aud = IAM URL)
-        sa_id = self.service_account["service_account_id"]
-        payload = {
-            "aud": self.IAM_URL,
-            "iss": sa_id,
-            "sub": sa_id,
-            "iat": now,
-            "exp": now + 360,  # JWT expires in 6 minutes
-        }
+        async with self._token_lock:
+            # Double-check after lock acquisition
+            now = int(time.time())
+            if self._iam_token and now < self._token_expires:
+                logger.debug(f"Using cached IAM token (expires in {self._token_expires - now}s)")
+                return self._iam_token
 
-        encoded_jwt = jwt.encode(
-            payload,
-            self.service_account["private_key"],
-            algorithm="PS256",
-            headers={"kid": self.service_account["id"]},
-        )
+            logger.info("Requesting new IAM token...")
 
-        try:
-            response = await self.client.post(
-                self.IAM_URL,
-                headers={"Content-Type": "application/json"},
-                json={"jwt": encoded_jwt},
-                timeout=10.0,
+            # Generate new token (Yandex IAM: iss/sub = service_account_id, aud = IAM URL)
+            sa_id = self.service_account["service_account_id"]
+            payload = {
+                "aud": self.IAM_URL,
+                "iss": sa_id,
+                "sub": sa_id,
+                "iat": now,
+                "exp": now + 360,  # JWT expires in 6 minutes
+            }
+
+            encoded_jwt = jwt.encode(
+                payload,
+                self.service_account["private_key"],
+                algorithm="PS256",
+                headers={"kid": self.service_account["id"]},
             )
-            response.raise_for_status()
-        except httpx.TimeoutException:
-            logger.error("IAM token request timeout")
-            raise Exception("IAM token request timeout - Yandex API не отвечает")
-        except httpx.HTTPStatusError as e:
-            logger.error(
-                f"IAM token request failed: {e.response.status_code} - {e.response.text[:200]}"
-            )
-            if e.response.status_code == 401:
-                raise YandexAuthError(
-                    "401 IAM token: неверный ключ или права. Проверьте service_account_key.json и роль в каталоге. См. YANDEX_SETUP.md"
+
+            try:
+                response = await self.client.post(
+                    self.IAM_URL,
+                    headers={"Content-Type": "application/json"},
+                    json={"jwt": encoded_jwt},
+                    timeout=10.0,
                 )
-            raise YandexAPIError(f"Failed to get IAM token: {e.response.status_code}")
-        except httpx.RequestError as e:
-            logger.error(f"IAM token request error: {e}")
-            raise YandexAPIError(f"Failed to get IAM token: {e}")
+                response.raise_for_status()
+            except httpx.TimeoutException:
+                logger.error("IAM token request timeout")
+                raise YandexTimeoutError()
+            except httpx.HTTPStatusError as e:
+                logger.error(
+                    f"IAM token request failed: {e.response.status_code} - {e.response.text[:200]}"
+                )
+                if e.response.status_code == 401:
+                    raise YandexAuthError(
+                        "401 IAM token: неверный ключ или права. Проверьте service_account_key.json и роль в каталоге. См. YANDEX_SETUP.md"
+                    )
+                if e.response.status_code == 403:
+                    raise YandexAuthError(
+                        "403 IAM token: доступ запрещён. Проверьте роли сервисного аккаунта и folder_id. См. YANDEX_SETUP.md"
+                    )
+                if e.response.status_code == 429:
+                    raise YandexRateLimitError()
+                if 500 <= e.response.status_code < 600:
+                    raise YandexServerError(e.response.status_code, e.response.text[:200])
+                raise YandexAPIError(f"Failed to get IAM token: {e.response.status_code}")
+            except httpx.RequestError as e:
+                logger.error(f"IAM token request error: {e}")
+                raise YandexAPIError(f"Failed to get IAM token: {e}")
 
-        result = response.json()
-        self._iam_token = result["iamToken"]
-        # IAM токены живут 12 часов (43200 сек). Обновляем за 1 час до истечения.
-        self._token_expires = now + 39600  # 11 часов = 39600 секунд
-        logger.info("New IAM token received (valid for 11 hours)")
-        return self._iam_token
+            result = response.json()
+            iam_token = result.get("iamToken")
+            if not iam_token:
+                logger.error(f"IAM token response missing iamToken field: {result}")
+                raise YandexAPIError("Failed to get IAM token: invalid response format")
+
+            self._iam_token = iam_token
+            # IAM токены живут 12 часов (43200 сек). Обновляем за 1 час до истечения.
+            self._token_expires = now + 39600  # 11 часов = 39600 секунд
+            logger.info("New IAM token received (valid for 11 hours)")
+            return self._iam_token
+
+    @classmethod
+    def _resolve_api_key_auth_type(cls, raw_auth_type: str) -> str:
+        auth_type = (raw_auth_type or "Bearer").strip()
+        if auth_type in cls._ALLOWED_API_KEY_AUTH_TYPES:
+            return auth_type
+
+        logger.warning(
+            f"Unsupported YANDEX_API_KEY_HEADER='{auth_type}', fallback to 'Bearer'"
+        )
+        return "Bearer"
 
     async def synthesize_with_retry(
         self,
@@ -183,6 +231,11 @@ class YandexClient:
 
         async for attempt in retryer:
             with attempt:
+                if not self._breaker.allow_request():
+                    raise YandexAPIError(
+                        "Yandex API temporarily unavailable (circuit breaker is open)."
+                    )
+
                 return await self.synthesize(
                     text=text,
                     voice=voice,
@@ -224,7 +277,9 @@ class YandexClient:
         if api_key:
             # Yandex Cloud SpeechKit: Bearer по умолчанию (документация)
             # export YANDEX_API_KEY_HEADER=Api-Key — если Bearer не работает
-            auth_type = os.environ.get("YANDEX_API_KEY_HEADER", "Bearer").strip() or "Bearer"
+            auth_type = self._resolve_api_key_auth_type(
+                os.environ.get("YANDEX_API_KEY_HEADER", "Bearer")
+            )
             auth_val = f"{auth_type} {api_key}"
             headers = {
                 "Authorization": auth_val,
@@ -238,10 +293,11 @@ class YandexClient:
                 "voice": voice,
                 "format": format,
                 "sampleRateHertz": sample_rate,
-                "folderId": folder_id,
                 "speed": speed,
                 "emotion": emotion,
             }
+            if folder_id:
+                data["folderId"] = folder_id
         else:
             headers = {
                 "Authorization": f"Bearer {iam_token}",
@@ -282,6 +338,7 @@ class YandexClient:
                 elif response.status_code == 429:
                     raise YandexRateLimitError()
                 elif 500 <= response.status_code < 600:
+                    self._breaker.record_failure()
                     raise YandexServerError(response.status_code, error_msg)
                 else:
                     raise YandexAPIError(f"TTS API error: {response.status_code} - {error_msg}")
@@ -289,13 +346,16 @@ class YandexClient:
             if not response.content:
                 raise YandexAPIError("Empty response from TTS API")
 
+            self._breaker.record_success()
             return response.content
 
         except httpx.TimeoutException:
             logger.error("TTS synthesis timeout")
+            self._breaker.record_failure()
             raise YandexTimeoutError()
         except httpx.RequestError as e:
             logger.error(f"TTS synthesis request failed: {e}")
+            self._breaker.record_failure()
             raise YandexAPIError(f"TTS synthesis failed: {e}")
 
     async def close(self):

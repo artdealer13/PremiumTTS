@@ -24,6 +24,7 @@ def _mock_audio_processor():
     m = MagicMock()
     m.combine_chunks = AsyncMock(return_value=b"\xff\xfb\x90\x00" + b"\x00" * 400)
     m.get_chunk_duration_ms = MagicMock(return_value=2000)  # Mock 2 seconds per chunk
+    m.get_chunk_duration_ms_async = AsyncMock(return_value=2000)
     return m
 
 
@@ -276,6 +277,42 @@ class TestSynthesisPipeline(unittest.TestCase):
                 )
             )
         self.assertEqual(ctx.exception.http_status, 400)
+
+    def test_run_invalid_speed_raises_validation_error(self):
+        """Скорость вне диапазона должна падать на валидации (400)."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._run(
+                self.pipeline.run(
+                    text="Hello",
+                    voice="john",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="en-US",
+                    speed="4.5",
+                )
+            )
+        self.assertEqual(ctx.exception.http_status, 400)
+        self.assertIn("скорость", ctx.exception.user_message.lower())
+
+    def test_run_invalid_emotion_raises_validation_error(self):
+        """Неизвестная эмоция должна падать на валидации (400)."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                    emotion="angry",
+                )
+            )
+        self.assertEqual(ctx.exception.http_status, 400)
+        self.assertIn("эмоц", ctx.exception.user_message.lower())
 
     def test_run_non_mixed_normalizes_voice_by_language(self):
         """Для non-mixed режимов голос нормализуется VoiceManager-ом."""

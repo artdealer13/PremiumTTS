@@ -57,6 +57,53 @@ class TestYandexClient(unittest.TestCase):
         self.assertIsInstance(self.client.client, httpx.AsyncClient)
         self.assertIsNotNone(self.client.client.timeout)
 
+    def test_get_iam_token_timeout_raises_typed_error(self):
+        """IAM timeout should raise YandexTimeoutError, not generic Exception."""
+
+        async def run():
+            with patch("app.yandex_client.jwt.encode", return_value="mock_jwt"):
+                with patch.object(
+                    self.client.client,
+                    "post",
+                    new_callable=AsyncMock,
+                    side_effect=httpx.TimeoutException("Timeout"),
+                ):
+                    with self.assertRaises(YandexTimeoutError):
+                        await self.client.get_iam_token()
+
+        asyncio.run(run())
+
+    def test_api_key_header_fallback_to_bearer(self):
+        """Invalid YANDEX_API_KEY_HEADER should fallback to Bearer."""
+
+        async def run():
+            mr = Mock()
+            mr.status_code = 200
+            mr.content = b"audio_data"
+            mr.text = ""
+
+            with patch.object(self.client.client, "post", new_callable=AsyncMock, return_value=mr) as mock_post:
+                with patch.dict(
+                    "os.environ",
+                    {"YANDEX_API_KEY": "api_key_value", "YANDEX_API_KEY_HEADER": "Invalid-Header"},
+                    clear=False,
+                ):
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="oksana",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="test_folder",
+                        iam_token="ignored",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            _, kwargs = mock_post.call_args
+            self.assertEqual(kwargs["headers"]["Authorization"], "Bearer api_key_value")
+
+        asyncio.run(run())
+
     def test_synthesize_timeout_handling(self):
         """Sync wrapper: synthesize raises on timeout"""
         async def run():

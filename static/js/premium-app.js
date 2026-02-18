@@ -46,6 +46,66 @@ class PremiumTTSApp {
         this.loadMyHistory();
         this.loadUserStats();
         this.setupCharCounter();
+        this.registerServiceWorker();
+        this.setupConnectivityStatus();
+    }
+
+    async registerServiceWorker() {
+        if (!('serviceWorker' in navigator)) return;
+
+        try {
+            await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+            this.trackEvent('pwa_sw_registered');
+        } catch (error) {
+            console.warn('Service worker registration failed:', error);
+        }
+    }
+
+    setupConnectivityStatus() {
+        const handleStatus = () => {
+            if (!navigator.onLine) {
+                this.showStatus('📴 Offline mode: интерфейс и кэшированные аудиофайлы доступны без интернета.', 'warning');
+            } else {
+                this.showStatus('🟢 Online: синтез и облачные функции доступны.', 'success');
+            }
+        };
+
+        window.addEventListener('online', handleStatus);
+        window.addEventListener('offline', handleStatus);
+    }
+
+    getApiErrorMessage(code, fallbackMessage) {
+        const codeMap = {
+            VALIDATION_ERROR: 'Проверьте параметры запроса и текст.',
+            YANDEX_AUTH: 'Ошибка авторизации Yandex. Проверьте service_account_key.json и права SpeechKit.',
+            YANDEX_RATE_LIMIT: 'Превышен лимит запросов Yandex. Попробуйте чуть позже.',
+            YANDEX_UNAVAILABLE: 'Yandex временно недоступен. Повторите попытку через минуту.',
+            YANDEX_UPSTREAM: 'Ошибка на стороне Yandex. Повторите попытку позже.',
+            YANDEX_TIMEOUT: 'Yandex долго отвечает. Уменьшите текст или повторите позже.',
+            SYNTHESIS_INTERNAL: 'Внутренняя ошибка синтеза. Повторите попытку.',
+            SYNTHESIS_ERROR: 'Не удалось выполнить синтез. Проверьте параметры и повторите попытку.',
+        };
+
+        if (code && codeMap[code]) {
+            return codeMap[code];
+        }
+        return fallbackMessage || 'Неизвестная ошибка при синтезе.';
+    }
+
+    async parseApiError(response) {
+        const payload = await response.json().catch(() => ({}));
+        const detail = payload?.detail;
+
+        if (detail && typeof detail === 'object') {
+            const message = this.getApiErrorMessage(detail.code, detail.message);
+            return new Error(message);
+        }
+
+        if (typeof detail === 'string') {
+            return new Error(detail);
+        }
+
+        return new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
     
     setupEventListeners() {
@@ -495,8 +555,7 @@ class PremiumTTSApp {
                     signal: this.currentController.signal,
                 });
                 if (!r.ok) {
-                    const e = await r.json().catch(() => ({}));
-                    throw new Error(e.detail || `HTTP ${r.status}`);
+                    throw await this.parseApiError(r);
                 }
                 const data = await r.json();
                 this.setupReaderPlayer(data);
@@ -533,8 +592,7 @@ class PremiumTTSApp {
             }
 
             if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
+                throw await this.parseApiError(response);
             }
             
             // Get filename and processing info from headers
@@ -594,9 +652,7 @@ class PremiumTTSApp {
                 this.showStatus('Synthesis cancelled', 'warning');
                 this.trackEvent('synthesis_cancelled');
             } else {
-                // Use enhanced error messages
-                const errorMessage = getErrorMessage(error.message);
-                this.showStatus(`❌ ${errorMessage}`, 'error');
+                this.showStatus(`❌ ${error.message}`, 'error');
                 
                 this.analytics.errorCount++;
                 this.trackEvent('synthesis_error', {

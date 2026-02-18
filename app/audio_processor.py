@@ -11,6 +11,9 @@ from loguru import logger
 
 class AudioProcessor:
     """Processes and combines audio chunks"""
+
+    def __init__(self):
+        self._duration_sem = None
     
     def process_chunk(self, audio_content: bytes, chunk_index: int, format: str) -> AudioSegment:
         """Process single audio chunk"""
@@ -54,6 +57,14 @@ class AudioProcessor:
         except Exception as e:
             logger.warning(f"Could not determine audio duration: {e}")
             return 0
+
+    async def get_chunk_duration_ms_async(self, audio_content: bytes, format: str) -> int:
+        """Non-blocking duration probe offloaded to thread pool."""
+        loop = asyncio.get_running_loop()
+        if self._duration_sem is None:
+            self._duration_sem = asyncio.Semaphore(4)
+        async with self._duration_sem:
+            return await loop.run_in_executor(None, self.get_chunk_duration_ms, audio_content, format)
 
     async def combine_chunks(self, audio_chunks: List[bytes], format: str, 
                             total_segments: int) -> bytes:

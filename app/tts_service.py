@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException, Form, Query, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Form, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -109,6 +109,36 @@ class TTSService:
                 logger.error(f"Error loading template: {e}")
                 raise HTTPException(status_code=500, detail="Error loading interface")
 
+        @self.app.get("/manifest.webmanifest")
+        async def manifest():
+            manifest_path = self.config.static_dir / "manifest.webmanifest"
+            if not manifest_path.exists():
+                raise HTTPException(status_code=404, detail="Manifest not found")
+            return FileResponse(path=str(manifest_path), media_type="application/manifest+json")
+
+        @self.app.get("/sw.js")
+        async def service_worker():
+            sw_path = self.config.static_dir / "sw.js"
+            if not sw_path.exists():
+                raise HTTPException(status_code=404, detail="Service worker not found")
+            return FileResponse(
+                path=str(sw_path),
+                media_type="application/javascript",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+        @self.app.get("/offline.html", response_class=HTMLResponse)
+        async def offline_page():
+            offline_template = self.config.templates_dir / "offline.html"
+            try:
+                with open(offline_template, "r", encoding="utf-8") as f:
+                    return HTMLResponse(content=f.read())
+            except (FileNotFoundError, OSError):
+                return HTMLResponse(
+                    content="<h1>Offline</h1><p>Сервис временно недоступен.</p>",
+                    status_code=200,
+                )
+
         @self.app.get("/demo/highlight", response_class=HTMLResponse)
         async def highlight_demo():
             """Demo page for highlight player (killer feature)"""
@@ -123,6 +153,7 @@ class TTSService:
 
         @self.app.post("/synthesize_premium")
         async def synthesize(
+            background_tasks: BackgroundTasks,
             request: Request,
             text: str = Form(...),
             voice: str = Form("oksana"),
@@ -137,6 +168,18 @@ class TTSService:
             speed: str = Form("1.0"),
             emotion: str = Form("neutral"),
         ):
+            def _error_detail(status: int, message: str) -> dict:
+                code_map = {
+                    400: "VALIDATION_ERROR",
+                    401: "YANDEX_AUTH",
+                    429: "YANDEX_RATE_LIMIT",
+                    500: "SYNTHESIS_INTERNAL",
+                    502: "YANDEX_UPSTREAM",
+                    503: "YANDEX_UNAVAILABLE",
+                    504: "YANDEX_TIMEOUT",
+                }
+                return {"code": code_map.get(status, "SYNTHESIS_ERROR"), "message": message}
+
             loop = asyncio.get_running_loop()
             session_id = request.cookies.get("session_id") or str(uuid.uuid4())
             user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
@@ -164,26 +207,22 @@ class TTSService:
                 processing_time_ms = int((time.time() - start_time) * 1000)
                 file_size = output_path.stat().st_size
 
-                await loop.run_in_executor(
-                    None,
-                    lambda: save_audio_file(
-                        user_id=user_id,
-                        filename=filename,
-                        text_preview=text,
-                        voice=voice,
-                        language=language,
-                        format=format,
-                        file_size=file_size,
-                    ),
+                background_tasks.add_task(
+                    save_audio_file,
+                    user_id=user_id,
+                    filename=filename,
+                    text_preview=text,
+                    voice=voice,
+                    language=language,
+                    format=format,
+                    file_size=file_size,
                 )
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="success",
-                    ),
+                background_tasks.add_task(
+                    log_synthesis,
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="success",
                 )
 
                 media_type = (
@@ -196,7 +235,7 @@ class TTSService:
                 return resp
 
             except ValidationError as e:
-                raise HTTPException(status_code=400, detail=e.user_message)
+                raise HTTPException(status_code=400, detail=_error_detail(400, e.user_message))
 
             except TTSAppError as e:
                 processing_time_ms = int((time.time() - start_time) * 1000)
@@ -211,7 +250,10 @@ class TTSService:
                         error_message=user_error_message,
                     ),
                 )
-                raise HTTPException(status_code=e.http_status, detail=e.user_message)
+                raise HTTPException(
+                    status_code=e.http_status,
+                    detail=_error_detail(e.http_status, e.user_message),
+                )
 
             except httpx.TimeoutException:
                 processing_time_ms = int((time.time() - start_time) * 1000)
@@ -227,7 +269,10 @@ class TTSService:
                 )
                 raise HTTPException(
                     status_code=504,
-                    detail="Превышено время ожидания ответа от Yandex API. Попробуйте уменьшить размер текста или повторить запрос.",
+                    detail=_error_detail(
+                        504,
+                        "Превышено время ожидания ответа от Yandex API. Попробуйте уменьшить размер текста или повторить запрос.",
+                    ),
                 )
 
             except (OSError, IOError) as e:
@@ -246,7 +291,10 @@ class TTSService:
                 )
                 raise HTTPException(
                     status_code=500,
-                    detail="Ошибка сохранения аудио. Проверьте доступ к диску.",
+                    detail=_error_detail(
+                        500,
+                        "Ошибка сохранения аудио. Проверьте доступ к диску.",
+                    ),
                 )
 
             except Exception as e:
@@ -266,7 +314,10 @@ class TTSService:
                 if "Нет ключа" in error_msg or "service_account_key" in error_msg:
                     raise HTTPException(
                         status_code=503,
-                        detail="Нет ключа Yandex. Добавьте service_account_key.json. Инструкция: YANDEX_KEY_PROMPT.md (скопируй промпт в Yandex GPT / ChatGPT).",
+                        detail=_error_detail(
+                            503,
+                            "Нет ключа Yandex. Добавьте service_account_key.json. Инструкция: YANDEX_KEY_PROMPT.md (скопируй промпт в Yandex GPT / ChatGPT).",
+                        ),
                     )
                 # 401 / Unauthorized — права или ключ. Подробно: YANDEX_SETUP.md
                 err_lower = error_msg.lower()
@@ -279,12 +330,19 @@ class TTSService:
                 ):
                     raise HTTPException(
                         status_code=401,
-                        detail="401 Unauthorized. Проверьте service_account_key.json, folder_id и роль «Пользователь SpeechKit» в каталоге. Подробно: YANDEX_SETUP.md",
+                        detail=_error_detail(
+                            401,
+                            "401 Unauthorized. Проверьте service_account_key.json, folder_id и роль «Пользователь SpeechKit» в каталоге. Подробно: YANDEX_SETUP.md",
+                        ),
                     )
-                raise HTTPException(status_code=500, detail=f"Ошибка синтеза речи: {error_msg}")
+                raise HTTPException(
+                    status_code=500,
+                    detail=_error_detail(500, f"Ошибка синтеза речи: {error_msg}"),
+                )
 
         @self.app.post("/synthesize_v2")
         async def synthesize_v2(
+            background_tasks: BackgroundTasks,
             request: Request,
             text: str = Form(...),
             voice: str = Form("oksana"),
@@ -324,26 +382,22 @@ class TTSService:
                 processing_time_ms = int((time.time() - start_time) * 1000)
                 file_size = output_path.stat().st_size
 
-                await loop.run_in_executor(
-                    None,
-                    lambda: save_audio_file(
-                        user_id=user_id,
-                        filename=filename,
-                        text_preview=text,
-                        voice=voice,
-                        language=language,
-                        format=format,
-                        file_size=file_size,
-                    ),
+                background_tasks.add_task(
+                    save_audio_file,
+                    user_id=user_id,
+                    filename=filename,
+                    text_preview=text,
+                    voice=voice,
+                    language=language,
+                    format=format,
+                    file_size=file_size,
                 )
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="success",
-                    ),
+                background_tasks.add_task(
+                    log_synthesis,
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="success",
                 )
 
                 response = {
@@ -359,7 +413,10 @@ class TTSService:
                 return resp
 
             except ValidationError as e:
-                raise HTTPException(status_code=400, detail=e.user_message)
+                raise HTTPException(
+                    status_code=400,
+                    detail={"code": "VALIDATION_ERROR", "message": e.user_message},
+                )
 
             except TTSAppError as e:
                 processing_time_ms = int((time.time() - start_time) * 1000)
@@ -373,11 +430,27 @@ class TTSService:
                         error_message=e.user_message,
                     ),
                 )
-                raise HTTPException(status_code=e.http_status, detail=e.user_message)
+                code_map = {
+                    401: "YANDEX_AUTH",
+                    429: "YANDEX_RATE_LIMIT",
+                    502: "YANDEX_UPSTREAM",
+                    503: "YANDEX_UNAVAILABLE",
+                    504: "YANDEX_TIMEOUT",
+                }
+                raise HTTPException(
+                    status_code=e.http_status,
+                    detail={
+                        "code": code_map.get(e.http_status, "SYNTHESIS_ERROR"),
+                        "message": e.user_message,
+                    },
+                )
 
             except Exception as e:
                 logger.error(f"synthesize_v2 unexpected error: {e}", exc_info=True)
-                raise HTTPException(status_code=500, detail="Internal server error")
+                raise HTTPException(
+                    status_code=500,
+                    detail={"code": "SYNTHESIS_INTERNAL", "message": "Internal server error"},
+                )
 
         @self.app.get("/api/voice-preview/{voice_id}")
         async def voice_preview(voice_id: str, language: str = Query("ru-RU")):
@@ -466,15 +539,25 @@ class TTSService:
                 deleted_count = 0
                 deleted_size = 0
                 now = datetime.now().timestamp()
-                for file_path in self.config.audio_dir.glob("*"):
-                    if file_path.suffix.lower() in [".mp3", ".ogg", ".wav"]:
-                        file_age_days = (now - file_path.stat().st_mtime) / 86400
-                        if delete_all or file_age_days > days:
-                            file_size = file_path.stat().st_size
-                            file_path.unlink()
-                            deleted_count += 1
-                            deleted_size += file_size
-                            logger.info(f"Deleted {file_path.name}")
+                base_dir = self.config.audio_dir.resolve()
+                allowed_suffixes = {".mp3", ".ogg", ".wav"}
+
+                for file_path in self.config.audio_dir.iterdir():
+                    resolved = file_path.resolve()
+                    if resolved.parent != base_dir:
+                        continue
+                    if file_path.is_symlink() or not file_path.is_file():
+                        continue
+                    if file_path.suffix.lower() not in allowed_suffixes:
+                        continue
+
+                    file_age_days = (now - file_path.stat().st_mtime) / 86400
+                    if delete_all or file_age_days > days:
+                        file_size = file_path.stat().st_size
+                        file_path.unlink()
+                        deleted_count += 1
+                        deleted_size += file_size
+                        logger.info(f"Deleted {file_path.name}")
                 return {
                     "status": "success",
                     "deleted_count": deleted_count,
@@ -490,13 +573,23 @@ class TTSService:
             try:
                 deleted_count = 0
                 deleted_size = 0
-                for file_path in self.config.audio_dir.glob("*"):
-                    if file_path.suffix.lower() in [".mp3", ".ogg", ".wav"]:
-                        file_size = file_path.stat().st_size
-                        file_path.unlink()
-                        deleted_count += 1
-                        deleted_size += file_size
-                        logger.info(f"Deleted {file_path.name}")
+                base_dir = self.config.audio_dir.resolve()
+                allowed_suffixes = {".mp3", ".ogg", ".wav"}
+
+                for file_path in self.config.audio_dir.iterdir():
+                    resolved = file_path.resolve()
+                    if resolved.parent != base_dir:
+                        continue
+                    if file_path.is_symlink() or not file_path.is_file():
+                        continue
+                    if file_path.suffix.lower() not in allowed_suffixes:
+                        continue
+
+                    file_size = file_path.stat().st_size
+                    file_path.unlink()
+                    deleted_count += 1
+                    deleted_size += file_size
+                    logger.info(f"Deleted {file_path.name}")
                 return {
                     "status": "success",
                     "deleted_count": deleted_count,

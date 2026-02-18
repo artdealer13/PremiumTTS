@@ -182,7 +182,9 @@ class TestAPI(unittest.TestCase):
                 },
             )
             self.assertEqual(r.status_code, 400, r.text[:500] if r.text else "")
-            self.assertIn("100", (r.json() or {}).get("detail", ""))
+            detail = (r.json() or {}).get("detail", {})
+            self.assertEqual(detail.get("code"), "VALIDATION_ERROR")
+            self.assertIn("100", detail.get("message", ""))
 
         _run(_test())
 
@@ -231,7 +233,9 @@ class TestAPI(unittest.TestCase):
                 },
             )
             self.assertEqual(r.status_code, 400, r.text[:500] if r.text else "")
-            self.assertIn("Неподдерживаемый язык", (r.json() or {}).get("detail", ""))
+            detail = (r.json() or {}).get("detail", {})
+            self.assertEqual(detail.get("code"), "VALIDATION_ERROR")
+            self.assertIn("Неподдерживаемый язык", detail.get("message", ""))
 
         _run(_test())
 
