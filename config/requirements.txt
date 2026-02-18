@@ -19,6 +19,7 @@ langdetect==1.0.9  # Professional language detection for mixed text
 
 # Templates
 jinja2==3.1.5  # Updated - security and performance improvements
+aiosqlite==0.20.0  # Async SQLite layer for non-blocking DB endpoints
 
 # Configuration Management (Enterprise-grade)
 pydantic-settings==2.13.0  # Centralized config with validation and .env support (latest stable)

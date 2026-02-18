@@ -20,6 +20,7 @@ audioop-lts==0.2.2
 # Templates and async
 jinja2==3.1.2
 aiofiles==23.2.1
+aiosqlite==0.20.0
 
 # Note: Закрепленные версии для production
 # Обновлять только после проверки уязвимостей и тестирования

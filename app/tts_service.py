@@ -24,11 +24,11 @@ from loguru import logger
 from .config import Config
 from .database import (
     init_database,
-    get_or_create_user,
-    save_audio_file,
-    log_synthesis,
-    get_user_files,
-    get_user_stats,
+    async_get_or_create_user,
+    async_save_audio_file,
+    async_log_synthesis,
+    async_get_user_files,
+    async_get_user_stats,
 )
 from .exceptions import TTSAppError, ValidationError
 from .language_detector import LanguageDetector
@@ -226,9 +226,8 @@ class TTSService:
                 }
                 return {"code": code_map.get(status, "SYNTHESIS_ERROR"), "message": message}
 
-            loop = asyncio.get_running_loop()
             session_id = request.cookies.get("session_id") or str(uuid.uuid4())
-            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            user_id = await async_get_or_create_user(session_id)
             start_time = time.time()
 
             voice_ru = voiceRu or voice
@@ -254,7 +253,7 @@ class TTSService:
                 file_size = output_path.stat().st_size
 
                 background_tasks.add_task(
-                    save_audio_file,
+                    async_save_audio_file,
                     user_id=user_id,
                     filename=filename,
                     text_preview=text,
@@ -264,7 +263,7 @@ class TTSService:
                     file_size=file_size,
                 )
                 background_tasks.add_task(
-                    log_synthesis,
+                    async_log_synthesis,
                     user_id=user_id,
                     text_length=len(text),
                     processing_time_ms=processing_time_ms,
@@ -286,15 +285,12 @@ class TTSService:
             except TTSAppError as e:
                 processing_time_ms = int((time.time() - start_time) * 1000)
                 user_error_message = getattr(e, "user_message", str(e))
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="error",
-                        error_message=user_error_message,
-                    ),
+                await async_log_synthesis(
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="error",
+                    error_message=user_error_message,
                 )
                 raise HTTPException(
                     status_code=e.http_status,
@@ -303,15 +299,12 @@ class TTSService:
 
             except httpx.TimeoutException:
                 processing_time_ms = int((time.time() - start_time) * 1000)
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="error",
-                        error_message="timeout",
-                    ),
+                await async_log_synthesis(
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="error",
+                    error_message="timeout",
                 )
                 raise HTTPException(
                     status_code=504,
@@ -325,15 +318,12 @@ class TTSService:
                 error_msg = f"Filesystem error: {e}"
                 logger.error(error_msg, exc_info=True)
                 processing_time_ms = int((time.time() - start_time) * 1000)
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="error",
-                        error_message="filesystem",
-                    ),
+                await async_log_synthesis(
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="error",
+                    error_message="filesystem",
                 )
                 raise HTTPException(
                     status_code=500,
@@ -347,15 +337,12 @@ class TTSService:
                 error_msg = str(e)
                 logger.error(f"Unexpected synthesis error: {error_msg}", exc_info=True)
                 processing_time_ms = int((time.time() - start_time) * 1000)
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="error",
-                        error_message=error_msg,
-                    ),
+                await async_log_synthesis(
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="error",
+                    error_message=error_msg,
                 )
                 if "Нет ключа" in error_msg or "service_account_key" in error_msg:
                     raise HTTPException(
@@ -404,9 +391,8 @@ class TTSService:
             Synthesize text and return JSON with file URL and segment timings.
             Response: {status, file_url, file_name, segments: [{text, language, start_ms, end_ms}]}
             """
-            loop = asyncio.get_running_loop()
             session_id = request.cookies.get("session_id") or str(uuid.uuid4())
-            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
+            user_id = await async_get_or_create_user(session_id)
             start_time = time.time()
 
             voice_ru = voiceRu or voice
@@ -429,7 +415,7 @@ class TTSService:
                 file_size = output_path.stat().st_size
 
                 background_tasks.add_task(
-                    save_audio_file,
+                    async_save_audio_file,
                     user_id=user_id,
                     filename=filename,
                     text_preview=text,
@@ -439,7 +425,7 @@ class TTSService:
                     file_size=file_size,
                 )
                 background_tasks.add_task(
-                    log_synthesis,
+                    async_log_synthesis,
                     user_id=user_id,
                     text_length=len(text),
                     processing_time_ms=processing_time_ms,
@@ -466,15 +452,12 @@ class TTSService:
 
             except TTSAppError as e:
                 processing_time_ms = int((time.time() - start_time) * 1000)
-                await loop.run_in_executor(
-                    None,
-                    lambda: log_synthesis(
-                        user_id=user_id,
-                        text_length=len(text),
-                        processing_time_ms=processing_time_ms,
-                        status="error",
-                        error_message=e.user_message,
-                    ),
+                await async_log_synthesis(
+                    user_id=user_id,
+                    text_length=len(text),
+                    processing_time_ms=processing_time_ms,
+                    status="error",
+                    error_message=e.user_message,
                 )
                 code_map = {
                     401: "YANDEX_AUTH",
@@ -649,9 +632,8 @@ class TTSService:
             session_id = request.cookies.get("session_id")
             if not session_id:
                 return {"files": []}
-            loop = asyncio.get_running_loop()
-            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
-            files = await loop.run_in_executor(None, lambda: get_user_files(user_id))
+            user_id = await async_get_or_create_user(session_id)
+            files = await async_get_user_files(user_id)
             return {"files": files}
 
         @self.app.get("/api/stats")
@@ -659,9 +641,8 @@ class TTSService:
             session_id = request.cookies.get("session_id")
             if not session_id:
                 return {"stats": {}}
-            loop = asyncio.get_running_loop()
-            user_id = await loop.run_in_executor(None, lambda: get_or_create_user(session_id))
-            stats = await loop.run_in_executor(None, lambda: get_user_stats(user_id))
+            user_id = await async_get_or_create_user(session_id)
+            stats = await async_get_user_stats(user_id)
             return {"stats": stats}
 
     def run(self, host: str = "0.0.0.0", port: int = 8084, reload: bool = False):

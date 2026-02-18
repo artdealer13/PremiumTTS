@@ -1,4 +1,5 @@
 """Tests for app.database — SQLite init, users, audio_files, synthesis_logs."""
+import asyncio
 import sys
 import tempfile
 import unittest
@@ -147,6 +148,41 @@ class TestDatabase(unittest.TestCase):
         )
         files = db.get_user_files(user_id)
         self.assertEqual(len(files[0]["text_preview"]), 100)
+
+    def test_async_get_or_create_user_and_files(self):
+        async def _run():
+            db.init_database()
+            user_id = await db.async_get_or_create_user("async-user")
+            await db.async_save_audio_file(
+                user_id=user_id,
+                filename="async_test.mp3",
+                text_preview="async text",
+                voice="oksana",
+                language="ru-RU",
+                format="mp3",
+                file_size=321,
+            )
+            files = await db.async_get_user_files(user_id)
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0]["filename"], "async_test.mp3")
+
+        asyncio.run(_run())
+
+    def test_async_log_and_stats(self):
+        async def _run():
+            db.init_database()
+            user_id = await db.async_get_or_create_user("async-stats")
+            await db.async_log_synthesis(
+                user_id=user_id,
+                text_length=10,
+                processing_time_ms=100,
+                status="success",
+            )
+            stats = await db.async_get_user_stats(user_id)
+            self.assertEqual(stats["total_syntheses"], 1)
+            self.assertEqual(stats["successful"], 1)
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":
