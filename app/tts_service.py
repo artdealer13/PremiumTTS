@@ -5,7 +5,6 @@ TTS Service — тонкий HTTP-слой.
 """
 import asyncio
 from contextlib import asynccontextmanager
-import logging
 import time
 import uuid
 from datetime import datetime
@@ -17,6 +16,8 @@ from fastapi import FastAPI, HTTPException, Form, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+
+from loguru import logger
 
 from .config import Config
 from .database import (
@@ -33,8 +34,6 @@ from .voice_manager import VoiceManager
 from .yandex_client import YandexClient, NoKeyYandexClient
 from .audio_processor import AudioProcessor
 from .synthesis import SynthesisPipeline
-
-logger = logging.getLogger(__name__)
 
 
 class TTSService:

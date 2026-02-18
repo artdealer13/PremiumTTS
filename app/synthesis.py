@@ -4,10 +4,11 @@
 Без HTTP, без FastAPI. Типизированные исключения.
 """
 import asyncio
-import logging
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Tuple
+
+from loguru import logger
 
 from .constants import (
     TEXT_MAX_LENGTH,
@@ -21,8 +22,6 @@ from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
 from .text_processor import split_text
 from .text_sanitizer import TextSanitizer
-
-logger = logging.getLogger(__name__)
 
 
 class SynthesisPipeline:

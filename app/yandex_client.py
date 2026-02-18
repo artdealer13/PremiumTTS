@@ -2,10 +2,18 @@
 import os
 import time
 import jwt
-import logging
 import asyncio
 from typing import Dict, Any
 import httpx
+
+from loguru import logger
+from tenacity import (
+    AsyncRetrying,
+    stop_after_attempt,
+    wait_exponential,
+    retry_if_exception_type,
+    before_sleep_log,
+)
 
 from .exceptions import (
     YandexAuthError,
@@ -15,8 +23,6 @@ from .exceptions import (
     YandexAPIError,
     YandexTimeoutError,
 )
-
-logger = logging.getLogger(__name__)
 
 NO_KEY_MESSAGE = (
     "Нет ключа Yandex. Добавьте service_account_key.json в папку проекта. "
@@ -128,79 +134,13 @@ class YandexClient:
         emotion: str = "neutral",
         max_retries: int = 3
     ) -> bytes:
-        """
-        Synthesize with retry logic for transient failures.
+        """Synthesize text to speech with automatic retry.
         
-        Retries on:
-        - Timeout errors (with exponential backoff)
-        - Server errors 5xx (temporary issues)
+        Retries automatically on transient failures (timeout, server errors 5xx)
+        using exponential backoff (1s, 2s, 4s...) up to max_retries.
         
-        Does NOT retry on:
-        - Auth errors 401/403 (permanent)
-        - Rate limit 429 (needs longer wait)
-        - Validation errors (client-side)
+        Does NOT retry on permanent errors (401/403 auth, 429 rate limit).
         
-        Args:
-            text: Text to synthesize
-            voice: Voice name
-            language: Language code
-            format: Audio format
-            sample_rate: Sample rate
-            folder_id: Yandex Cloud folder ID
-            iam_token: IAM authentication token
-            speed: Speech speed (0.1 to 3.0, default 1.0)
-            emotion: Voice emotion ('neutral', 'good', 'evil')
-            max_retries: Maximum retry attempts (default 3)
-            
-        Returns:
-            Audio bytes
-            
-        Raises:
-            Various YandexAPIError subclasses
-        """
-        last_exception = None
-        
-        for attempt in range(max_retries):
-            try:
-                return await self.synthesize(
-                    text=text,
-                    voice=voice,
-                    language=language,
-                    format=format,
-                    sample_rate=sample_rate,
-                    folder_id=folder_id,
-                    iam_token=iam_token,
-                    speed=speed,
-                    emotion=emotion
-                )
-            
-            except (YandexTimeoutError, YandexServerError) as e:
-                last_exception = e
-                
-                if attempt == max_retries - 1:
-                    # Last attempt failed
-                    logger.error(f"Synthesis failed after {max_retries} attempts: {e}")
-                    raise
-                
-                # Exponential backoff: 1s, 2s, 4s
-                wait_time = 2 ** attempt
-                logger.warning(
-                    f"Synthesis attempt {attempt + 1}/{max_retries} failed: {e}. "
-                    f"Retrying in {wait_time}s..."
-                )
-                await asyncio.sleep(wait_time)
-            
-            except (YandexAuthError, YandexRateLimitError, YandexQuotaExceededError, YandexAPIError):
-                # Don't retry on permanent errors or rate limits
-                raise
-        
-        # Should never reach here, but just in case
-        raise last_exception or YandexAPIError("Synthesis failed after retries")
-    
-    async def synthesize(self, text: str, voice: str, language: str, format: str,
-                        sample_rate: str, folder_id: str, iam_token: str, 
-                        speed: str = "1.0", emotion: str = "neutral") -> bytes:
-        """Synthesize text to speech - FULLY ASYNC.
         По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
         Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
         
@@ -214,11 +154,55 @@ class YandexClient:
             iam_token: IAM authentication token
             speed: Speech speed (0.1 to 3.0, default 1.0)
             emotion: Voice emotion ('neutral', 'good', 'evil')
+            max_retries: Maximum retry attempts (default 3)
         
         Returns:
             Audio bytes
+            
+        Raises:
+            YandexAuthError: Authentication failed (401/403)
+            YandexRateLimitError: Rate limit exceeded (429)
+            YandexQuotaExceededError: Quota exceeded
+            YandexTimeoutError: Request timeout (retried automatically)
+            YandexServerError: Server error 5xx (retried automatically)
+            YandexAPIError: Other API errors
         """
-        logger.info(f"Synthesize: text_len={len(text)}, voice={voice}, lang={language}, format={format}, speed={speed}, emotion={emotion}")
+        retryer = AsyncRetrying(
+            stop=stop_after_attempt(max_retries),
+            wait=wait_exponential(multiplier=1, min=1, max=10),
+            retry=retry_if_exception_type((YandexTimeoutError, YandexServerError)),
+            before_sleep=before_sleep_log(logger, "WARNING"),
+            reraise=True
+        )
+        
+        async for attempt in retryer:
+            with attempt:
+                return await self.synthesize(
+                    text=text,
+                    voice=voice,
+                    language=language,
+                    format=format,
+                    sample_rate=sample_rate,
+                    folder_id=folder_id,
+                    iam_token=iam_token,
+                    speed=speed,
+                    emotion=emotion
+                )
+        
+        raise YandexAPIError("Synthesis failed after retries")
+    
+    async def synthesize(self, text: str, voice: str, language: str, format: str,
+                        sample_rate: str, folder_id: str, iam_token: str, 
+                        speed: str = "1.0", emotion: str = "neutral") -> bytes:
+        """Synthesize text to speech - FULLY ASYNC.
+        
+        По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
+        Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
+        """
+        logger.info(
+            f"Synthesize: text_len={len(text)}, voice={voice}, lang={language}, "
+            f"format={format}, speed={speed}, emotion={emotion}"
+        )
         logger.debug(f"IAM token: {iam_token[:20] if iam_token else 'None'}...")
         
         api_key = os.environ.get("YANDEX_API_KEY", "").strip()
@@ -234,11 +218,11 @@ class YandexClient:
             if folder_id:
                 headers["x-folder-id"] = folder_id
             data = {
-                "text": text, 
-                "lang": language, 
-                "voice": voice, 
-                "format": format, 
-                "sampleRateHertz": sample_rate, 
+                "text": text,
+                "lang": language,
+                "voice": voice,
+                "format": format,
+                "sampleRateHertz": sample_rate,
                 "folderId": folder_id,
                 "speed": speed,
                 "emotion": emotion
@@ -246,21 +230,21 @@ class YandexClient:
         else:
             headers = {"Authorization": f"Bearer {iam_token}", "Content-Type": "application/x-www-form-urlencoded"}
             data = {
-                "text": text, 
-                "lang": language, 
-                "voice": voice, 
-                "format": format, 
+                "text": text,
+                "lang": language,
+                "voice": voice,
+                "format": format,
                 "sampleRateHertz": sample_rate,
                 "speed": speed,
                 "emotion": emotion
             }
-            logger.debug(f"Using IAM auth, no folderId in request body")
+            logger.debug("Using IAM auth, no folderId in request body")
         
         try:
             response = await self.client.post(
-                self.TTS_URL, 
-                headers=headers, 
-                data=data, 
+                self.TTS_URL,
+                headers=headers,
+                data=data,
                 timeout=60.0  # Longer timeout for synthesis
             )
             

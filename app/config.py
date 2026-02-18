@@ -3,13 +3,14 @@ Configuration management for the TTS application.
 Handles directory setup, logging, and service account loading.
 """
 import json
-import logging
 import os
-from logging.handlers import RotatingFileHandler
+import sys
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-logger = logging.getLogger(__name__)
+from loguru import logger
+
+from .settings import settings
 
 
 class Config:
@@ -18,7 +19,7 @@ class Config:
     
     Responsibilities:
     - Create and manage application directories
-    - Setup file logging with rotation
+    - Setup loguru logging with rotation
     - Load Yandex service account credentials
     
     Attributes:
@@ -29,12 +30,6 @@ class Config:
         logs_dir: Directory for log files
         service_account: Yandex service account credentials
     """
-    
-    # Logging configuration
-    LOG_MAX_BYTES = 10 * 1024 * 1024  # 10 MB per file
-    LOG_BACKUP_COUNT = 5  # Keep 5 backup files
-    LOG_FORMAT = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    LOG_DATE_FORMAT = '%Y-%m-%d %H:%M:%S'
     
     def __init__(self, base_dir: Path):
         """
@@ -52,8 +47,8 @@ class Config:
         # Create directories if they don't exist
         self._create_directories()
         
-        # Setup file logging
-        self._setup_file_logging()
+        # Setup loguru logging
+        self._setup_loguru()
         
         # Load service account
         self.service_account = self._load_service_account()
@@ -63,53 +58,60 @@ class Config:
         for directory in [self.audio_dir, self.static_dir, self.templates_dir, self.logs_dir]:
             directory.mkdir(exist_ok=True, parents=True)
     
-    def _setup_file_logging(self) -> None:
+    def _setup_loguru(self) -> None:
         """
-        Setup file logging with rotation.
+        Setup loguru logging with automatic rotation.
         
-        Configures rotating file handler with:
-        - Max 10MB per file
-        - 5 backup files
+        Configures loguru with:
+        - Colorful console output
+        - Automatic file rotation (configurable via settings)
+        - Configurable backup files retention
         - UTF-8 encoding
-        - DEBUG level logging
+        - Configurable log level
+        - Beautiful formatting with context
         """
         log_file = self.logs_dir / "premium_tts.log"
         
-        # Create rotating file handler
-        file_handler = RotatingFileHandler(
+        # Remove default handler
+        logger.remove()
+        
+        # Add colorful console handler
+        logger.add(
+            sys.stderr,
+            format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+            level=settings.log_level,
+            colorize=True
+        )
+        
+        # Add rotating file handler (DEBUG level)
+        logger.add(
             str(log_file),
-            maxBytes=self.LOG_MAX_BYTES,
-            backupCount=self.LOG_BACKUP_COUNT,
-            encoding='utf-8'
+            format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+            level="DEBUG",
+            rotation=settings.log_max_bytes,
+            retention=settings.log_backup_count,
+            compression="zip",
+            encoding="utf-8",
+            enqueue=True
         )
-        file_handler.setLevel(logging.DEBUG)
         
-        # Set formatter
-        formatter = logging.Formatter(
-            self.LOG_FORMAT,
-            datefmt=self.LOG_DATE_FORMAT
+        logger.info(
+            f"Loguru configured: {log_file} "
+            f"(level={settings.log_level}, max={settings.log_max_bytes} bytes, backups={settings.log_backup_count})"
         )
-        file_handler.setFormatter(formatter)
-        
-        # Add handler to root logger
-        root_logger = logging.getLogger()
-        root_logger.setLevel(logging.DEBUG)
-        root_logger.addHandler(file_handler)
-        
-        logger.info(f"File logging configured: {log_file}")
     
     def _load_service_account(self) -> Dict[str, Any]:
         """
         Load Yandex service account key from JSON file.
         
         Search order:
-        1. base_dir/service_account_key.json
-        2. base_dir/../service_account_key.json
+        1. base_dir/<yandex_key_path from settings>
+        2. base_dir/../<yandex_key_path>
         3. Path from YANDEX_KEY_PATH environment variable
         
         Also fixes common issues:
         - Converts literal \\n to actual newlines in private_key
-        - Loads folder_id from YANDEX_FOLDER_ID or YC_FOLDER_ID env vars
+        - Loads folder_id from settings or environment
         
         Returns:
             Service account dictionary with keys:
@@ -127,8 +129,8 @@ class Config:
         
         # Search for service account key in multiple locations
         search_paths = [
-            self.base_dir / "service_account_key.json",
-            self.base_dir.parent / "service_account_key.json",
+            self.base_dir / settings.yandex_key_path,
+            self.base_dir.parent / settings.yandex_key_path,
             Path(env_path) if env_path else None,
         ]
         
@@ -169,15 +171,15 @@ class Config:
                 pk = pk.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
                 account["private_key"] = pk
         
-        # Load folder_id from environment if available
-        env_folder_id = os.environ.get("YANDEX_FOLDER_ID") or os.environ.get("YC_FOLDER_ID")
-        if env_folder_id:
-            account["folder_id"] = env_folder_id
+        # Load folder_id from settings/environment if available
+        folder_id = settings.yandex_folder_id or os.environ.get("YC_FOLDER_ID", "")
+        if folder_id:
+            account["folder_id"] = folder_id
         
         # Validate folder_id exists
         if not account.get("folder_id"):
             raise ValueError(
-                "folder_id не найден. Добавьте в JSON или: export YANDEX_FOLDER_ID=..."
+                "folder_id не найден. Добавьте в JSON или .env: YANDEX_FOLDER_ID=..."
             )
         
         logger.info(f"Service account loaded successfully from {path}")

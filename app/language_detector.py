@@ -3,8 +3,10 @@ Language detection for mixed Russian/English text.
 Professional implementation using Google's langdetect library with smart filtering.
 """
 import re
-import logging
 from typing import List, Dict, Any, Tuple
+
+from loguru import logger
+from cachetools import TTLCache
 
 try:
     from langdetect import detect_langs, DetectorFactory, LangDetectException
@@ -13,9 +15,7 @@ try:
     LANGDETECT_AVAILABLE = True
 except ImportError:
     LANGDETECT_AVAILABLE = False
-    logging.warning("langdetect not available, falling back to regex-based detection")
-
-logger = logging.getLogger(__name__)
+    logger.warning("langdetect not available, falling back to regex-based detection")
 
 
 class LanguageDetector:
@@ -56,11 +56,15 @@ class LanguageDetector:
     # Split by sentence boundaries or long pauses
     SENTENCE_SPLIT = re.compile(r'[.!?]+\s+|[.!?]+$|[\n]{2,}')
     
+    # Detection cache: 1000 most recent phrases, 1 hour TTL
+    # Speeds up repeated detections (e.g., common greetings, UI text)
+    _detection_cache = TTLCache(maxsize=1000, ttl=3600)
+    
     def __init__(self):
         """Initialize language detector."""
         self.use_langdetect = LANGDETECT_AVAILABLE
         if self.use_langdetect:
-            logger.info("Using langdetect (Google's language detector) for professional accuracy")
+            logger.info("Using langdetect (Google's language detector) with TTL cache")
         else:
             logger.warning("Using fallback regex-based detection (install langdetect for better accuracy)")
     
@@ -149,6 +153,8 @@ class LanguageDetector:
         """
         Detect language of a phrase using langdetect or fallback to regex.
         
+        Uses TTL cache to speed up repeated detections of common phrases.
+        
         Strategy with langdetect (Swiss precision):
         1. Use langdetect for primary detection with confidence scores
         2. Filter loanwords - if phrase only contains loanwords, treat as Russian
@@ -167,10 +173,23 @@ class LanguageDetector:
             Tuple of (language_code, confidence)
             where confidence is 0.0-1.0
         """
+        # Check cache first (TTL: 1 hour)
+        cache_key = phrase.strip().lower()[:200]  # Limit key size
+        if cache_key in self._detection_cache:
+            result = self._detection_cache[cache_key]
+            logger.debug(f"Cache hit for phrase detection (len={len(phrase)})")
+            return result
+        
+        # Perform detection
         if self.use_langdetect:
-            return self._detect_with_langdetect(phrase)
+            result = self._detect_with_langdetect(phrase)
         else:
-            return self._detect_with_regex(phrase)
+            result = self._detect_with_regex(phrase)
+        
+        # Store in cache
+        self._detection_cache[cache_key] = result
+        
+        return result
     
     def _detect_with_langdetect(self, phrase: str) -> Tuple[str, float]:
         """
@@ -219,7 +238,11 @@ class LanguageDetector:
                 'en': 'en-US',
             }
             
-            mapped_lang = lang_map.get(detected_lang, 'ru-RU')
+            if detected_lang not in lang_map:
+                # Unknown/short-text language: fallback to regex for stability
+                return self._detect_with_regex(phrase)
+            
+            mapped_lang = lang_map[detected_lang]
             
             # Boost confidence if we have strong indicators
             if mapped_lang == 'en-US' and has_english_indicators:

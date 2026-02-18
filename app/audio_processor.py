@@ -1,13 +1,12 @@
 """Audio processing and combination"""
 import io
 import asyncio
-import logging
 import tempfile
 import os
 from typing import List
 from pydub import AudioSegment
 
-logger = logging.getLogger(__name__)
+from loguru import logger
 
 class AudioProcessor:
     """Processes and combines audio chunks"""
