@@ -182,6 +182,13 @@ class AppSettings(BaseSettings):
         description="Maximum number of language segments in mixed mode"
     )
 
+    mixed_min_en_segment_chars: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        description="Minimum EN letters in mixed segment before switching EN voice"
+    )
+
     mixed_dominance_threshold: float = Field(
         default=0.7,
         gt=0,

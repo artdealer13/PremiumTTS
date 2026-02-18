@@ -26,6 +26,7 @@ from .exceptions import (
     YandexTimeoutError,
 )
 from .circuit_breaker import CircuitBreaker
+from .settings import settings
 
 NO_KEY_MESSAGE = (
     "Нет ключа Yandex. Добавьте service_account_key.json в папку проекта. "
@@ -47,8 +48,14 @@ class NoKeyYandexClient:
     async def synthesize_with_retry(self, *args, **kwargs) -> bytes:
         raise YandexNoKeyError()
 
-    async def close(self):
+    async def close(self) -> None:
         pass
+
+    async def __aenter__(self) -> "NoKeyYandexClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.close()
 
 
 class YandexClient:
@@ -68,7 +75,8 @@ class YandexClient:
         self.service_account = service_account
         self._iam_token = None
         self._token_expires_monotonic = 0.0
-        self._token_lock = None
+        # asyncio.Lock is safe to create here in Python 3.8+ (loop binding deferred to first use)
+        self._token_lock = asyncio.Lock()
         self._breaker = CircuitBreaker(
             failure_threshold=circuit_failure_threshold,
             recovery_timeout_seconds=circuit_recovery_timeout_seconds,
@@ -91,9 +99,6 @@ class YandexClient:
             remaining = int(self._token_expires_monotonic - now_mono)
             logger.debug(f"Using cached IAM token (expires in {remaining}s)")
             return self._iam_token
-
-        if self._token_lock is None:
-            self._token_lock = asyncio.Lock()
 
         async with self._token_lock:
             # Double-check after lock acquisition
@@ -276,10 +281,20 @@ class YandexClient:
         )
         logger.debug(f"IAM token: {iam_token[:20] if iam_token else 'None'}...")
 
-        api_key = os.environ.get("YANDEX_API_KEY", "").strip()
+        # Build common data dict
+        data = {
+            "text": text,
+            "lang": language,
+            "voice": voice,
+            "format": format,
+            "sampleRateHertz": sample_rate,
+            "speed": speed,
+            "emotion": emotion,
+        }
+
+        api_key = settings.yandex_api_key
         if api_key:
-            # Yandex Cloud SpeechKit: Bearer по умолчанию (документация)
-            # export YANDEX_API_KEY_HEADER=Api-Key — если Bearer не работает
+            # API key auth mode
             auth_type = self._resolve_api_key_auth_type(
                 os.environ.get("YANDEX_API_KEY_HEADER", "Bearer")
             )
@@ -290,30 +305,12 @@ class YandexClient:
             }
             if folder_id:
                 headers["x-folder-id"] = folder_id
-            data = {
-                "text": text,
-                "lang": language,
-                "voice": voice,
-                "format": format,
-                "sampleRateHertz": sample_rate,
-                "speed": speed,
-                "emotion": emotion,
-            }
-            if folder_id:
                 data["folderId"] = folder_id
         else:
+            # IAM token auth mode
             headers = {
                 "Authorization": f"Bearer {iam_token}",
                 "Content-Type": "application/x-www-form-urlencoded",
-            }
-            data = {
-                "text": text,
-                "lang": language,
-                "voice": voice,
-                "format": format,
-                "sampleRateHertz": sample_rate,
-                "speed": speed,
-                "emotion": emotion,
             }
             logger.debug("Using IAM auth, no folderId in request body")
 
@@ -361,6 +358,14 @@ class YandexClient:
             self._breaker.record_failure()
             raise YandexAPIError(f"TTS synthesis failed: {e}")
 
-    async def close(self):
+    async def close(self) -> None:
         """Close the HTTP client"""
         await self.client.aclose()
+
+    async def __aenter__(self) -> "YandexClient":
+        """Async context manager entry"""
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Async context manager exit - ensures client is closed"""
+        await self.close()

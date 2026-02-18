@@ -3,17 +3,21 @@ import io
 import asyncio
 import tempfile
 import os
+import threading
 from typing import List
 from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 
 from loguru import logger
 
+from .constants import AUDIO_PAUSE_LONG_MS, AUDIO_PAUSE_SHORT_MS, AUDIO_PAUSE_THRESHOLD
+
 class AudioProcessor:
     """Processes and combines audio chunks"""
 
     def __init__(self):
         self._duration_sem = None
+        self._init_lock = threading.Lock()  # Protects lazy semaphore creation
     
     def process_chunk(self, audio_content: bytes, chunk_index: int, format: str) -> AudioSegment:
         """Process single audio chunk"""
@@ -56,15 +60,18 @@ class AudioProcessor:
         try:
             segment = self.process_chunk(audio_content, 0, format)
             return len(segment)  # pydub AudioSegment length is in ms
-        except Exception as e:
+        except (CouldntDecodeError, OSError, ValueError, RuntimeError) as e:
             logger.warning(f"Could not determine audio duration: {e}")
             return 0
 
     async def get_chunk_duration_ms_async(self, audio_content: bytes, format: str) -> int:
         """Non-blocking duration probe offloaded to thread pool."""
         loop = asyncio.get_running_loop()
+        # Thread-safe lazy initialization of semaphore
         if self._duration_sem is None:
-            self._duration_sem = asyncio.Semaphore(4)
+            with self._init_lock:
+                if self._duration_sem is None:
+                    self._duration_sem = asyncio.Semaphore(4)
         async with self._duration_sem:
             return await loop.run_in_executor(None, self.get_chunk_duration_ms, audio_content, format)
 
@@ -96,7 +103,7 @@ class AudioProcessor:
             raise RuntimeError("No audio chunks could be processed")
         
         # Combine in thread pool
-        pause_duration = 100 if total_segments > 10 else 50
+        pause_duration = AUDIO_PAUSE_LONG_MS if total_segments > AUDIO_PAUSE_THRESHOLD else AUDIO_PAUSE_SHORT_MS
         final_content = await loop.run_in_executor(
             None, self._combine_sync, valid_segments, format, pause_duration
         )

@@ -5,6 +5,7 @@
 **Start here:**
 - [README.md](../README.md) - Project overview, quick start, features
 - [YANDEX_SETUP.md](../YANDEX_SETUP.md) - Yandex Cloud API configuration
+- [UBUNTU_SETUP.md](../UBUNTU_SETUP.md) - Ubuntu setup and launch guide
 
 ## 📁 Archive (Historical Documentation)
 
@@ -13,7 +14,6 @@ This folder contains historical documentation created during development:
 ### Development & Testing
 - `RUN_AND_TEST.md` - Test running instructions
 - `TESTING.md` - Testing guidelines
-- `UBUNTU_SETUP.md` - Ubuntu deployment guide
 - `DOCS.md` - Original documentation
 
 ### Features & Improvements

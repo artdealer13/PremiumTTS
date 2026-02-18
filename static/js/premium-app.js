@@ -1,26 +1,354 @@
+/**
+ * PremiumTTS Application - Swiss-Quality Frontend
+ * 
+ * Refactored for reliability, maintainability, and performance.
+ */
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Configuration Constants - Swiss Made: All magic numbers in one place
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CONFIG = {
+    // Text limits
+    MAX_TEXT_LENGTH: 50000,
+    MAX_FILE_SIZE_MB: 10,
+    LARGE_TEXT_THRESHOLD: 10000,
+    ARTICLE_THRESHOLD: 20000,
+    WARNING_THRESHOLD: 40000,
+    
+    // Chunking
+    CHUNK_SIZE: 4000,
+    CHUNK_DELAY_MS: 500,
+    
+    // Timeouts
+    STATUS_AUTO_HIDE_MS: 5000,
+    OUTPUT_TYPE_PREVIEW_MS: 3000,
+    PREVIEW_ERROR_RESET_MS: 2000,
+    HISTORY_RELOAD_DELAY_MS: 1000,
+    PLAYER_AUTOPLAY_DELAY_MS: 120,
+    
+    // Debounce delays
+    CHAR_COUNTER_DEBOUNCE_MS: 150,
+    READER_PREVIEW_DEBOUNCE_MS: 300,
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DOM Selectors - Swiss Made: Centralized element access
+// ═══════════════════════════════════════════════════════════════════════════
+
+const DOM = {
+    // Form elements
+    textArea: () => document.getElementById('text'),
+    textFile: () => document.getElementById('textFile'),
+    uploadBtn: () => document.getElementById('uploadBtn'),
+    synthesisBtn: () => document.getElementById('synthesisBtn'),
+    ttsForm: () => document.getElementById('ttsForm'),
+    
+    // Voice selection
+    voiceGrid: () => document.getElementById('voiceGrid'),
+    voiceGridRu: () => document.getElementById('voiceGridRu'),
+    voiceGridEn: () => document.getElementById('voiceGridEn'),
+    singleVoiceSection: () => document.getElementById('singleVoiceSection'),
+    dualVoiceSection: () => document.getElementById('dualVoiceSection'),
+    
+    // Language & mode controls
+    languageOptions: () => document.querySelectorAll('.language-option'),
+    mixToggle: () => document.getElementById('mixToggle'),
+    readerModeToggle: () => document.getElementById('readerModeToggle'),
+    
+    // Output controls
+    outputTypeRadios: () => document.querySelectorAll('input[name="outputType"]'),
+    formatSelect: () => document.getElementById('format'),
+    sampleRateSelect: () => document.getElementById('sampleRate'),
+    speedSelect: () => document.getElementById('speed'),
+    emotionSelect: () => document.getElementById('emotion'),
+    
+    // Character counter
+    charCount: () => document.getElementById('charCount'),
+    maxChars: () => document.getElementById('maxChars'),
+    lengthBar: () => document.getElementById('lengthBar'),
+    
+    // Audio player
+    audioSection: () => document.getElementById('audioSection'),
+    audioPlayer: () => document.getElementById('audioPlayer'),
+    audioFileName: () => document.getElementById('audioFileName'),
+    audioFileSize: () => document.getElementById('audioFileSize'),
+    audioDownloadBtn: () => document.getElementById('audioDownloadBtn'),
+    
+    // Progress tracking
+    progressSection: () => document.getElementById('progressSection'),
+    progressFill: () => document.getElementById('progressFill'),
+    progressPercent: () => document.getElementById('progressPercent'),
+    progressText: () => document.getElementById('progressText'),
+    currentChunk: () => document.getElementById('currentChunk'),
+    totalChunks: () => document.getElementById('totalChunks'),
+    estimatedTime: () => document.getElementById('estimatedTime'),
+    
+    // Reader mode
+    readerPanel: () => document.getElementById('readerPanel'),
+    readerPreview: () => document.getElementById('readerPreview'),
+    readerPlayerContainer: () => document.getElementById('readerPlayerContainer'),
+    readerStats: () => document.getElementById('readerStats'),
+    
+    // History & stats
+    filesList: () => document.getElementById('filesList'),
+    myHistoryList: () => document.getElementById('myHistoryList'),
+    userStats: () => document.getElementById('userStats'),
+    
+    // Status messages
+    statusMessage: () => document.getElementById('statusMessage'),
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Utilities - Swiss Made: Pure functions, no side effects
+// ═══════════════════════════════════════════════════════════════════════════
+
+const Utils = {
+    /**
+     * Debounce function execution
+     * @param {Function} func - Function to debounce
+     * @param {number} wait - Wait time in milliseconds
+     * @returns {Function} Debounced function
+     */
+    debounce(func, wait) {
+        let timeout;
+        return function executedFunction(...args) {
+            const later = () => {
+                clearTimeout(timeout);
+                func(...args);
+            };
+            clearTimeout(timeout);
+            timeout = setTimeout(later, wait);
+        };
+    },
+    
+    /**
+     * Format file size to human-readable format
+     * @param {number} bytes - Size in bytes
+     * @returns {string} Formatted size
+     */
+    formatSize(bytes) {
+        if (!bytes) return '—';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+    },
+    
+    /**
+     * Format date to locale string
+     * @param {string} timestamp - ISO timestamp
+     * @returns {string} Formatted date
+     */
+    formatDate(timestamp) {
+        if (!timestamp) return '—';
+        try {
+            const d = new Date(timestamp);
+            return isNaN(d.getTime()) ? timestamp : d.toLocaleString('ru-RU');
+        } catch (_) {
+            return timestamp;
+        }
+    },
+    
+    /**
+     * Detect if text contains mixed languages
+     * @param {string} text - Text to analyze
+     * @returns {boolean} True if mixed
+     */
+    detectLanguageMix(text) {
+        const cyrillicPattern = /[а-яё]/i;
+        const latinPattern = /[a-z]/i;
+        return cyrillicPattern.test(text) && latinPattern.test(text);
+    },
+    
+    /**
+     * Escape HTML special characters
+     * @param {string} str - String to escape
+     * @returns {string} Escaped string
+     */
+    escapeHtml(str) {
+        return (str || '').replace(/&/g, '&amp;')
+                          .replace(/</g, '&lt;')
+                          .replace(/>/g, '&gt;')
+                          .replace(/"/g, '&quot;')
+                          .replace(/'/g, '&#039;');
+    },
+    
+    /**
+     * Safe object URL revocation with error handling
+     * @param {string} url - Object URL to revoke
+     */
+    safeRevokeObjectURL(url) {
+        if (url && url.startsWith('blob:')) {
+            try {
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                console.warn('Failed to revoke object URL:', e);
+            }
+        }
+    },
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// HTML Templates - Swiss Made: Reusable, consistent rendering
+// ═══════════════════════════════════════════════════════════════════════════
+
+const Templates = {
+    /**
+     * Render voice card HTML
+     * @param {Object} voice - Voice data
+     * @param {string} clickHandler - Click handler function name
+     * @param {string} gradient - Background gradient CSS
+     * @param {string} language - Language code for preview
+     * @returns {string} Voice card HTML
+     */
+    voiceCard(voice, clickHandler, gradient, language) {
+        const genderIcon = voice.gender === 'female' ? '♀' : '♂';
+        const genderClass = voice.gender === 'male' ? 'male' : '';
+        const safeId = Utils.escapeHtml(voice.id);
+        const safeName = Utils.escapeHtml(voice.name);
+        const safeDesc = Utils.escapeHtml(voice.description);
+        
+        return `
+            <div class="voice-card" data-voice="${safeId}" onclick="app.${clickHandler}('${safeId}')">
+                <div class="voice-avatar" style="background: ${gradient};">${voice.emoji}</div>
+                <div class="voice-name">${safeName}</div>
+                <span class="voice-badge ${genderClass}">${genderIcon} ${voice.category}</span>
+                <div class="voice-desc">${safeDesc}</div>
+                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${safeId}', '${language}');" title="Прослушать">
+                    <i class="fas fa-play"></i>
+                </button>
+            </div>
+        `;
+    },
+    
+    /**
+     * Render empty state message
+     * @param {string} icon - Font Awesome icon class
+     * @param {string} message - Message text
+     * @returns {string} Empty state HTML
+     */
+    emptyState(icon, message) {
+        return `
+            <div style="text-align: center; color: var(--text-secondary); padding: 2rem;">
+                <i class="fas ${icon}" style="font-size: 2rem; margin-bottom: 1rem; opacity: 0.5;"></i>
+                <p>${Utils.escapeHtml(message)}</p>
+            </div>
+        `;
+    },
+    
+    /**
+     * Render language pill badge
+     * @param {string} lang - Language code
+     * @returns {string} Language pill HTML
+     */
+    languagePill(lang) {
+        if (!lang) return '';
+        const config = {
+            'ru-RU': { class: 'ru', label: '🇷🇺 RU' },
+            'en-US': { class: 'en', label: '🇺🇸 EN' },
+            'mixed': { class: 'mixed', label: '🌐 Mix' },
+        };
+        const { class: cls, label } = config[lang] || { class: '', label: lang };
+        return `<span class="lang-pill ${cls}">${label}</span>`;
+    },
+    
+    /**
+     * Render file history item
+     * @param {Object} file - File data
+     * @returns {string} File item HTML
+     */
+    fileHistoryItem(file) {
+        const safeName = Utils.escapeHtml(file.filename || '');
+        const safePreview = file.text_preview 
+            ? `<div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.3rem; font-style:italic;">"${Utils.escapeHtml((file.text_preview + '').substring(0, 55))}…"</div>`
+            : '';
+        
+        return `
+            <div class="file-item" style="margin-bottom: 0.75rem;">
+                <div class="file-info">
+                    <div class="file-icon"><i class="fas fa-file-audio"></i></div>
+                    <div class="file-details">
+                        <h4 style="font-size: 0.9rem;font-weight:600;">${safeName}</h4>
+                        <div class="file-meta" style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-top:0.2rem;">
+                            ${Templates.languagePill(file.language)}
+                            <span>${Utils.escapeHtml(file.voice || '')}</span>
+                            <span>·</span>
+                            <span>${Utils.formatSize(file.file_size)}</span>
+                            <span>·</span>
+                            <span>${Utils.formatDate(file.created_at)}</span>
+                        </div>
+                        ${safePreview}
+                    </div>
+                </div>
+                <div class="file-actions">
+                    <button class="action-btn play-btn" onclick="app.playFile('${safeName.replace(/'/g, "\\'")}')">
+                        <i class="fas fa-play"></i> Play
+                    </button>
+                    <a href="/audio/${safeName}" download class="action-btn download-btn">
+                        <i class="fas fa-download"></i>
+                    </a>
+                </div>
+            </div>
+        `;
+    },
+    
+    /**
+     * Render statistics card
+     * @param {string} icon - Font Awesome icon
+     * @param {string|number} value - Stat value
+     * @param {string} label - Stat label
+     * @param {string} [color] - Optional color
+     * @returns {string} Stat card HTML
+     */
+    statCard(icon, value, label, color = '') {
+        const colorStyle = color ? `style="color:${color}"` : '';
+        return `
+            <div class="stat-card">
+                <i class="fas ${icon} stat-icon" ${colorStyle}></i>
+                <div class="stat-value" ${colorStyle}>${value}</div>
+                <div class="stat-label">${Utils.escapeHtml(label)}</div>
+            </div>
+        `;
+    },
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Main Application Class - Swiss Made: Clean separation of concerns
+// ═══════════════════════════════════════════════════════════════════════════
+
 class PremiumTTSApp {
     constructor() {
         this.appName = 'MAgNOlia TTS';
-        this.currentLanguage = 'ru-RU';
-        this.selectedVoice =null;
-        this.selectedVoiceRu = null;
-        this.selectedVoiceEn = null;
-        this.mixedLanguageMode = false;
-        this.isProcessing = false;
-        this.currentController = null;
-        this.currentPreviewAudio = null;
-        this.currentPreviewBtn = null;
-        this.readerModeActive = false;
-        this.readerPlayer = null;
         
-        // Simple analytics
+        // State management
+        this.state = {
+            currentLanguage: 'ru-RU',
+            selectedVoice: null,
+            selectedVoiceRu: null,
+            selectedVoiceEn: null,
+            mixedLanguageMode: false,
+            isProcessing: false,
+            readerModeActive: false,
+        };
+        
+        // Runtime resources (need cleanup)
+        this.resources = {
+            currentController: null,
+            currentPreviewAudio: null,
+            currentPreviewBtn: null,
+            currentAudioUrl: null,
+            readerPlayer: null,
+        };
+        
+        // Analytics
         this.analytics = {
             sessionStart: Date.now(),
             events: [],
             synthCount: 0,
-            errorCount: 0
+            errorCount: 0,
         };
         
+        // Voice data
         this.voices = {
             'ru-RU': [
                 { id: 'oksana', name: 'Оксана', category: 'Standard', gender: 'female', description: 'Женский голос высокого качества', emoji: '👩', premium: false },
@@ -36,247 +364,458 @@ class PremiumTTSApp {
             ]
         };
         
+        // Debounced handlers
+        this.debouncedUpdateCharCounter = Utils.debounce(
+            () => this.updateCharCounter(),
+            CONFIG.CHAR_COUNTER_DEBOUNCE_MS
+        );
+        
+        this.debouncedUpdateReaderPreview = Utils.debounce(
+            () => this.updateReaderPreview(),
+            CONFIG.READER_PREVIEW_DEBOUNCE_MS
+        );
+        
         this.init();
     }
     
+    /**
+     * Initialize application
+     */
     init() {
         this.setupEventListeners();
         this.updateVoiceGrid();
         this.loadFileHistory();
         this.loadMyHistory();
         this.loadUserStats();
-        this.setupCharCounter();
+        this.updateCharCounter();
         this.registerServiceWorker();
         this.setupConnectivityStatus();
     }
-
-    async registerServiceWorker() {
-        if (!('serviceWorker' in navigator)) return;
-
-        try {
-            await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-            this.trackEvent('pwa_sw_registered');
-        } catch (error) {
-            console.warn('Service worker registration failed:', error);
-        }
-    }
-
-    setupConnectivityStatus() {
-        const handleStatus = () => {
-            if (!navigator.onLine) {
-                this.showStatus('📴 Offline mode: интерфейс и кэшированные аудиофайлы доступны без интернета.', 'warning');
-            } else {
-                this.showStatus('🟢 Online: синтез и облачные функции доступны.', 'success');
+    
+    /**
+     * Clean up resources before destruction
+     */
+    destroy() {
+        // Revoke audio URLs
+        Utils.safeRevokeObjectURL(this.resources.currentAudioUrl);
+        if (this.resources.currentPreviewAudio) {
+            try {
+                this.resources.currentPreviewAudio.pause();
+                Utils.safeRevokeObjectURL(this.resources.currentPreviewAudio.src);
+            } catch (e) {
+                console.warn('Failed to cleanup preview audio:', e);
             }
-        };
-
-        window.addEventListener('online', handleStatus);
-        window.addEventListener('offline', handleStatus);
-    }
-
-    getApiErrorMessage(code, fallbackMessage) {
-        const codeMap = {
-            VALIDATION_ERROR: 'Проверьте параметры запроса и текст.',
-            YANDEX_AUTH: 'Ошибка авторизации Yandex. Проверьте service_account_key.json и права SpeechKit.',
-            YANDEX_RATE_LIMIT: 'Превышен лимит запросов Yandex. Попробуйте чуть позже.',
-            YANDEX_UNAVAILABLE: 'Yandex временно недоступен. Повторите попытку через минуту.',
-            YANDEX_UPSTREAM: 'Ошибка на стороне Yandex. Повторите попытку позже.',
-            YANDEX_TIMEOUT: 'Yandex долго отвечает. Уменьшите текст или повторите позже.',
-            SYNTHESIS_INTERNAL: 'Внутренняя ошибка синтеза. Повторите попытку.',
-            SYNTHESIS_ERROR: 'Не удалось выполнить синтез. Проверьте параметры и повторите попытку.',
-        };
-
-        if (code && codeMap[code]) {
-            return codeMap[code];
         }
-        return fallbackMessage || 'Неизвестная ошибка при синтезе.';
-    }
-
-    async parseApiError(response) {
-        const payload = await response.json().catch(() => ({}));
-        const detail = payload?.detail;
-
-        if (detail && typeof detail === 'object') {
-            const message = this.getApiErrorMessage(detail.code, detail.message);
-            return new Error(message);
+        
+        // Abort ongoing synthesis
+        if (this.resources.currentController) {
+            this.resources.currentController.abort();
         }
-
-        if (typeof detail === 'string') {
-            return new Error(detail);
+        
+        // Destroy reader player
+        if (this.resources.readerPlayer) {
+            this.resources.readerPlayer.destroy();
         }
-
-        return new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
     
+    // ═══════════════════════════════════════════════════════════════════════
+    // Event Setup
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Setup all event listeners
+     */
     setupEventListeners() {
         // Language toggle
-        document.querySelectorAll('.language-option').forEach(btn => {
+        DOM.languageOptions().forEach(btn => {
             btn.addEventListener('click', (e) => this.switchLanguage(e.target.dataset.lang));
         });
         
         // Mixed language toggle
-        const mixToggle = document.getElementById('mixToggle');
-        mixToggle.addEventListener('click', () => this.toggleMixedLanguage());
+        DOM.mixToggle()?.addEventListener('click', () => this.toggleMixedLanguage());
+        
+        // Reader mode toggle
+        DOM.readerModeToggle()?.addEventListener('click', () => this.toggleReaderMode());
         
         // Form submission
-        document.getElementById('ttsForm').addEventListener('submit', (e) => this.handleSubmit(e));
+        DOM.ttsForm()?.addEventListener('submit', (e) => this.handleSubmit(e));
         
-        // Text area: character counter + live reader preview refresh
-        document.getElementById('text').addEventListener('input', () => {
-            this.updateCharCounter();
-            if (this.readerModeActive) {
-                const text = document.getElementById('text').value.trim();
-                if (text) {
-                    const { html, wordCount, enTerms } = PremiumTTSApp.textToSmartSpans(text);
-                    document.getElementById('readerPreview').innerHTML = html;
-                    document.getElementById('readerPlayerContainer').innerHTML = '';
-                    if (this.readerPlayer) { this.readerPlayer.destroy(); this.readerPlayer = null; }
-                    this._updateReaderStats(wordCount, enTerms, null);
-                }
+        // Text area changes with debounce
+        DOM.textArea()?.addEventListener('input', () => {
+            this.debouncedUpdateCharCounter();
+            if (this.state.readerModeActive) {
+                this.debouncedUpdateReaderPreview();
             }
         });
         
         // File upload
-        document.getElementById('uploadBtn').addEventListener('click', () => {
-            document.getElementById('textFile').click();
-        });
+        DOM.uploadBtn()?.addEventListener('click', () => DOM.textFile()?.click());
+        DOM.textFile()?.addEventListener('change', (e) => this.handleFileUpload(e));
         
-        document.getElementById('textFile').addEventListener('change', (e) => {
-            this.handleFileUpload(e);
-        });
-        
-        // Output type radio buttons
-        document.querySelectorAll('input[name="outputType"]').forEach(radio => {
+        // Output type
+        DOM.outputTypeRadios().forEach(radio => {
             radio.addEventListener('change', () => this.updateOutputTypePreview());
         });
     }
     
-    switchLanguage(lang) {
-        this.currentLanguage = lang;
+    // ═══════════════════════════════════════════════════════════════════════
+    // Voice Management - Centralized rendering
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Render voice grid
+     * @param {Array} voices - Voice array
+     * @param {HTMLElement} container - Container element
+     * @param {string} clickHandler - Click handler method name
+     * @param {string} gradient - CSS gradient
+     * @param {string} language - Language code
+     */
+    renderVoiceGrid(voices, container, clickHandler, gradient, language) {
+        if (!voices || voices.length === 0) {
+            container.innerHTML = Templates.emptyState('fa-microphone-slash', 'Нет доступных голосов');
+            return;
+        }
         
-        // Track language change
-        this.trackEvent('language_change', { language: lang });
+        container.innerHTML = voices
+            .map(voice => Templates.voiceCard(voice, clickHandler, gradient, language))
+            .join('');
+    }
+    
+    /**
+     * Update single-language voice grid
+     */
+    updateVoiceGrid() {
+        const grid = DOM.voiceGrid();
+        if (!grid) return;
         
-        // Update UI
-        document.querySelectorAll('.language-option').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.lang === lang);
-        });
+        const allVoices = this.voices[this.state.currentLanguage] || [];
+        const gradient = 'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)';
         
-        // Update voice grid
-        this.updateVoiceGrid();
+        this.renderVoiceGrid(allVoices, grid, 'selectVoice', gradient, this.state.currentLanguage);
         
-        // Update placeholder
-        const textArea = document.getElementById('text');
-        if (lang === 'ru-RU') {
-            textArea.placeholder = 'Введите текст для синтеза речи... You can also mix English and Russian text!';
+        // Auto-select first voice if none selected
+        if (!this.state.selectedVoice || !allVoices.find(v => v.id === this.state.selectedVoice)) {
+            if (allVoices.length > 0) {
+                this.selectVoice(allVoices[0].id);
+            }
         } else {
-            textArea.placeholder = 'Enter text for speech synthesis... Вы также можете смешивать английский и русский текст!';
+            this.selectVoice(this.state.selectedVoice);
         }
     }
     
+    /**
+     * Update dual-language voice grids
+     */
+    updateDualVoiceGrids() {
+        const gridRu = DOM.voiceGridRu();
+        const gridEn = DOM.voiceGridEn();
+        if (!gridRu || !gridEn) return;
+        
+        const ru = this.voices['ru-RU'] || [];
+        const en = this.voices['en-US'] || [];
+        
+        this.renderVoiceGrid(ru, gridRu, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)', 'ru-RU');
+        this.renderVoiceGrid(en, gridEn, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)', 'en-US');
+        
+        // Auto-select default voices
+        if (ru.length && (!this.state.selectedVoiceRu || !ru.find(v => v.id === this.state.selectedVoiceRu))) {
+            const def = ru.find(v => v.id === 'oksana') || ru[0];
+            this.selectVoiceRu(def.id);
+        } else if (this.state.selectedVoiceRu) {
+            this.selectVoiceRu(this.state.selectedVoiceRu);
+        }
+        
+        if (en.length && (!this.state.selectedVoiceEn || !en.find(v => v.id === this.state.selectedVoiceEn))) {
+            const def = en.find(v => v.id === 'john') || en[0];
+            this.selectVoiceEn(def.id);
+        } else if (this.state.selectedVoiceEn) {
+            this.selectVoiceEn(this.state.selectedVoiceEn);
+        }
+    }
+    
+    /**
+     * Select voice in single mode
+     * @param {string} voiceId - Voice ID
+     */
+    selectVoice(voiceId) {
+        this.state.selectedVoice = voiceId;
+        DOM.voiceGrid()?.querySelectorAll('.voice-card').forEach(card => {
+            card.classList.toggle('selected', card.dataset.voice === voiceId);
+        });
+    }
+    
+    /**
+     * Select Russian voice in mixed mode
+     * @param {string} voiceId - Voice ID
+     */
+    selectVoiceRu(voiceId) {
+        this.state.selectedVoiceRu = voiceId;
+        DOM.voiceGridRu()?.querySelectorAll('.voice-card').forEach(card => {
+            card.classList.toggle('selected', card.dataset.voice === voiceId);
+        });
+    }
+    
+    /**
+     * Select English voice in mixed mode
+     * @param {string} voiceId - Voice ID
+     */
+    selectVoiceEn(voiceId) {
+        this.state.selectedVoiceEn = voiceId;
+        DOM.voiceGridEn()?.querySelectorAll('.voice-card').forEach(card => {
+            card.classList.toggle('selected', card.dataset.voice === voiceId);
+        });
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // Language & Mode Management
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Switch language
+     * @param {string} lang - Language code
+     */
+    switchLanguage(lang) {
+        this.state.currentLanguage = lang;
+        this.trackEvent('language_change', { language: lang });
+        
+        // Update UI
+        DOM.languageOptions().forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.lang === lang);
+        });
+        
+        this.updateVoiceGrid();
+        
+        // Update placeholder
+        const textArea = DOM.textArea();
+        if (textArea) {
+            textArea.placeholder = lang === 'ru-RU'
+                ? 'Введите текст для синтеза речи... You can also mix English and Russian text!'
+                : 'Enter text for speech synthesis... Вы также можете смешивать английский и русский текст!';
+        }
+    }
+    
+    /**
+     * Toggle mixed language mode
+     */
     toggleMixedLanguage() {
-        this.mixedLanguageMode = !this.mixedLanguageMode;
-        const toggle = document.getElementById('mixToggle');
-        toggle.classList.toggle('active', this.mixedLanguageMode);
+        this.state.mixedLanguageMode = !this.state.mixedLanguageMode;
+        const toggle = DOM.mixToggle();
+        toggle?.classList.toggle('active', this.state.mixedLanguageMode);
         
-        // Show/hide voice selection sections
-        const singleSection = document.getElementById('singleVoiceSection');
-        const dualSection = document.getElementById('dualVoiceSection');
+        const singleSection = DOM.singleVoiceSection();
+        const dualSection = DOM.dualVoiceSection();
         
-        if (this.mixedLanguageMode) {
-            singleSection.style.display = 'none';
-            dualSection.style.display = 'block';
+        if (this.state.mixedLanguageMode) {
+            if (singleSection) singleSection.style.display = 'none';
+            if (dualSection) dualSection.style.display = 'block';
             this.updateDualVoiceGrids();
             this.showStatus('🇷🇺🇺🇸 Mixed language: выберите голос для русского и для английского — нативные акценты.', 'success');
         } else {
-            singleSection.style.display = 'block';
-            dualSection.style.display = 'none';
+            if (singleSection) singleSection.style.display = 'block';
+            if (dualSection) dualSection.style.display = 'none';
             this.updateVoiceGrid();
             this.showStatus('Single language mode enabled', 'info');
         }
     }
     
-    updateVoiceGrid() {
-        const grid = document.getElementById('voiceGrid');
-        const allVoices = this.voices[this.currentLanguage] || [];
+    /**
+     * Toggle reader mode
+     */
+    toggleReaderMode() {
+        this.state.readerModeActive = !this.state.readerModeActive;
+        const toggle = DOM.readerModeToggle();
+        const panel = DOM.readerPanel();
         
-        if (allVoices.length === 0) {
-            grid.innerHTML = '<div style="text-align: center; padding: 2rem; color: var(--text-secondary);">Нет доступных голосов</div>';
+        toggle?.classList.toggle('reader-active', this.state.readerModeActive);
+        
+        if (this.state.readerModeActive) {
+            if (panel) panel.style.display = 'block';
+            this.updateReaderPreview();
+            panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            this.showStatus('Режим чтения включён. Нажмите «Synthesize Speech» — слова будут подсвечены.', 'info');
+        } else {
+            if (panel) panel.style.display = 'none';
+            if (this.resources.readerPlayer) {
+                this.resources.readerPlayer.destroy();
+                this.resources.readerPlayer = null;
+            }
+        }
+    }
+    
+    // Will continue with remaining methods...
+    // This is part 1 of the refactored file
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // Character Counter
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Update character counter UI
+     */
+    updateCharCounter() {
+        const text = DOM.textArea()?.value || '';
+        const counter = DOM.charCount();
+        const lengthBar = DOM.lengthBar();
+        const maxCharsSpan = DOM.maxChars();
+        
+        if (!counter || !lengthBar) return;
+        
+        counter.textContent = text.length;
+        
+        // Update progress bar
+        const percentage = Math.min((text.length / CONFIG.MAX_TEXT_LENGTH) * 100, 100);
+        lengthBar.style.width = `${percentage}%`;
+        
+        // Change color based on length
+        if (text.length > CONFIG.WARNING_THRESHOLD) {
+            counter.style.color = 'var(--danger)';
+        } else if (text.length > CONFIG.ARTICLE_THRESHOLD) {
+            counter.style.color = 'var(--warning)';
+        } else {
+            counter.style.color = 'var(--text-secondary)';
+        }
+        
+        // Show different max chars based on length
+        if (maxCharsSpan) {
+            if (text.length > 30000) {
+                maxCharsSpan.textContent = `${CONFIG.MAX_TEXT_LENGTH} (Large Document Mode)`;
+            } else if (text.length > CONFIG.LARGE_TEXT_THRESHOLD) {
+                maxCharsSpan.textContent = `${CONFIG.MAX_TEXT_LENGTH} (Article Mode)`;
+            } else {
+                maxCharsSpan.textContent = CONFIG.MAX_TEXT_LENGTH.toString();
+            }
+        }
+    }
+    
+    /**
+     * Update reader mode preview
+     */
+    updateReaderPreview() {
+        if (!this.state.readerModeActive) return;
+        
+        const text = DOM.textArea()?.value.trim() || '';
+        const preview = DOM.readerPreview();
+        const container = DOM.readerPlayerContainer();
+        
+        if (!preview || !container) return;
+        
+        if (text) {
+            const { html, wordCount, enTerms } = PremiumTTSApp.textToSmartSpans(text);
+            preview.innerHTML = html;
+            container.innerHTML = '';
+            if (this.resources.readerPlayer) {
+                this.resources.readerPlayer.destroy();
+                this.resources.readerPlayer = null;
+            }
+            this._updateReaderStats(wordCount, enTerms, null);
+        }
+    }
+    
+    /**
+     * Update output type preview
+     */
+    updateOutputTypePreview() {
+        const outputType = document.querySelector('input[name="outputType"]:checked')?.value || 'combined';
+        const text = DOM.textArea()?.value || '';
+        const estimatedChunks = Math.ceil(text.length / CONFIG.CHUNK_SIZE) || 1;
+        
+        if (outputType === 'separate' && estimatedChunks > 1) {
+            this.showStatus(
+                `📂 Separate mode: Will create ${estimatedChunks} individual files + 1 combined file (${estimatedChunks + 1} total)`,
+                'info'
+            );
+        } else if (outputType === 'combined') {
+            this.showStatus(`🎵 Combined mode: Will create 1 unified audio file`, 'info');
+        }
+        
+        setTimeout(() => {
+            const statusMessage = DOM.statusMessage();
+            if (statusMessage && statusMessage.textContent.includes('mode:')) {
+                statusMessage.style.display = 'none';
+            }
+        }, CONFIG.OUTPUT_TYPE_PREVIEW_MS);
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // File Upload
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Handle file upload
+     * @param {Event} event - File input change event
+     */
+    async handleFileUpload(event) {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        
+        // Check file size
+        if (file.size > CONFIG.MAX_FILE_SIZE_MB * 1024 * 1024) {
+            this.showStatus(`File too large. Maximum size is ${CONFIG.MAX_FILE_SIZE_MB}MB.`, 'error');
             return;
         }
         
-        const lang = this.currentLanguage;
-        grid.innerHTML = allVoices.map(voice => `
-            <div class="voice-card" data-voice="${voice.id}" onclick="app.selectVoice('${voice.id}')">
-                <div class="voice-avatar" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);">${voice.emoji}</div>
-                <div class="voice-name">${voice.name}</div>
-                <span class="voice-badge ${voice.gender === 'male' ? 'male' : ''}">${voice.gender === 'female' ? '♀' : '♂'} ${voice.category}</span>
-                <div class="voice-desc">${voice.description}</div>
-                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${voice.id}', '${lang}');" title="Прослушать">
-                    <i class="fas fa-play"></i>
-                </button>
-            </div>
-        `).join('');
+        this.showStatus('📁 Loading file...', 'info');
         
-        if (!this.selectedVoice || !allVoices.find(v => v.id === this.selectedVoice)) {
-            this.selectVoice(allVoices[0].id);
+        try {
+            const text = await this.readFileAsText(file);
+            const textarea = DOM.textArea();
+            
+            if (!textarea) return;
+            
+            if (text.length > CONFIG.MAX_TEXT_LENGTH) {
+                const truncated = text.substring(0, CONFIG.MAX_TEXT_LENGTH);
+                textarea.value = truncated;
+                this.showStatus(
+                    `⚠️ File truncated to ${CONFIG.MAX_TEXT_LENGTH.toLocaleString()} characters. Original: ${text.length.toLocaleString()} chars`,
+                    'warning'
+                );
+            } else {
+                textarea.value = text;
+                this.showStatus(
+                    `✅ File loaded successfully! ${text.length.toLocaleString()} characters`,
+                    'success'
+                );
+            }
+            
+            this.updateCharCounter();
+            
+            // Auto-detect mixed language
+            if (Utils.detectLanguageMix(text) && !this.state.mixedLanguageMode) {
+                this.toggleMixedLanguage();
+                this.showStatus('🌐 Mixed language detected and enabled automatically', 'info');
+            }
+            
+        } catch (error) {
+            this.showStatus(`❌ Error loading file: ${error.message}`, 'error');
+        } finally {
+            // Clear file input
+            event.target.value = '';
         }
     }
     
-    selectVoice(voiceId) {
-        this.selectedVoice = voiceId;
-        
-        // Update UI
-        document.querySelectorAll('#voiceGrid .voice-card').forEach(card => {
-            card.classList.toggle('selected', card.dataset.voice === voiceId);
+    /**
+     * Read file as text
+     * @param {File} file - File to read
+     * @returns {Promise<string>} File content
+     */
+    readFileAsText(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e) => resolve(e.target.result);
+            reader.onerror = () => reject(new Error('Failed to read file'));
+            reader.readAsText(file, 'utf-8');
         });
     }
     
-    selectVoiceRu(voiceId) {
-        this.selectedVoiceRu = voiceId;
-        document.querySelectorAll('#voiceGridRu .voice-card').forEach(card => {
-            card.classList.toggle('selected', card.dataset.voice === voiceId);
-        });
-    }
+    // ═══════════════════════════════════════════════════════════════════════
+    // Voice Preview - WITH MEMORY LEAK PROTECTION
+    // ═══════════════════════════════════════════════════════════════════════
     
-    selectVoiceEn(voiceId) {
-        this.selectedVoiceEn = voiceId;
-        document.querySelectorAll('#voiceGridEn .voice-card').forEach(card => {
-            card.classList.toggle('selected', card.dataset.voice === voiceId);
-        });
-    }
-    
-    updateDualVoiceGrids() {
-        const gridRu = document.getElementById('voiceGridRu');
-        const gridEn = document.getElementById('voiceGridEn');
-        const ru = this.voices['ru-RU'] || [];
-        const en = this.voices['en-US'] || [];
-        
-        const render = (list, click, color, lang) => list.map(v => `
-            <div class="voice-card" data-voice="${v.id}" onclick="app.${click}('${v.id}')">
-                <div class="voice-avatar" style="background: ${color};">${v.emoji}</div>
-                <div class="voice-name">${v.name}</div>
-                <span class="voice-badge ${v.gender === 'male' ? 'male' : ''}">${v.gender === 'female' ? '♀' : '♂'} ${v.category}</span>
-                <div class="voice-desc">${v.description}</div>
-                <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${v.id}', '${lang}');" title="Прослушать">
-                    <i class="fas fa-play"></i>
-                </button>
-            </div>
-        `).join('');
-        
-        gridRu.innerHTML = ru.length ? render(ru, 'selectVoiceRu', 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)', 'ru-RU') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет голосов</div>';
-        gridEn.innerHTML = en.length ? render(en, 'selectVoiceEn', 'linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%)', 'en-US') : '<div style="text-align: center; padding: 1.5rem; color: var(--text-secondary);">Нет голосов</div>';
-        
-        if (ru.length && (!this.selectedVoiceRu || !ru.find(v => v.id === this.selectedVoiceRu))) {
-            const def = ru.find(v => v.id === 'oksana') || ru[0];
-            this.selectVoiceRu(def.id);
-        }
-        if (en.length && (!this.selectedVoiceEn || !en.find(v => v.id === this.selectedVoiceEn))) {
-            const def = en.find(v => v.id === 'john') || en[0];
-            this.selectVoiceEn(def.id);
-        }
-    }
-    
+    /**
+     * Play voice preview with automatic cleanup
+     * @param {string} voiceId - Voice ID
+     * @param {string} language - Language code
+     */
     async playVoicePreview(voiceId, language) {
         // Find the button element
         const allBtns = document.querySelectorAll('.voice-preview-btn');
@@ -290,18 +829,21 @@ class PremiumTTSApp {
         
         if (!btn) return;
         
-        // If already playing this preview, stop it
-        if (this.currentPreviewAudio && !this.currentPreviewAudio.paused) {
-            this.currentPreviewAudio.pause();
-            this.currentPreviewAudio.currentTime = 0;
-            if (this.currentPreviewBtn) {
-                this.currentPreviewBtn.classList.remove('playing');
-                this.currentPreviewBtn.innerHTML = '<i class="fas fa-play"></i>';
+        // Stop currently playing preview
+        if (this.resources.currentPreviewAudio && !this.resources.currentPreviewAudio.paused) {
+            this.resources.currentPreviewAudio.pause();
+            this.resources.currentPreviewAudio.currentTime = 0;
+            Utils.safeRevokeObjectURL(this.resources.currentPreviewAudio.src);
+            
+            if (this.resources.currentPreviewBtn) {
+                this.resources.currentPreviewBtn.classList.remove('playing');
+                this.resources.currentPreviewBtn.innerHTML = '<i class="fas fa-play"></i>';
             }
+            
             // If clicking the same button, just stop
-            if (this.currentPreviewBtn === btn) {
-                this.currentPreviewBtn = null;
-                this.currentPreviewAudio = null;
+            if (this.resources.currentPreviewBtn === btn) {
+                this.resources.currentPreviewBtn = null;
+                this.resources.currentPreviewAudio = null;
                 return;
             }
         }
@@ -311,7 +853,6 @@ class PremiumTTSApp {
         btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
         
         try {
-            // Fetch preview audio (language: ru-RU or en-US)
             const langParam = (language === 'ru-RU' || language === 'en-US') ? language : 'ru-RU';
             const response = await fetch(`/api/voice-preview/${voiceId}?language=${encodeURIComponent(langParam)}`);
             
@@ -319,30 +860,25 @@ class PremiumTTSApp {
                 throw new Error('Failed to generate preview');
             }
             
-            // Create audio blob URL
             const blob = await response.blob();
             const audioUrl = URL.createObjectURL(blob);
             
-            // Create and play audio
             const audio = new Audio(audioUrl);
-            this.currentPreviewAudio = audio;
-            this.currentPreviewBtn = btn;
+            this.resources.currentPreviewAudio = audio;
+            this.resources.currentPreviewBtn = btn;
             
-            // Update button to playing state
             btn.classList.remove('loading');
             btn.classList.add('playing');
             btn.innerHTML = '<i class="fas fa-stop"></i>';
             
-            // Handle audio end
             audio.onended = () => {
                 btn.classList.remove('playing');
                 btn.innerHTML = '<i class="fas fa-play"></i>';
-                URL.revokeObjectURL(audioUrl);
-                this.currentPreviewBtn = null;
-                this.currentPreviewAudio = null;
+                Utils.safeRevokeObjectURL(audioUrl);
+                this.resources.currentPreviewBtn = null;
+                this.resources.currentPreviewAudio = null;
             };
             
-            // Play the preview
             await audio.play();
             
         } catch (error) {
@@ -351,373 +887,289 @@ class PremiumTTSApp {
             btn.innerHTML = '<i class="fas fa-exclamation-triangle"></i>';
             setTimeout(() => {
                 btn.innerHTML = '<i class="fas fa-play"></i>';
-            }, 2000);
+            }, CONFIG.PREVIEW_ERROR_RESET_MS);
         }
     }
     
-    updateOutputTypePreview() {
-        const outputType = document.querySelector('input[name="outputType"]:checked')?.value || 'combined';
-        const text = document.getElementById('text').value;
-        const estimatedChunks = Math.ceil(text.length / 4000) || 1;
-        
-        // Show preview information
-        if (outputType === 'separate' && estimatedChunks > 1) {
-            this.showStatus(`📂 Separate mode: Will create ${estimatedChunks} individual files + 1 combined file (${estimatedChunks + 1} total)`, 'info');
-        } else if (outputType === 'combined') {
-            this.showStatus(`🎵 Combined mode: Will create 1 unified audio file`, 'info');
-        }
-        
-        // Auto-hide preview after 3 seconds
-        setTimeout(() => {
-            const statusMessage = document.getElementById('statusMessage');
-            if (statusMessage.textContent.includes('mode:')) {
-                statusMessage.style.display = 'none';
-            }
-        }, 3000);
-    }
+    // ═══════════════════════════════════════════════════════════════════════
+    // Main Synthesis Handler - REFACTORED  
+    // ═══════════════════════════════════════════════════════════════════════
     
-    setupCharCounter() {
-        this.updateCharCounter();
-    }
-    
-    updateCharCounter() {
-        const text = document.getElementById('text').value;
-        const counter = document.getElementById('charCount');
-        const lengthBar = document.getElementById('lengthBar');
-        const maxChars = 50000;
-        
-        counter.textContent = text.length;
-        
-        // Update progress bar
-        const percentage = Math.min((text.length / maxChars) * 100, 100);
-        lengthBar.style.width = `${percentage}%`;
-        
-        // Change color based on length
-        if (text.length > 40000) {
-            counter.style.color = 'var(--danger)';
-        } else if (text.length > 20000) {
-            counter.style.color = 'var(--warning)';
-        } else {
-            counter.style.color = 'var(--text-secondary)';
-        }
-        
-        // Show different max chars based on length
-        const maxCharsSpan = document.getElementById('maxChars');
-        if (text.length > 30000) {
-            maxCharsSpan.textContent = '50000 (Large Document Mode)';
-        } else if (text.length > 10000) {
-            maxCharsSpan.textContent = '50000 (Article Mode)';
-        } else {
-            maxCharsSpan.textContent = '50000';
-        }
-    }
-    
-    async handleFileUpload(event) {
-        const file = event.target.files[0];
-        if (!file) return;
-        
-        // Check file size (max 10MB)
-        if (file.size > 10 * 1024 * 1024) {
-            this.showStatus('File too large. Maximum size is 10MB.', 'error');
-            return;
-        }
-        
-        this.showStatus('📁 Loading file...', 'info');
-        
-        try {
-            const text = await this.readFileAsText(file);
-            const textarea = document.getElementById('text');
-            
-            if (text.length > 50000) {
-                const truncated = text.substring(0, 50000);
-                textarea.value = truncated;
-                this.showStatus(`⚠️ File truncated to 50,000 characters. Original: ${text.length} chars`, 'warning');
-            } else {
-                textarea.value = text;
-                this.showStatus(`✅ File loaded successfully! ${text.length} characters`, 'success');
-            }
-            
-            this.updateCharCounter();
-            
-            // Auto-detect mixed language for large texts
-            if (this.detectLanguageMix(text) && !this.mixedLanguageMode) {
-                this.toggleMixedLanguage();
-                this.showStatus('🌐 Mixed language detected and enabled automatically', 'info');
-            }
-            
-        } catch (error) {
-            this.showStatus(`❌ Error loading file: ${error.message}`, 'error');
-        }
-        
-        // Clear file input
-        event.target.value = '';
-    }
-    
-    readFileAsText(file) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (e) => resolve(e.target.result);
-            reader.onerror = (e) => reject(new Error('Failed to read file'));
-            reader.readAsText(file, 'utf-8');
-        });
-    }
-    
+    /**
+     * Handle form submission
+     * @param {Event} e - Submit event
+     */
     async handleSubmit(e) {
         e.preventDefault();
         
-        if (this.isProcessing) return;
+        if (this.state.isProcessing) return;
         
-        const text = document.getElementById('text').value.trim();
-        if (!text) {
-            this.showStatus('Please enter text to synthesize', 'error');
+        // Validate input
+        const validationError = this._validateSynthesisInput();
+        if (validationError) {
+            this.showStatus(validationError, 'error');
             return;
         }
         
-        if (text.length > 50000) {
-            this.showStatus('Text is too long (max 50,000 characters)', 'error');
-            return;
-        }
-        
-        // Check voice selection based on mode
-        if (!this.mixedLanguageMode && !this.selectedVoice) {
-            this.showStatus('Please select a voice', 'error');
-            return;
-        }
-        if (this.mixedLanguageMode && (!this.selectedVoiceRu || !this.selectedVoiceEn)) {
-            this.showStatus('Выберите голос для русского и для английского', 'error');
-            return;
-        }
-        
-        // Check if it's a large text (>10k chars) and show progress
-        const isLargeText = text.length > 10000;
+        const text = DOM.textArea()?.value.trim() || '';
+        const isLargeText = text.length > CONFIG.LARGE_TEXT_THRESHOLD;
         
         if (isLargeText) {
             this.showProgressSection(text.length);
         }
         
         this.startProcessing();
-        
-        // Track synthesis start
         this.trackEvent('synthesis_start', {
             textLength: text.length,
-            language: this.currentLanguage,
-            mixedMode: this.mixedLanguageMode,
-            isLargeText: isLargeText
+            language: this.state.currentLanguage,
+            mixedMode: this.state.mixedLanguageMode,
+            isLargeText,
         });
         
         try {
-            const formData = new FormData();
-            formData.append('text', text);
-            if (this.mixedLanguageMode) {
-                if (!this.selectedVoiceRu || !this.selectedVoiceEn) {
-                    this.showStatus('Выберите голос для русского и для английского', 'error');
-                    return;
-                }
-                formData.append('voice', this.selectedVoiceRu);
-                formData.append('voiceRu', this.selectedVoiceRu);
-                formData.append('voiceEn', this.selectedVoiceEn);
-            } else {
-                if (!this.selectedVoice) {
-                    this.showStatus('Please select a voice', 'error');
-                    return;
-                }
-                formData.append('voice', this.selectedVoice);
-            }
-            formData.append('format', document.getElementById('format').value);
-            formData.append('sampleRate', document.getElementById('sampleRate').value);
+            const formData = this._buildSynthesisFormData(text);
             
-            // Advanced voice parameters for quality improvement
-            const speed = document.getElementById('speed')?.value || '1.0';
-            const emotion = document.getElementById('emotion')?.value || 'neutral';
-            formData.append('speed', speed);
-            formData.append('emotion', emotion);
-            
-            // File name is now auto-generated, no need to send it
-            formData.append('fileName', '');  // Deprecated parameter
-            
-            // Handle mixed language
-            if (this.mixedLanguageMode) {
-                formData.append('language', 'mixed');
-                formData.append('primaryLanguage', this.currentLanguage);
-            } else {
-                formData.append('language', this.currentLanguage);
+            // Reader Mode path
+            if (this.state.readerModeActive) {
+                await this._handleReaderModeSynthesis(formData);
+                return;
             }
             
-            // Add output type
-            const outputType = document.querySelector('input[name="outputType"]:checked')?.value || 'combined';
-            formData.append('outputType', outputType);
+            // Standard synthesis path
+            const response = isLargeText
+                ? await this.processBatchSynthesis(formData)
+                : await this._fetchSynthesis(formData);
             
-            this.currentController = new AbortController();
-            
-            // ── Reader Mode: use /synthesize_v2 to get word timings ────────
-            if (this.readerModeActive) {
-                const r = await fetch('/synthesize_v2', {
-                    method: 'POST',
-                    body: formData,
-                    signal: this.currentController.signal,
-                });
-                if (!r.ok) {
-                    throw await this.parseApiError(r);
-                }
-                const data = await r.json();
-                this.setupReaderPlayer(data);
-                this.showStatus(
-                    `✅ Режим чтения: ${data.segments.length} сегментов · ${
-                        data.segments.reduce((a, s) => a + s.text.trim().split(/\s+/).length, 0)
-                    } слов`,
-                    'success'
-                );
-                this.analytics.synthCount++;
-                this.trackEvent('synthesis_reader', {
-                    textLength: text.length,
-                    segments: data.segments.length,
-                });
-                setTimeout(() => {
-                    this.loadFileHistory();
-                    this.loadMyHistory();
-                    this.loadUserStats();
-                }, 1000);
-                return; // reader path handled, skip the binary blob path below
-            }
-            // ───────────────────────────────────────────────────────────────
-
-            let response;
-            if (isLargeText) {
-                // Use batch processing endpoint for large texts
-                response = await this.processBatchSynthesis(formData);
-            } else {
-                response = await fetch('/synthesize_premium', {
-                    method: 'POST',
-                    body: formData,
-                    signal: this.currentController.signal
-                });
-            }
-
             if (!response.ok) {
                 throw await this.parseApiError(response);
             }
             
-            // Get filename and processing info from headers
-            const contentDisposition = response.headers.get('content-disposition');
-            const outputTypeUsed = response.headers.get('x-output-type') || 'combined';
-            const savedFilesCount = parseInt(response.headers.get('x-saved-files-count')) || 1;
-            const totalChunks = parseInt(response.headers.get('x-total-chunks')) || 1;
-            
-            let filename = 'audio_file';
-            if (contentDisposition) {
-                const match = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-                if (match && match[1]) {
-                    filename = match[1].replace(/['"]/g, '');
-                }
-            }
-            
-            // Create blob and setup audio
-            const blob = await response.blob();
-            const audioUrl = URL.createObjectURL(blob);
-            
-            this.setupAudioPlayer(audioUrl, filename, blob.size);
-            
-            // Show appropriate success message based on output type
-            let successMessage = '✅ Speech synthesis completed!';
-            if (outputTypeUsed === 'separate' && savedFilesCount > 1) {
-                const separateFilesCount = savedFilesCount - 1;
-                successMessage += `<br>📂 <strong>Files created:</strong><br>`;
-                successMessage += `&nbsp;&nbsp;• ${separateFilesCount} separate parts<br>`;
-                successMessage += `&nbsp;&nbsp;• 1 combined file<br>`;
-                successMessage += `📄 <strong>Main file:</strong> ${filename}<br>`;
-                successMessage += `📊 Size: ${(blob.size / 1024 / 1024).toFixed(1)} MB`;
-            } else {
-                successMessage += `<br>🎵 <strong>File:</strong> ${filename}<br>`;
-                successMessage += `📊 Size: ${(blob.size / 1024 / 1024).toFixed(1)} MB`;
-            }
-            
-            this.showStatus(successMessage, 'success');
-            
-            // Track successful synthesis
-            this.analytics.synthCount++;
-            this.trackEvent('synthesis_success', {
-                textLength: text.length,
-                fileSize: blob.size,
-                outputType: outputTypeUsed,
-                filesCount: savedFilesCount
-            });
-            
-            // Refresh file history, my history (DB), and stats
-            setTimeout(() => {
-                this.loadFileHistory();
-                this.loadMyHistory();
-                this.loadUserStats();
-            }, 1000);
+            await this._handleSynthesisSuccess(response);
             
         } catch (error) {
-            if (error.name === 'AbortError') {
-                this.showStatus('Synthesis cancelled', 'warning');
-                this.trackEvent('synthesis_cancelled');
-            } else {
-                this.showStatus(`❌ ${error.message}`, 'error');
-                
-                this.analytics.errorCount++;
-                this.trackEvent('synthesis_error', {
-                    error: error.message,
-                    textLength: text?.length || 0
-                });
-            }
+            this._handleSynthesisError(error, text.length);
         } finally {
             this.stopProcessing();
             this.hideProgressSection();
         }
     }
     
-    showProgressSection(textLength) {
-        const progressSection = document.getElementById('progressSection');
-        const estimatedChunks = Math.ceil(textLength / 4000);
+    /**
+     * Validate synthesis input
+     * @returns {string|null} Error message or null if valid
+     * @private
+     */
+    _validateSynthesisInput() {
+        const text = DOM.textArea()?.value.trim() || '';
         
-        document.getElementById('totalChunks').textContent = estimatedChunks;
-        document.getElementById('currentChunk').textContent = '0';
-        document.getElementById('progressPercent').textContent = '0%';
+        if (!text) {
+            return 'Please enter text to synthesize';
+        }
         
-        // Estimate time (rough calculation)
-        const estimatedMinutes = Math.ceil(estimatedChunks * 5 / 60);
-        document.getElementById('estimatedTime').textContent = 
-            estimatedMinutes > 1 ? `~${estimatedMinutes} min` : '~1 min';
+        if (text.length > CONFIG.MAX_TEXT_LENGTH) {
+            return `Text is too long (max ${CONFIG.MAX_TEXT_LENGTH.toLocaleString()} characters)`;
+        }
         
-        progressSection.style.display = 'block';
-        progressSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (!this.state.mixedLanguageMode && !this.state.selectedVoice) {
+            return 'Please select a voice';
+        }
+        
+        if (this.state.mixedLanguageMode && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
+            return 'Выберите голос для русского и для английского';
+        }
+        
+        return null;
     }
     
-    hideProgressSection() {
-        const progressSection = document.getElementById('progressSection');
-        progressSection.style.display = 'none';
+    /**
+     * Build FormData for synthesis request
+     * @param {string} text - Text to synthesize
+     * @returns {FormData} Form data
+     * @private
+     */
+    _buildSynthesisFormData(text) {
+        const formData = new FormData();
+        formData.append('text', text);
+        
+        if (this.state.mixedLanguageMode) {
+            formData.append('voice', this.state.selectedVoiceRu);
+            formData.append('voiceRu', this.state.selectedVoiceRu);
+            formData.append('voiceEn', this.state.selectedVoiceEn);
+            formData.append('language', 'mixed');
+            formData.append('primaryLanguage', this.state.currentLanguage);
+        } else {
+            formData.append('voice', this.state.selectedVoice);
+            formData.append('language', this.state.currentLanguage);
+        }
+        
+        formData.append('format', DOM.formatSelect()?.value || 'mp3');
+        formData.append('sampleRate', DOM.sampleRateSelect()?.value || '48000');
+        formData.append('speed', DOM.speedSelect()?.value || '1.0');
+        formData.append('emotion', DOM.emotionSelect()?.value || 'neutral');
+        formData.append('fileName', '');
+        
+        const outputType = document.querySelector('input[name="outputType"]:checked')?.value || 'combined';
+        formData.append('outputType', outputType);
+        
+        return formData;
     }
     
-    updateProgress(current, total, status) {
-        const progressFill = document.getElementById('progressFill');
-        const progressPercent = document.getElementById('progressPercent');
-        const progressText = document.getElementById('progressText');
-        const currentChunk = document.getElementById('currentChunk');
+    /**
+     * Fetch synthesis from backend
+     * @param {FormData} formData - Form data
+     * @returns {Promise<Response>} Fetch response
+     * @private
+     */
+    async _fetchSynthesis(formData) {
+        this.resources.currentController = new AbortController();
+        return await fetch('/synthesize_premium', {
+            method: 'POST',
+            body: formData,
+            signal: this.resources.currentController.signal,
+        });
+    }
+    
+    /**
+     * Handle reader mode synthesis
+     * @param {FormData} formData - Form data
+     * @private
+     */
+    async _handleReaderModeSynthesis(formData) {
+        this.resources.currentController = new AbortController();
+        const response = await fetch('/synthesize_v2', {
+            method: 'POST',
+            body: formData,
+            signal: this.resources.currentController.signal,
+        });
         
-        const percentage = Math.round((current / total) * 100);
+        if (!response.ok) {
+            throw await this.parseApiError(response);
+        }
         
-        progressFill.style.width = `${percentage}%`;
-        progressPercent.textContent = `${percentage}%`;
-        progressText.textContent = status;
-        currentChunk.textContent = current;
+        const data = await response.json();
+        this.setupReaderPlayer(data);
         
-        // Add special handling for combination phase
-        if (percentage === 100) {
-            progressText.textContent = '🎵 Combining audio segments into final file...';
-            progressPercent.textContent = 'Finalizing...';
+        const segmentCount = data.segments?.length || 0;
+        const wordCount = (data.segments || []).reduce(
+            (a, s) => a + s.text.trim().split(/\s+/).length,
+            0
+        );
+        
+        this.showStatus(
+            `✅ Режим чтения: ${segmentCount} сегментов · ${wordCount} слов`,
+            'success'
+        );
+        
+        this.analytics.synthCount++;
+        this.trackEvent('synthesis_reader', {
+            textLength: formData.get('text').length,
+            segments: segmentCount,
+        });
+        
+        setTimeout(() => {
+            this.loadFileHistory();
+            this.loadMyHistory();
+            this.loadUserStats();
+        }, CONFIG.HISTORY_RELOAD_DELAY_MS);
+    }
+    
+    /**
+     * Handle successful synthesis
+     * @param {Response} response - Fetch response
+     * @private
+     */
+    async _handleSynthesisSuccess(response) {
+        const contentDisposition = response.headers.get('content-disposition');
+        const outputTypeUsed = response.headers.get('x-output-type') || 'combined';
+        const savedFilesCount = parseInt(response.headers.get('x-saved-files-count')) || 1;
+        
+        let filename = 'audio_file';
+        if (contentDisposition) {
+            const match = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
+            if (match && match[1]) {
+                filename = match[1].replace(/['"]/g, '');
+            }
+        }
+        
+        const blob = await response.blob();
+        const audioUrl = URL.createObjectURL(blob);
+        
+        // RevOKE old URL if exists
+        Utils.safeRevokeObjectURL(this.resources.currentAudioUrl);
+        this.resources.currentAudioUrl = audioUrl;
+        
+        this.setupAudioPlayer(audioUrl, filename, blob.size);
+        
+        // Show success message
+        let successMessage = '✅ Speech synthesis completed!';
+        if (outputTypeUsed === 'separate' && savedFilesCount > 1) {
+            const separateFilesCount = savedFilesCount - 1;
+            successMessage += `<br>📂 <strong>Files created:</strong><br>`;
+            successMessage += `&nbsp;&nbsp;• ${separateFilesCount} separate parts<br>`;
+            successMessage += `&nbsp;&nbsp;• 1 combined file<br>`;
+            successMessage += `📄 <strong>Main file:</strong> ${filename}<br>`;
+            successMessage += `📊 Size: ${Utils.formatSize(blob.size)}`;
+        } else {
+            successMessage += `<br>🎵 <strong>File:</strong> ${filename}<br>`;
+            successMessage += `📊 Size: ${Utils.formatSize(blob.size)}`;
+        }
+        
+        this.showStatus(successMessage, 'success');
+        
+        this.analytics.synthCount++;
+        this.trackEvent('synthesis_success', {
+            textLength: DOM.textArea()?.value.length || 0,
+            fileSize: blob.size,
+            outputType: outputTypeUsed,
+            filesCount: savedFilesCount,
+        });
+        
+        setTimeout(() => {
+            this.loadFileHistory();
+            this.loadMyHistory();
+            this.loadUserStats();
+        }, CONFIG.HISTORY_RELOAD_DELAY_MS);
+    }
+    
+    /**
+     * Handle synthesis error
+     * @param {Error} error - Error object
+     * @param {number} textLength - Text length
+     * @private
+     */
+    _handleSynthesisError(error, textLength) {
+        if (error.name === 'AbortError') {
+            this.showStatus('Synthesis cancelled', 'warning');
+            this.trackEvent('synthesis_cancelled');
+        } else {
+            this.showStatus(`❌ ${error.message}`, 'error');
+            this.analytics.errorCount++;
+            this.trackEvent('synthesis_error', {
+                error: error.message,
+                textLength,
+            });
         }
     }
     
+    // Remaining methods will be added in next section...
+    // Including: batch processing, progress tracking, reader mode, history loading, etc.
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // Batch Processing - FOR LARGE TEXTS
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Process batch synthesis for large texts
+     * @param {FormData} formData - Form data
+     * @returns {Promise<Response>} Mock response with combined blob
+     */
     async processBatchSynthesis(formData) {
         const text = formData.get('text');
-        const chunks = this.splitTextIntoChunks(text, 4000);
+        const chunks = this.splitTextIntoChunks(text, CONFIG.CHUNK_SIZE);
         const totalChunks = chunks.length;
         
         this.updateProgress(0, totalChunks, 'Initializing batch processing...');
         
-        // Process chunks and combine
         const audioChunks = [];
         
         for (let i = 0; i < chunks.length; i++) {
@@ -735,7 +1187,7 @@ class PremiumTTSApp {
                 const response = await fetch('/synthesize_premium', {
                     method: 'POST',
                     body: chunkFormData,
-                    signal: this.currentController.signal
+                    signal: this.resources.currentController.signal,
                 });
                 
                 if (response.ok) {
@@ -745,13 +1197,10 @@ class PremiumTTSApp {
                     console.warn(`Chunk ${i + 1} failed, skipping...`);
                 }
                 
-                // Small delay to prevent overwhelming the server
-                await new Promise(resolve => setTimeout(resolve, 500));
+                await new Promise(resolve => setTimeout(resolve, CONFIG.CHUNK_DELAY_MS));
                 
             } catch (error) {
-                if (error.name === 'AbortError') {
-                    throw error;
-                }
+                if (error.name === 'AbortError') throw error;
                 console.warn(`Error processing chunk ${i + 1}:`, error);
             }
         }
@@ -760,18 +1209,12 @@ class PremiumTTSApp {
             throw new Error('No chunks could be processed successfully');
         }
         
-        this.updateProgress(totalChunks, totalChunks, 'Combining audio chunks...');
-        
-        // Combine audio chunks (simple concatenation for now)
-        const combinedBlob = new Blob(audioChunks, { type: audioChunks[0].type });
-        
-        // Update progress to show combination phase
         this.updateProgress(totalChunks, totalChunks, '🎵 Combining audio segments into final file...');
-        
-        // Wait a bit to show the combination message
         await new Promise(resolve => setTimeout(resolve, 1000));
         
-        // Create a mock response object
+        const combinedBlob = new Blob(audioChunks, { type: audioChunks[0].type });
+        
+        // Return mock response object
         return {
             ok: true,
             blob: () => Promise.resolve(combinedBlob),
@@ -784,12 +1227,18 @@ class PremiumTTSApp {
                         return `attachment; filename="AUTO_${timestamp}.${ext}"`;
                     }
                     return null;
-                }
-            }
+                },
+            },
         };
     }
     
-    splitTextIntoChunks(text, maxLength = 4000) {
+    /**
+     * Split text into chunks by sentences
+     * @param {string} text - Text to split
+     * @param {number} maxLength - Max chunk length
+     * @returns {Array<string>} Text chunks
+     */
+    splitTextIntoChunks(text, maxLength = CONFIG.CHUNK_SIZE) {
         const chunks = [];
         const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 0);
         
@@ -801,12 +1250,9 @@ class PremiumTTSApp {
             if (currentChunk.length + trimmedSentence.length <= maxLength) {
                 currentChunk += (currentChunk ? ' ' : '') + trimmedSentence;
             } else {
-                if (currentChunk) {
-                    chunks.push(currentChunk);
-                }
+                if (currentChunk) chunks.push(currentChunk);
                 
                 if (trimmedSentence.length > maxLength) {
-                    // Split very long sentences by words
                     const words = trimmedSentence.split(' ');
                     let wordChunk = '';
                     
@@ -826,76 +1272,124 @@ class PremiumTTSApp {
             }
         }
         
-        if (currentChunk) {
-            chunks.push(currentChunk);
-        }
+        if (currentChunk) chunks.push(currentChunk);
         
         return chunks.filter(chunk => chunk.trim().length > 0);
     }
     
-    // ── Reader Mode ─────────────────────────────────────────────────────────
-
+    // ═══════════════════════════════════════════════════════════════════════
+    // Progress Tracking
+    // ═══════════════════════════════════════════════════════════════════════
+    
     /**
-     * Toggle Reader Mode.
-     * When ON: shows language-colored preview of current textarea text.
-     * On next synthesis, uses /synthesize_v2 and loads HighlightPlayer.
+     * Show progress section
+     * @param {number} textLength - Text length
      */
-    toggleReaderMode() {
-        this.readerModeActive = !this.readerModeActive;
-        const toggle = document.getElementById('readerModeToggle');
-        const panel  = document.getElementById('readerPanel');
-
-        toggle.classList.toggle('reader-active', this.readerModeActive);
-
-        if (this.readerModeActive) {
-            panel.style.display = 'block';
-            const text = document.getElementById('text').value.trim();
-            if (text) {
-                const { html, wordCount, enTerms } = PremiumTTSApp.textToSmartSpans(text);
-                document.getElementById('readerPreview').innerHTML   = html;
-                document.getElementById('readerPlayerContainer').innerHTML = '';
-                this._updateReaderStats(wordCount, enTerms, null);
-            }
-            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            this.showStatus('Режим чтения включён. Нажмите «Synthesize Speech» — слова будут подсвечены.', 'info');
+    showProgressSection(textLength) {
+        const progressSection = DOM.progressSection();
+        if (!progressSection) return;
+        
+        const estimatedChunks = Math.ceil(textLength / CONFIG.CHUNK_SIZE);
+        
+        const totalChunksEl = DOM.totalChunks();
+        const currentChunkEl = DOM.currentChunk();
+        const progressPercentEl = DOM.progressPercent();
+        const estimatedTimeEl = DOM.estimatedTime();
+        
+        if (totalChunksEl) totalChunksEl.textContent = estimatedChunks;
+        if (currentChunkEl) currentChunkEl.textContent = '0';
+        if (progressPercentEl) progressPercentEl.textContent = '0%';
+        
+        const estimatedMinutes = Math.ceil(estimatedChunks * 5 / 60);
+        if (estimatedTimeEl) {
+            estimatedTimeEl.textContent = estimatedMinutes > 1 ? `~${estimatedMinutes} min` : '~1 min';
+        }
+        
+        progressSection.style.display = 'block';
+        progressSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    
+    /**
+     * Hide progress section
+     */
+    hideProgressSection() {
+        const progressSection = DOM.progressSection();
+        if (progressSection) progressSection.style.display = 'none';
+    }
+    
+    /**
+     * Update progress UI
+     * @param {number} current - Current progress
+     * @param {number} total - Total items
+     * @param {string} status - Status message
+     */
+    updateProgress(current, total, status) {
+        const progressFill = DOM.progressFill();
+        const progressPercent = DOM.progressPercent();
+        const progressText = DOM.progressText();
+        const currentChunk = DOM.currentChunk();
+        
+        const percentage = Math.round((current / total) * 100);
+        
+        if (progressFill) progressFill.style.width = `${percentage}%`;
+        if (currentChunk) currentChunk.textContent = current;
+        
+        if (percentage === 100) {
+            if (progressText) progressText.textContent = '🎵 Combining audio segments into final file...';
+            if (progressPercent) progressPercent.textContent = 'Finalizing...';
         } else {
-            panel.style.display = 'none';
-            if (this.readerPlayer) {
-                this.readerPlayer.destroy();
-                this.readerPlayer = null;
-            }
+            if (progressText) progressText.textContent = status;
+            if (progressPercent) progressPercent.textContent = `${percentage}%`;
         }
     }
-
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // Reader Mode
+    // ═══════════════════════════════════════════════════════════════════════
+    
     /**
-     * After /synthesize_v2 returns, replace the preview with HighlightPlayer.
+     * Setup reader player after synthesis
+     * @param {Object} data - Response data with segments
      */
     setupReaderPlayer(data) {
-        const container = document.getElementById('readerPlayerContainer');
-        const preview   = document.getElementById('readerPreview');
-
-        // Clear the static preview — player takes over
+        const container = DOM.readerPlayerContainer();
+        const preview = DOM.readerPreview();
+        
+        if (!container || !preview) return;
+        
         preview.innerHTML = '';
-
-        if (!this.readerPlayer) {
-            this.readerPlayer = new HighlightPlayer(container, { wordLevel: true });
+        
+        if (!this.resources.readerPlayer) {
+            this.resources.readerPlayer = new HighlightPlayer(container, { wordLevel: true });
         }
-        this.readerPlayer.load(data.file_url, data.segments || []);
-        setTimeout(() => this.readerPlayer.play(), 120);
-
+        
+        this.resources.readerPlayer.load(data.file_url, data.segments || []);
+        setTimeout(() => this.resources.readerPlayer.play(), CONFIG.PLAYER_AUTOPLAY_DELAY_MS);
+        
         const wordCount = (data.segments || []).reduce(
-            (a, s) => a + s.text.trim().split(/\s+/).length, 0
+            (a, s) => a + s.text.trim().split(/\s+/).length,
+            0
         );
         const enTerms = (data.segments || [])
             .filter(s => s.language === 'en-US')
             .reduce((a, s) => a + s.text.trim().split(/\s+/).length, 0);
+        
         this._updateReaderStats(wordCount, enTerms, data.processing_time_ms);
-
-        document.getElementById('readerPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        
+        DOM.readerPanel()?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-
+    
+    /**
+     * Update reader stats UI
+     * @param {number} wordCount - Total word count
+     * @param {number} enTerms - English word count
+     * @param {number|null} processingMs - Processing time
+     * @private
+     */
     _updateReaderStats(wordCount, enTerms, processingMs) {
-        const el = document.getElementById('readerStats');
+        const el = DOM.readerStats();
+        if (!el) return;
+        
         let html = `<span class="reader-stat-badge">${wordCount} слов</span>`;
         if (enTerms) {
             html += `<span class="reader-stat-badge en">🇺🇸 ${enTerms} EN</span>`;
@@ -905,14 +1399,12 @@ class PremiumTTSApp {
         }
         el.innerHTML = html;
     }
-
+    
     /**
-     * Core function: converts plain text → HTML with <span> per word.
-     *
-     * EN words (majority Latin chars) get class "lang-en" and show in blue color
-     * even BEFORE synthesis — as a visual "bilingual map" of the text.
-     *
-     * Returns { html, wordCount, enTerms }
+     * Convert text to smart spans with language detection
+     * @param {string} text - Input text
+     * @returns {Object} { html, wordCount, enTerms }
+     * @static
      */
     static textToSmartSpans(text) {
         const isMostlyLatin = (word) => {
@@ -920,60 +1412,124 @@ class PremiumTTSApp {
             const cyr = (word.match(/[а-яёА-ЯЁ]/g) || []).length;
             return lat > 0 && lat >= cyr;
         };
-
-        // Strip leading/trailing punctuation to detect language, keep original token
+        
         const stripPunct = (s) => s
             .replace(/^[«"'([\-–—]+/g, '')
             .replace(/[»"'.!?,;:)\]–—]+$/g, '');
-
+        
         const tokenizePara = (paragraph) => {
-            const tokenPattern = /(\s+|[«"“][^»"”]+[»"”]|[\p{L}\p{N}]+(?:[-–—'][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}])/gu;
+            const tokenPattern = /(\s+|[«""][^»""]+[»""]|[\p{L}\p{N}]+(?:[-–—'][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}])/gu;
             return paragraph.match(tokenPattern) || [];
         };
-
+        
         const paragraphs = text.split(/\n\s*\n|\n/).filter(p => p.trim());
         let wordIdx = 0;
         let enTerms = 0;
         let html = '';
-
+        
         for (const para of paragraphs) {
             if (!para.trim()) continue;
             html += '<p class="rm-para">';
-
+            
             const tokens = tokenizePara(para.trim());
             for (const token of tokens) {
-                // Preserve whitespace as-is
                 if (/^\s+$/.test(token) || !token) {
                     html += token;
                     continue;
                 }
-
+                
                 const core = stripPunct(token);
                 if (!core || !/[a-zA-Zа-яёА-ЯЁ]/.test(core)) {
                     html += token;
                     continue;
                 }
+                
                 const langClass = isMostlyLatin(core) ? 'lang-en' : 'lang-ru';
                 if (langClass === 'lang-en') enTerms++;
-
+                
                 const id = `rm-w-${wordIdx}`;
-                // XSS-safe
-                const safe = token.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                const safe = Utils.escapeHtml(token);
                 html += `<span class="rm-word ${langClass}" id="${id}" data-idx="${wordIdx}">${safe}</span>`;
                 wordIdx++;
             }
-
+            
             html += '</p>';
         }
-
+        
         return { html, wordCount: wordIdx, enTerms };
     }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // Audio Player
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Setup audio player
+     * @param {string} audioUrl - Object URL
+     * @param {string} filename - File name
+     * @param {number} fileSize - File size in bytes
+     */
+    setupAudioPlayer(audioUrl, filename, fileSize) {
+        const audioSection = DOM.audioSection();
+        const audioPlayer = DOM.audioPlayer();
+        const fileNameSpan = DOM.audioFileName();
+        const fileSizeSpan = DOM.audioFileSize();
+        const downloadBtn = DOM.audioDownloadBtn();
+        
+        if (!audioSection || !audioPlayer) return;
+        
+        audioPlayer.src = audioUrl;
+        audioPlayer.load();
+        
+        if (fileNameSpan) file
 
-    // ────────────────────────────────────────────────────────────────────────
-
+NameSpan.textContent = filename;
+        if (fileSizeSpan) fileSizeSpan.textContent = Utils.formatSize(fileSize);
+        if (downloadBtn) {
+            downloadBtn.href = audioUrl;
+            downloadBtn.download = filename;
+        }
+        
+        audioSection.style.display = 'block';
+        audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        
+        audioPlayer.play().catch(e => console.log('Auto-play blocked:', e));
+    }
+    
+    /**
+     * Play file from history
+     * @param {string} filename - File name
+     */
+    playFile(filename) {
+        const audioPlayer = DOM.audioPlayer();
+        const audioSection = DOM.audioSection();
+        
+        if (!audioPlayer || !audioSection) return;
+        
+        audioPlayer.src = `/audio/${filename}`;
+        audioPlayer.load();
+        audioSection.style.display = 'block';
+        audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        
+        const fileNameSpan = DOM.audioFileName();
+        if (fileNameSpan) fileNameSpan.textContent = filename;
+        
+        audioPlayer.play().catch(e => console.log('Playback error:', e));
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // UI State Management
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Start processing state
+     */
     startProcessing() {
-        this.isProcessing = true;
-        const btn = document.getElementById('synthesisBtn');
+        this.state.isProcessing = true;
+        const btn = DOM.synthesisBtn();
+        
+        if (!btn) return;
+        
         btn.disabled = true;
         btn.classList.add('processing');
         btn.innerHTML = `
@@ -988,88 +1544,78 @@ class PremiumTTSApp {
         this.showStatus('🎙️ Synthesizing speech, please wait...', 'info');
     }
     
+    /**
+     * Stop processing state
+     */
     stopProcessing() {
-        this.isProcessing = false;
-        const btn = document.getElementById('synthesisBtn');
+        this.state.isProcessing = false;
+        const btn = DOM.synthesisBtn();
+        
+        if (!btn) return;
+        
         btn.disabled = false;
         btn.classList.remove('processing');
         btn.innerHTML = `
             <i class="fas fa-play"></i>
             Synthesize Speech
         `;
-        this.currentController = null;
+        this.resources.currentController = null;
     }
     
-    setupAudioPlayer(audioUrl, filename, fileSize) {
-        const audioSection = document.getElementById('audioSection');
-        const audioPlayer = document.getElementById('audioPlayer');
-        const fileNameSpan = document.getElementById('audioFileName');
-        const fileSizeSpan = document.getElementById('audioFileSize');
-        const downloadBtn = document.getElementById('audioDownloadBtn');
-
-        audioPlayer.src = audioUrl;
-        audioPlayer.load();
-        fileNameSpan.textContent = filename;
-        fileSizeSpan.textContent = `${(fileSize / 1024 / 1024).toFixed(1)} MB`;
-        if (downloadBtn) {
-            downloadBtn.href = audioUrl;
-            downloadBtn.download = filename;
-        }
-        
-        audioSection.style.display = 'block';
-        audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        
-        // Auto-play if possible
-        audioPlayer.play().catch(e => console.log('Auto-play blocked:', e));
-    }
-    
+    /**
+     * Show status message
+     * @param {string} message - Message text
+     * @param {string} type - Message type (success|error|warning|info)
+     */
     showStatus(message, type) {
-        const statusEl = document.getElementById('statusMessage');
+        const statusEl = DOM.statusMessage();
+        if (!statusEl) return;
+        
         statusEl.className = `status-message status-${type}`;
         statusEl.innerHTML = message;
         statusEl.style.display = 'block';
         
-        // Auto-hide after 5 seconds for success messages
         if (type === 'success' || type === 'info') {
             setTimeout(() => {
                 statusEl.style.display = 'none';
-            }, 5000);
+            }, CONFIG.STATUS_AUTO_HIDE_MS);
         }
     }
     
+    // ═══════════════════════════════════════════════════════════════════════
+    // History & Statistics Loading
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Load file history
+     */
     async loadFileHistory() {
         try {
             const response = await fetch('/files');
             const files = await response.json();
             
-            const filesList = document.getElementById('filesList');
+            const filesList = DOM.filesList();
+            if (!filesList) return;
             
             if (files.length === 0) {
-                filesList.innerHTML = `
-                    <div style="text-align: center; color: var(--text-secondary); padding: 2rem;">
-                        <i class="fas fa-file-audio" style="font-size: 2rem; margin-bottom: 1rem; opacity: 0.5;"></i>
-                        <p>No files generated yet</p>
-                    </div>
-                `;
+                filesList.innerHTML = Templates.emptyState('fa-file-audio', 'No files generated yet');
                 return;
             }
             
             filesList.innerHTML = files.map(file => `
                 <div class="file-item">
                     <div class="file-info">
-                        <div class="file-icon">
-                            <i class="fas fa-file-audio"></i>
-                        </div>
+                        <div class="file-icon"><i class="fas fa-file-audio"></i></div>
                         <div class="file-details">
-                            <h4>${file.name}</h4>
+                            <h4>${Utils.escapeHtml(file.name)}</h4>
                             <div class="file-meta">${file.size} • ${file.time}</div>
                         </div>
                     </div>
                     <div class="file-actions">
-                        <button class="action-btn play-btn" onclick="app.playFile('${file.name}')">
+                        <button class="action-btn play-btn" onclick="app.playFile('${Utils.escapeHtml(file.name).replace(/'/g, "\\'")}')">
                             <i class="fas fa-play"></i> Play
                         </button>
-                        <a href="/audio/${file.name}" download class="action-btn download-btn">
+                        <a href="/audio/${Utils.escapeHtml(file.name)}" download class="action-btn download-btn">
                             <i class="fas fa-download"></i> Download
                         </a>
                     </div>
@@ -1080,110 +1626,83 @@ class PremiumTTSApp {
             console.error('Error loading file history:', error);
         }
     }
-
+    
+    /**
+     * Load user history from database
+     */
     async loadMyHistory() {
         try {
             const response = await fetch('/api/history', { credentials: 'include' });
             const data = await response.json();
             const files = data.files || [];
-            const el = document.getElementById('myHistoryList');
+            const el = DOM.myHistoryList();
+            
+            if (!el) return;
+            
             if (files.length === 0) {
-                el.innerHTML = `
-                    <div style="text-align: center; color: var(--text-secondary); padding: 1.5rem;">
-                        <i class="fas fa-folder-open" style="font-size: 1.5rem; opacity: 0.5;"></i>
-                        <p style="margin-top: 0.5rem;">История по этой сессии пуста. Выполните синтез — запись появится здесь.</p>
-                    </div>
-                `;
+                el.innerHTML = Templates.emptyState(
+                    'fa-folder-open',
+                    'История по этой сессии пуста. Выполните синтез — запись появится здесь.'
+                );
                 return;
             }
-            const formatSize = (bytes) => bytes ? (bytes / 1024).toFixed(1) + ' KB' : '—';
-            const formatDate = (ts) => {
-                if (!ts) return '—';
-                try {
-                    const d = new Date(ts);
-                    return isNaN(d.getTime()) ? ts : d.toLocaleString('ru-RU');
-                } catch (_) { return ts; }
-            };
-            const langPill = (lang) => {
-                if (!lang) return '';
-                const cls = lang === 'ru-RU' ? 'ru' : lang === 'en-US' ? 'en' : 'mixed';
-                const label = lang === 'ru-RU' ? '🇷🇺 RU' : lang === 'en-US' ? '🇺🇸 EN' : '🌐 Mix';
-                return `<span class="lang-pill ${cls}">${label}</span>`;
-            };
-            el.innerHTML = files.map(f => `
-                <div class="file-item" style="margin-bottom: 0.75rem;">
-                    <div class="file-info">
-                        <div class="file-icon"><i class="fas fa-file-audio"></i></div>
-                        <div class="file-details">
-                            <h4 style="font-size: 0.9rem;font-weight:600;">${(f.filename || '').replace(/</g, '&lt;')}</h4>
-                            <div class="file-meta" style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-top:0.2rem;">
-                                ${langPill(f.language)}
-                                <span>${f.voice || ''}</span>
-                                <span>·</span>
-                                <span>${formatSize(f.file_size)}</span>
-                                <span>·</span>
-                                <span>${formatDate(f.created_at)}</span>
-                            </div>
-                            ${f.text_preview ? `<div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.3rem; font-style:italic;">"${(f.text_preview + '').substring(0, 55).replace(/</g, '&lt;')}…"</div>` : ''}
-                        </div>
-                    </div>
-                    <div class="file-actions">
-                        <button class="action-btn play-btn" onclick="app.playFile('${(f.filename || '').replace(/'/g, "\\'")}')"><i class="fas fa-play"></i> Play</button>
-                        <a href="/audio/${(f.filename || '').replace(/"/g, '&quot;')}" download class="action-btn download-btn"><i class="fas fa-download"></i></a>
-                    </div>
-                </div>
-            `).join('');
+            
+            el.innerHTML = files.map(f => Templates.fileHistoryItem(f)).join('');
+            
         } catch (error) {
             console.error('Error loading my history:', error);
-            document.getElementById('myHistoryList').innerHTML = `
-                <div style="text-align: center; color: var(--text-secondary); padding: 1rem;">Не удалось загрузить историю.</div>
-            `;
+            const el = DOM.myHistoryList();
+            if (el) {
+                el.innerHTML = `<div style="text-align: center; color: var(--text-secondary); padding: 1rem;">Не удалось загрузить историю.</div>`;
+            }
         }
     }
-
+    
+    /**
+     * Load user statistics
+     */
     async loadUserStats() {
         try {
             const response = await fetch('/api/stats', { credentials: 'include' });
             const data = await response.json();
             const stats = data.stats || {};
-            const el = document.getElementById('userStats');
-
+            const el = DOM.userStats();
+            
+            if (!el) return;
+            
             const total = stats.total_syntheses || 0;
             const ok = stats.successful || 0;
             const fail = stats.failed || 0;
             const avgMs = stats.avg_time_ms || 0;
             const chars = stats.total_characters || 0;
-
-            const sc = (icon, value, label, color = '') => `
-                <div class="stat-card">
-                    <i class="fas ${icon} stat-icon" ${color ? `style="color:${color}"` : ''}></i>
-                    <div class="stat-value" ${color ? `style="color:${color}"` : ''}>${value}</div>
-                    <div class="stat-label">${label}</div>
-                </div>`;
-
+            
             el.innerHTML = `
                 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0.75rem;">
-                    ${sc('fa-wave-square', total, 'Синтезов')}
-                    ${sc('fa-check-circle', ok, 'Успешно', ok > 0 ? 'var(--success)' : '')}
-                    ${sc('fa-times-circle', fail, 'Ошибок', fail > 0 ? 'var(--danger)' : '')}
-                    ${sc('fa-clock', avgMs ? avgMs + ' мс' : '—', 'Ср. время')}
-                    ${sc('fa-font', chars > 999 ? (chars / 1000).toFixed(1) + 'K' : chars, 'Символов')}
-                </div>`;
+                    ${Templates.statCard('fa-wave-square', total, 'Синтезов')}
+                    ${Templates.statCard('fa-check-circle', ok, 'Успешно', ok > 0 ? 'var(--success)' : '')}
+                    ${Templates.statCard('fa-times-circle', fail, 'Ошибок', fail > 0 ? 'var(--danger)' : '')}
+                    ${Templates.statCard('fa-clock', avgMs ? avgMs + ' мс' : '—', 'Ср. время')}
+                    ${Templates.statCard('fa-font', chars > 999 ? (chars / 1000).toFixed(1) + 'K' : chars, 'Символов')}
+                </div>
+            `;
         } catch (error) {
             console.error('Error loading user stats:', error);
-            document.getElementById('userStats').innerHTML = `<div style="color: var(--text-secondary);">Не удалось загрузить статистику.</div>`;
+            const el = DOM.userStats();
+            if (el) {
+                el.innerHTML = `<div style="color: var(--text-secondary);">Не удалось загрузить статистику.</div>`;
+            }
         }
     }
     
+    /**
+     * Clean up old files
+     * @param {number} days - Days threshold
+     */
     async cleanupFiles(days = 7) {
-        if (!confirm(`Удалить все файлы старше ${days} дней?`)) {
-            return;
-        }
+        if (!confirm(`Удалить все файлы старше ${days} дней?`)) return;
         
         try {
-            const response = await fetch(`/files/cleanup?days=${days}`, {
-                method: 'DELETE'
-            });
+            const response = await fetch(`/files/cleanup?days=${days}`, { method: 'DELETE' });
             const result = await response.json();
             
             if (result.status === 'success') {
@@ -1198,15 +1717,16 @@ class PremiumTTSApp {
         }
     }
     
+    /**
+     * Delete all files
+     */
     async deleteAllFiles() {
         if (!confirm('⚠️ ВНИМАНИЕ! Вы уверены, что хотите удалить ВСЕ аудио файлы? Это действие нельзя отменить!')) {
             return;
         }
         
         try {
-            const response = await fetch('/files/all', {
-                method: 'DELETE'
-            });
+            const response = await fetch('/files/all', { method: 'DELETE' });
             const result = await response.json();
             
             if (result.status === 'success') {
@@ -1221,89 +1741,165 @@ class PremiumTTSApp {
         }
     }
     
-    playFile(filename) {
-        const audioPlayer = document.getElementById('audioPlayer');
-        const audioSection = document.getElementById('audioSection');
+    // ═══════════════════════════════════════════════════════════════════════
+    // API Error Handling - CENTRALIZED
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Get user-friendly error message
+     * @param {string} code - Error code
+     * @param {string} fallbackMessage - Fallback message
+     * @returns {string} Error message
+     */
+    getApiErrorMessage(code, fallbackMessage) {
+        const codeMap = {
+            VALIDATION_ERROR: 'Проверьте параметры запроса и текст.',
+            YANDEX_AUTH: 'Ошибка авторизации Yandex. Проверьте service_account_key.json и права SpeechKit.',
+            YANDEX_RATE_LIMIT: 'Превышен лимит запросов Yandex. Попробуйте чуть позже.',
+            YANDEX_UNAVAILABLE: 'Yandex временно недоступен. Повторите попытку через минуту.',
+            YANDEX_UPSTREAM: 'Ошибка на стороне Yandex. Повторите попытку позже.',
+            YANDEX_TIMEOUT: 'Yandex долго отвечает. Уменьшите текст или повторите позже.',
+            SYNTHESIS_INTERNAL: 'Внутренняя ошибка синтеза. Повторите попытку.',
+            SYNTHESIS_ERROR: 'Не удалось выполнить синтез. Проверьте параметры и повторите попытку.',
+        };
         
-        audioPlayer.src = `/audio/${filename}`;
-        audioPlayer.load();
-        audioSection.style.display = 'block';
-        audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        
-        document.getElementById('audioFileName').textContent = filename;
-        audioPlayer.play().catch(e => console.log('Playback error:', e));
+        return (code && codeMap[code]) ? codeMap[code] : (fallbackMessage || 'Неизвестная ошибка при синтезе.');
     }
     
-    // Utility method for detecting mixed language content
-    detectLanguageMix(text) {
-        const cyrillicPattern = /[а-яё]/i;
-        const latinPattern = /[a-z]/i;
+    /**
+     * Parse API error response
+     * @param {Response} response - Fetch response
+     * @returns {Promise<Error>} Error object
+     */
+    async parseApiError(response) {
+        const payload = await response.json().catch(() => ({}));
+        const detail = payload?.detail;
         
-        return cyrillicPattern.test(text) && latinPattern.test(text);
+        if (detail && typeof detail === 'object') {
+            const message = this.getApiErrorMessage(detail.code, detail.message);
+            return new Error(message);
+        }
+        
+        if (typeof detail === 'string') {
+            return new Error(detail);
+        }
+        
+        return new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
-
-    // Simple analytics tracking (privacy-friendly, no external services)
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // PWA & Service Worker
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Register service worker for PWA
+     */
+    async registerServiceWorker() {
+        if (!('serviceWorker' in navigator)) return;
+        
+        try {
+            await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+            this.trackEvent('pwa_sw_registered');
+        } catch (error) {
+            console.warn('Service worker registration failed:', error);
+        }
+    }
+    
+    /**
+     * Setup connectivity status listeners
+     */
+    setupConnectivityStatus() {
+        const handleStatus = () => {
+            if (!navigator.onLine) {
+                this.showStatus('📴 Offline mode: интерфейс и кэшированные аудиофайлы доступны без интернета.', 'warning');
+            } else {
+                this.showStatus('🟢 Online: синтез и облачные функции доступны.', 'success');
+            }
+        };
+        
+        window.addEventListener('online', handleStatus);
+        window.addEventListener('offline', handleStatus);
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // Analytics - Privacy-Friendly
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    /**
+     * Track event
+     * @param {string} eventName - Event name
+     * @param {Object} data - Event data
+     */
     trackEvent(eventName, data = {}) {
         const event = {
             name: eventName,
             timestamp: Date.now(),
             sessionDuration: Date.now() - this.analytics.sessionStart,
-            ...data
+            ...data,
         };
         
         this.analytics.events.push(event);
         
-        // Log to console in dev mode
+        // Log in dev mode
         if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
             console.log('📊 Analytics:', eventName, data);
         }
-        
-        // Optionally send to backend (commented out for privacy)
-        // fetch('/api/analytics', { 
-        //     method: 'POST', 
-        //     headers: { 'Content-Type': 'application/json' },
-        //     body: JSON.stringify(event)
-        // });
     }
-
-    // Get analytics summary
+    
+    /**
+     * Get analytics summary
+     * @returns {Object} Analytics data
+     */
     getAnalyticsSummary() {
         return {
             sessionDuration: Math.floor((Date.now() - this.analytics.sessionStart) / 1000),
             totalEvents: this.analytics.events.length,
             synthCount: this.analytics.synthCount,
             errorCount: this.analytics.errorCount,
-            events: this.analytics.events
+            events: this.analytics.events,
         };
     }
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Initialization & Global Event Handlers - Swiss Made
+// ═══════════════════════════════════════════════════════════════════════════
 
-// Initialize app when DOM is loaded
+/**
+ * Initialize app when DOM is loaded
+ */
 document.addEventListener('DOMContentLoaded', () => {
     window.app = new PremiumTTSApp();
 });
 
-// Add some utility functions
+/**
+ * Warn before navigation if processing
+ */
 window.addEventListener('beforeunload', (e) => {
-    if (window.app && window.app.isProcessing) {
+    if (window.app?.state.isProcessing) {
         e.preventDefault();
         e.returnValue = 'Speech synthesis in progress. Are you sure you want to leave?';
     }
 });
 
-// Keyboard shortcuts
+/**
+ * Keyboard shortcuts
+ */
 document.addEventListener('keydown', (e) => {
+    if (!window.app) return;
+    
     // Ctrl/Cmd + Enter to synthesize
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        if (window.app && !window.app.isProcessing) {
-            document.getElementById('synthesisBtn').click();
+        if (!window.app.state.isProcessing) {
+            DOM.synthesisBtn()?.click();
         }
     }
     
     // Escape to cancel
-    if (e.key === 'Escape' && window.app && window.app.isProcessing && window.app.currentController) {
-        window.app.currentController.abort();
+    if (e.key === 'Escape' && window.app.state.isProcessing && window.app.resources.currentController) {
+        window.app.resources.currentController.abort();
     }
-}); 
+});
+
+

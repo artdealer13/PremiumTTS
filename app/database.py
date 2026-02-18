@@ -1,11 +1,35 @@
 """SQLite database for TTS synthesis history (coursework)."""
 import sqlite3
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, TypedDict
 
 import aiosqlite
+from loguru import logger
 
 DATABASE_PATH = Path(__file__).parent.parent / "tts_database.db"
+
+
+class AudioFileRecord(TypedDict):
+    """Type-safe audio file record."""
+    id: int
+    user_id: int
+    filename: str
+    text_preview: Optional[str]
+    voice: str
+    language: str
+    format: str
+    file_size: int
+    duration_ms: Optional[int]
+    created_at: str
+
+
+class UserStatsRecord(TypedDict):
+    """Type-safe user statistics record."""
+    total_syntheses: int
+    successful: int
+    failed: int
+    avg_time_ms: int
+    total_characters: int
 
 
 def _connect(row_factory: bool = False) -> sqlite3.Connection:
@@ -99,42 +123,62 @@ def init_database() -> None:
 
 
 def get_or_create_user(session_id: str) -> int:
-    """Получить или создать пользователя по session_id."""
+    """Получить или создать пользователя по session_id.
+    
+    Uses INSERT OR IGNORE for atomic idempotency under concurrent access.
+    """
     conn = _connect()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute("SELECT id FROM users WHERE session_id = ?", (session_id,))
-    result = cursor.fetchone()
-
-    if result:
-        user_id = result[0]
-    else:
-        cursor.execute("INSERT INTO users (session_id) VALUES (?)", (session_id,))
-        user_id = cursor.lastrowid
+        # Atomic: INSERT OR IGNORE ensures idempotency
+        cursor.execute(
+            "INSERT OR IGNORE INTO users (session_id) VALUES (?)",
+            (session_id,)
+        )
         conn.commit()
 
-    conn.close()
-    return user_id
+        # Now guaranteed to exist
+        cursor.execute("SELECT id FROM users WHERE session_id = ?", (session_id,))
+        result = cursor.fetchone()
+        if not result:
+            raise RuntimeError(f"User creation failed for session_id={session_id}")
+
+        return result[0]
+    except sqlite3.Error as e:
+        logger.error(f"Database error in get_or_create_user: {e}", exc_info=True)
+        raise
+    finally:
+        conn.close()
 
 
 async def async_get_or_create_user(session_id: str) -> int:
-    """Async version of get_or_create_user."""
+    """Async version of get_or_create_user.
+    
+    Uses INSERT OR IGNORE for atomic idempotency under concurrent access.
+    """
     conn = await _aconnect()
     try:
-        cursor = await conn.execute("SELECT id FROM users WHERE session_id = ?", (session_id,))
+        # Atomic: INSERT OR IGNORE ensures idempotency
+        await conn.execute(
+            "INSERT OR IGNORE INTO users (session_id) VALUES (?)",
+            (session_id,)
+        )
+        await conn.commit()
+
+        # Now guaranteed to exist
+        cursor = await conn.execute(
+            "SELECT id FROM users WHERE session_id = ?",
+            (session_id,)
+        )
         result = await cursor.fetchone()
+        if not result:
+            raise RuntimeError(f"User creation failed for session_id={session_id}")
 
-        if result:
-            user_id = result[0]
-        else:
-            cursor = await conn.execute(
-                "INSERT INTO users (session_id) VALUES (?)",
-                (session_id,),
-            )
-            user_id = cursor.lastrowid
-            await conn.commit()
-
-        return user_id
+        return result[0]
+    except Exception as e:
+        logger.error(f"Database error in async_get_or_create_user: {e}", exc_info=True)
+        raise
     finally:
         await conn.close()
 
@@ -151,16 +195,21 @@ def save_audio_file(
 ) -> None:
     """Сохранить информацию об аудиофайле."""
     conn = _connect()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    preview = (text_preview or "")[:100]
-    cursor.execute("""
-        INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, file_size, duration_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (user_id, filename, preview, voice, language, format, file_size, duration_ms))
+        preview = (text_preview or "")[:100]
+        cursor.execute("""
+            INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, file_size, duration_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (user_id, filename, preview, voice, language, format, file_size, duration_ms))
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+    except sqlite3.Error as e:
+        logger.error(f"Database error in save_audio_file: {e}", exc_info=True)
+        raise
+    finally:
+        conn.close()
 
 
 async def async_save_audio_file(
@@ -185,6 +234,9 @@ async def async_save_audio_file(
             (user_id, filename, preview, voice, language, format, file_size, duration_ms),
         )
         await conn.commit()
+    except Exception as e:
+        logger.error(f"Database error in async_save_audio_file: {e}", exc_info=True)
+        raise
     finally:
         await conn.close()
 
@@ -198,15 +250,20 @@ def log_synthesis(
 ) -> None:
     """Записать лог синтеза."""
     conn = _connect()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute("""
-        INSERT INTO synthesis_logs (user_id, text_length, processing_time_ms, status, error_message)
-        VALUES (?, ?, ?, ?, ?)
-    """, (user_id, text_length, processing_time_ms, status, error_message))
+        cursor.execute("""
+            INSERT INTO synthesis_logs (user_id, text_length, processing_time_ms, status, error_message)
+            VALUES (?, ?, ?, ?, ?)
+        """, (user_id, text_length, processing_time_ms, status, error_message))
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+    except sqlite3.Error as e:
+        logger.error(f"Database error in log_synthesis: {e}", exc_info=True)
+        raise
+    finally:
+        conn.close()
 
 
 async def async_log_synthesis(
@@ -227,27 +284,35 @@ async def async_log_synthesis(
             (user_id, text_length, processing_time_ms, status, error_message),
         )
         await conn.commit()
+    except Exception as e:
+        logger.error(f"Database error in async_log_synthesis: {e}", exc_info=True)
+        raise
     finally:
         await conn.close()
 
 
-def get_user_files(user_id: int) -> List[Dict[str, Any]]:
+def get_user_files(user_id: int) -> List[AudioFileRecord]:
     """Получить файлы пользователя."""
     conn = _connect(row_factory=True)
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT * FROM audio_files
-        WHERE user_id = ?
-        ORDER BY created_at DESC
-    """, (user_id,))
+        cursor.execute("""
+            SELECT * FROM audio_files
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+        """, (user_id,))
 
-    files = [dict(row) for row in cursor.fetchall()]
-    conn.close()
-    return files
+        files = [dict(row) for row in cursor.fetchall()]
+        return files  # type: ignore
+    except sqlite3.Error as e:
+        logger.error(f"Database error in get_user_files: {e}", exc_info=True)
+        raise
+    finally:
+        conn.close()
 
 
-async def async_get_user_files(user_id: int) -> List[Dict[str, Any]]:
+async def async_get_user_files(user_id: int) -> List[AudioFileRecord]:
     """Async version of get_user_files."""
     conn = await _aconnect(row_factory=True)
     try:
@@ -260,64 +325,91 @@ async def async_get_user_files(user_id: int) -> List[Dict[str, Any]]:
             (user_id,),
         )
         rows = await cursor.fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row) for row in rows]  # type: ignore
+    except Exception as e:
+        logger.error(f"Database error in async_get_user_files: {e}", exc_info=True)
+        raise
     finally:
         await conn.close()
 
 
-def get_user_stats(user_id: int) -> Dict[str, Any]:
+def get_user_stats(user_id: int) -> UserStatsRecord:
     """Получить статистику пользователя."""
     conn = _connect()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT
-            COUNT(*) as total_syntheses,
-            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as successful,
-            SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) as failed,
-            AVG(processing_time_ms) as avg_time_ms,
-            SUM(text_length) as total_characters
-        FROM synthesis_logs
-        WHERE user_id = ?
-    """, (user_id,))
+        cursor.execute("""
+            SELECT
+                COALESCE(COUNT(*), 0) as total_syntheses,
+                COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) as successful,
+                COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) as failed,
+                COALESCE(CAST(AVG(processing_time_ms) AS INTEGER), 0) as avg_time_ms,
+                COALESCE(SUM(text_length), 0) as total_characters
+            FROM synthesis_logs
+            WHERE user_id = ?
+        """, (user_id,))
 
-    row = cursor.fetchone()
-    conn.close()
+        row = cursor.fetchone()
+        if not row:
+            return {
+                "total_syntheses": 0,
+                "successful": 0,
+                "failed": 0,
+                "avg_time_ms": 0,
+                "total_characters": 0,
+            }
 
-    return {
-        "total_syntheses": row[0] or 0,
-        "successful": row[1] or 0,
-        "failed": row[2] or 0,
-        "avg_time_ms": int(row[3]) if row[3] else 0,
-        "total_characters": row[4] or 0,
-    }
+        return {
+            "total_syntheses": row[0],
+            "successful": row[1],
+            "failed": row[2],
+            "avg_time_ms": row[3],
+            "total_characters": row[4],
+        }
+    except sqlite3.Error as e:
+        logger.error(f"Database error in get_user_stats: {e}", exc_info=True)
+        raise
+    finally:
+        conn.close()
 
 
-async def async_get_user_stats(user_id: int) -> Dict[str, Any]:
+async def async_get_user_stats(user_id: int) -> UserStatsRecord:
     """Async version of get_user_stats."""
     conn = await _aconnect()
     try:
         cursor = await conn.execute(
             """
         SELECT
-            COUNT(*) as total_syntheses,
-            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as successful,
-            SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) as failed,
-            AVG(processing_time_ms) as avg_time_ms,
-            SUM(text_length) as total_characters
+            COALESCE(COUNT(*), 0) as total_syntheses,
+            COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) as successful,
+            COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) as failed,
+            COALESCE(CAST(AVG(processing_time_ms) AS INTEGER), 0) as avg_time_ms,
+            COALESCE(SUM(text_length), 0) as total_characters
         FROM synthesis_logs
         WHERE user_id = ?
     """,
             (user_id,),
         )
         row = await cursor.fetchone()
+        if not row:
+            return {
+                "total_syntheses": 0,
+                "successful": 0,
+                "failed": 0,
+                "avg_time_ms": 0,
+                "total_characters": 0,
+            }
 
         return {
-            "total_syntheses": row[0] or 0,
-            "successful": row[1] or 0,
-            "failed": row[2] or 0,
-            "avg_time_ms": int(row[3]) if row[3] else 0,
-            "total_characters": row[4] or 0,
+            "total_syntheses": row[0],
+            "successful": row[1],
+            "failed": row[2],
+            "avg_time_ms": row[3],
+            "total_characters": row[4],
         }
+    except Exception as e:
+        logger.error(f"Database error in async_get_user_stats: {e}", exc_info=True)
+        raise
     finally:
         await conn.close()

@@ -5,6 +5,7 @@ Provides helper functions for validation, formatting, and common operations.
 import re
 from typing import Optional, Tuple
 from pathlib import Path
+from loguru import logger
 
 
 class ValidationUtils:
@@ -168,8 +169,8 @@ class PathUtils:
             if path.exists() and path.is_file():
                 path.unlink()
                 return True
-        except Exception:
-            pass
+        except OSError as e:
+            logger.debug(f"Could not delete file {path}: {e}")
         return False
     
     @staticmethod

@@ -49,3 +49,14 @@ VALID_SAMPLE_RATES = ("48000", "16000", "8000")
 # Smaller batches = slower but more stable
 # Current value balances speed and reliability
 SYNTHESIS_BATCH_SIZE = 5  # Process 5 segments concurrently
+
+
+# ============================================================================
+# AUDIO COMBINATION PARAMETERS
+# ============================================================================
+
+# Pause duration between audio segments (milliseconds)
+# Longer pauses for better pacing in long texts, shorter for quick responses
+AUDIO_PAUSE_LONG_MS = 100    # For texts with >10 segments
+AUDIO_PAUSE_SHORT_MS = 50     # For texts with ≤10 segments
+AUDIO_PAUSE_THRESHOLD = 10    # Segment count threshold for pause selection

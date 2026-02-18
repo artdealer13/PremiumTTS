@@ -6,22 +6,24 @@ TTS Service — тонкий HTTP-слой.
 
 import asyncio
 from contextlib import asynccontextmanager
+import os
 import tempfile
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Generator, Iterable, Dict, Tuple
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Form, Query, Request
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from loguru import logger
 
 from .config import Config
+from .settings import settings
 from .database import (
     init_database,
     async_get_or_create_user,
@@ -44,18 +46,31 @@ class TTSService:
     _ALLOWED_AUDIO_SUFFIXES = {".mp3", ".ogg", ".wav"}
     _TEMP_AUDIO_PREFIX = "premiumtts_"
 
+    @staticmethod
+    def _error_detail(status: int, message: str) -> Dict[str, str]:
+        """Map HTTP status to structured error response."""
+        code_map = {
+            400: "VALIDATION_ERROR",
+            401: "YANDEX_AUTH",
+            429: "YANDEX_RATE_LIMIT",
+            500: "SYNTHESIS_INTERNAL",
+            502: "YANDEX_UPSTREAM",
+            503: "YANDEX_UNAVAILABLE",
+            504: "YANDEX_TIMEOUT",
+        }
+        return {"code": code_map.get(status, "SYNTHESIS_ERROR"), "message": message}
+
     def __init__(self):
         self.base_dir = Path(__file__).parent.parent
         self.config = Config(self.base_dir)
         init_database()
 
         self.voice_manager = VoiceManager()
-        import os
 
-        api_key = os.environ.get("YANDEX_API_KEY", "").strip()
+        api_key = settings.yandex_api_key
         self.yandex_client = (
             YandexClient(
-                self.config.service_account or {"folder_id": os.environ.get("YANDEX_FOLDER_ID", "")}
+                self.config.service_account or {"folder_id": settings.yandex_folder_id}
             )
             if self.config.service_account or api_key
             else NoKeyYandexClient()
@@ -69,7 +84,7 @@ class TTSService:
             language_detector=self.language_detector,
             audio_dir=self.config.audio_dir,
             folder_id=(self.config.service_account or {}).get("folder_id", "")
-            or os.environ.get("YANDEX_FOLDER_ID", ""),
+            or settings.yandex_folder_id,
         )
 
         yandex_client = self.yandex_client
@@ -101,7 +116,7 @@ class TTSService:
         self.app.mount("/audio", StaticFiles(directory=str(self.config.audio_dir)), name="audio")
         self._setup_routes()
 
-    def _iter_safe_audio_files(self):
+    def _iter_safe_audio_files(self) -> Generator[Path, None, None]:
         """Yield regular audio files from configured audio directory only."""
         base_dir = self.config.audio_dir.resolve()
         for file_path in self.config.audio_dir.iterdir():
@@ -114,7 +129,7 @@ class TTSService:
                 continue
             yield file_path
 
-    def _iter_safe_temp_audio_files(self):
+    def _iter_safe_temp_audio_files(self) -> Generator[Path, None, None]:
         """Yield managed temp audio files from OS temp dir only."""
         temp_dir = Path(tempfile.gettempdir()).resolve()
         pattern = f"{self._TEMP_AUDIO_PREFIX}*"
@@ -130,16 +145,22 @@ class TTSService:
             yield file_path
 
     @staticmethod
-    def _delete_file_batch(file_paths):
+    def _delete_file_batch(file_paths: Iterable[Path]) -> Tuple[int, int]:
+        """Delete a batch of files and return (count, total_size)"""
         deleted_count = 0
         deleted_size = 0
 
         for file_path in file_paths:
-            file_size = file_path.stat().st_size
-            file_path.unlink()
-            deleted_count += 1
-            deleted_size += file_size
-            logger.info(f"Deleted {file_path}")
+            try:
+                file_size = file_path.stat().st_size
+                file_path.unlink()
+                deleted_count += 1
+                deleted_size += file_size
+                logger.info(f"Deleted {file_path}")
+            except FileNotFoundError:
+                logger.debug(f"File already deleted: {file_path}")
+            except OSError as e:
+                logger.warning(f"Failed to delete {file_path}: {e}")
 
         return deleted_count, deleted_size
 
@@ -214,18 +235,6 @@ class TTSService:
             speed: str = Form("1.0"),
             emotion: str = Form("neutral"),
         ):
-            def _error_detail(status: int, message: str) -> dict:
-                code_map = {
-                    400: "VALIDATION_ERROR",
-                    401: "YANDEX_AUTH",
-                    429: "YANDEX_RATE_LIMIT",
-                    500: "SYNTHESIS_INTERNAL",
-                    502: "YANDEX_UPSTREAM",
-                    503: "YANDEX_UNAVAILABLE",
-                    504: "YANDEX_TIMEOUT",
-                }
-                return {"code": code_map.get(status, "SYNTHESIS_ERROR"), "message": message}
-
             session_id = request.cookies.get("session_id") or str(uuid.uuid4())
             user_id = await async_get_or_create_user(session_id)
             start_time = time.time()
@@ -280,7 +289,7 @@ class TTSService:
                 return resp
 
             except ValidationError as e:
-                raise HTTPException(status_code=400, detail=_error_detail(400, e.user_message))
+                raise HTTPException(status_code=400, detail=self._error_detail(400, e.user_message))
 
             except TTSAppError as e:
                 processing_time_ms = int((time.time() - start_time) * 1000)
@@ -294,7 +303,7 @@ class TTSService:
                 )
                 raise HTTPException(
                     status_code=e.http_status,
-                    detail=_error_detail(e.http_status, e.user_message),
+                    detail=self._error_detail(e.http_status, e.user_message),
                 )
 
             except httpx.TimeoutException:
@@ -308,7 +317,7 @@ class TTSService:
                 )
                 raise HTTPException(
                     status_code=504,
-                    detail=_error_detail(
+                    detail=self._error_detail(
                         504,
                         "Превышено время ожидания ответа от Yandex API. Попробуйте уменьшить размер текста или повторить запрос.",
                     ),
@@ -327,13 +336,13 @@ class TTSService:
                 )
                 raise HTTPException(
                     status_code=500,
-                    detail=_error_detail(
+                    detail=self._error_detail(
                         500,
                         "Ошибка сохранения аудио. Проверьте доступ к диску.",
                     ),
                 )
 
-            except Exception as e:
+            except (ValueError, RuntimeError, OSError) as e:
                 error_msg = str(e)
                 logger.error(f"Unexpected synthesis error: {error_msg}", exc_info=True)
                 processing_time_ms = int((time.time() - start_time) * 1000)
@@ -439,7 +448,6 @@ class TTSService:
                     "segments": timed_segments,
                     "processing_time_ms": processing_time_ms,
                 }
-                from fastapi.responses import JSONResponse
                 resp = JSONResponse(content=response)
                 resp.set_cookie("session_id", session_id, max_age=31536000)
                 return resp
@@ -447,7 +455,7 @@ class TTSService:
             except ValidationError as e:
                 raise HTTPException(
                     status_code=400,
-                    detail={"code": "VALIDATION_ERROR", "message": e.user_message},
+                    detail=self._error_detail(400, e.user_message),
                 )
 
             except TTSAppError as e:
@@ -459,26 +467,16 @@ class TTSService:
                     status="error",
                     error_message=e.user_message,
                 )
-                code_map = {
-                    401: "YANDEX_AUTH",
-                    429: "YANDEX_RATE_LIMIT",
-                    502: "YANDEX_UPSTREAM",
-                    503: "YANDEX_UNAVAILABLE",
-                    504: "YANDEX_TIMEOUT",
-                }
                 raise HTTPException(
                     status_code=e.http_status,
-                    detail={
-                        "code": code_map.get(e.http_status, "SYNTHESIS_ERROR"),
-                        "message": e.user_message,
-                    },
+                    detail=self._error_detail(e.http_status, e.user_message),
                 )
 
-            except Exception as e:
+            except (ValueError, RuntimeError, OSError) as e:
                 logger.error(f"synthesize_v2 unexpected error: {e}", exc_info=True)
                 raise HTTPException(
                     status_code=500,
-                    detail={"code": "SYNTHESIS_INTERNAL", "message": "Internal server error"},
+                    detail=self._error_detail(500, "Internal server error"),
                 )
 
         @self.app.get("/api/voice-preview/{voice_id}")
@@ -532,7 +530,7 @@ class TTSService:
                 raise HTTPException(
                     status_code=500, detail="Ошибка файловой системы при генерации превью."
                 )
-            except Exception as e:
+            except (ValueError, RuntimeError) as e:
                 logger.error(f"Unexpected voice preview error for {voice_id}: {e}", exc_info=True)
                 raise HTTPException(
                     status_code=500, detail="Не удалось создать превью голоса."

@@ -55,7 +55,7 @@ A premium text-to-speech application for **Russian and English** (one language p
 
 ### Ubuntu Linux
 
-См. **UBUNTU_SETUP.md** — пошаговая инструкция: `apt install python3 ffmpeg`, ключ, запуск.
+См. **[UBUNTU_SETUP.md](UBUNTU_SETUP.md)** — пошаговая инструкция: системные пакеты, ключ, запуск.
 
 ### Method 1: Quick Start (macOS / Linux)
 
@@ -63,6 +63,8 @@ A premium text-to-speech application for **Russian and English** (one language p
    ```bash
    cd PremiumTTS
    chmod +x start_premium.sh
+   # Для Ubuntu (рекомендуется один раз):
+   chmod +x scripts/setup_ubuntu.sh && ./scripts/setup_ubuntu.sh
    ./start_premium.sh
    ```
 
@@ -77,8 +79,8 @@ A premium text-to-speech application for **Russian and English** (one language p
 
 1. **Create Virtual Environment**:
    ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On macOS/Linux
+   python3 -m venv .venv
+   source .venv/bin/activate  # On macOS/Linux
    ```
 
 2. **Install Dependencies**:
@@ -346,6 +348,7 @@ This project is for educational and personal use. Yandex SpeechKit usage subject
 | Файл | Назначение |
 |------|------------|
 | **КУРСОВАЯ.md** | **Главный документ для курсовой** — архитектура, API, установка, тестирование, ограничения, что описать в отчёте |
+| **БИЗНЕС_ЛОГИКА.md** | Подробная бизнес-логика: сценарий синтеза, доменные правила, ошибки, устойчивость |
 | **DOCS.md** | Архитектура, mixed (опционально), ограничения, производительность |
 | **RUN_AND_TEST.md** | Запуск приложения и тестов; зависание терминала в Cursor |
 | **TESTING.md** | Модули тестов, моки, как запускать |

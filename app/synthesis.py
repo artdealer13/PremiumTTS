@@ -5,11 +5,14 @@
 """
 
 import asyncio
-from datetime import datetime
+import hashlib
+import json
+import re
 from pathlib import Path
 from typing import List, Dict, Any, Tuple
 
 from loguru import logger
+from pydub.exceptions import CouldntDecodeError
 
 from .constants import (
     TEXT_MAX_LENGTH,
@@ -47,6 +50,135 @@ class SynthesisPipeline:
         self.audio_dir = audio_dir
         self._folder_id = folder_id
         self.text_sanitizer = TextSanitizer()  # Input validation and sanitization
+        self._min_mixed_en_segment_chars = max(1, settings.mixed_min_en_segment_chars)
+
+    @staticmethod
+    def _merge_adjacent_segments(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Merge adjacent segments with the same language."""
+        if not segments:
+            return []
+
+        merged: List[Dict[str, Any]] = [dict(segments[0])]
+        for seg in segments[1:]:
+            seg_text = (seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+
+            if merged[-1]["language"] == seg["language"]:
+                merged[-1]["text"] = f"{merged[-1]['text']} {seg_text}".strip()
+            else:
+                merged.append({"text": seg_text, "language": seg["language"]})
+        return merged
+
+    def _is_special_short_english_term(self, segment_text: str) -> bool:
+        """Return True for short EN terms that should keep EN voice switch."""
+        normalized = re.sub(r"[^A-Za-z]", "", (segment_text or "")).lower()
+        if not normalized:
+            return False
+
+        if normalized in self.language_detector.LOANWORDS:
+            return True
+
+        # Strip whitespace AND internal dots so "V.I.P." → "VIP", "U.S.A." → "USA"
+        compact = re.sub(r"[\s.]", "", segment_text or "")
+        if re.fullmatch(r"[A-Z]{2,6}", compact):
+            return True
+
+        return False
+
+    def _smooth_mixed_segments(self, segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Avoid choppy speech by collapsing very short EN inserts into RU context."""
+        if not segments:
+            return []
+
+        adjusted: List[Dict[str, Any]] = []
+        collapsed_count = 0
+
+        for seg in segments:
+            seg_text = (seg.get("text") or "").strip()
+            seg_lang = seg.get("language")
+            if not seg_text:
+                continue
+
+            if seg_lang == "en-US":
+                letters_only = re.sub(r"[^A-Za-z]", "", seg_text)
+                if (
+                    len(letters_only) < self._min_mixed_en_segment_chars
+                    and not self._is_special_short_english_term(seg_text)
+                ):
+                    seg_lang = "ru-RU"
+                    collapsed_count += 1
+
+            adjusted.append({"text": seg_text, "language": seg_lang})
+
+        merged = self._merge_adjacent_segments(adjusted)
+        if collapsed_count:
+            logger.info(f"Mixed smoothing: collapsed {collapsed_count} short EN segment(s) into RU")
+        return merged
+
+    @staticmethod
+    def _normalize_for_hash(value: str) -> str:
+        return (value or "").strip()
+
+    def _build_content_hash(
+        self,
+        text: str,
+        language: str,
+        format: str,
+        sample_rate: str,
+        speed: str,
+        emotion: str,
+        voice: str,
+        voice_ru: str,
+        voice_en: str,
+    ) -> str:
+        payload = {
+            "text": self._normalize_for_hash(text),
+            "language": self._normalize_for_hash(language),
+            "format": self._normalize_for_hash(format),
+            "sample_rate": self._normalize_for_hash(sample_rate),
+            "speed": self._normalize_for_hash(speed),
+            "emotion": self._normalize_for_hash(emotion),
+            "voice": self._normalize_for_hash(voice),
+            "voice_ru": self._normalize_for_hash(voice_ru),
+            "voice_en": self._normalize_for_hash(voice_en),
+        }
+        serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _timings_path_for_audio(audio_path: Path) -> Path:
+        return audio_path.with_suffix(audio_path.suffix + ".segments.json")
+
+    def _load_cached_timed_segments(self, audio_path: Path) -> List[Dict[str, Any]]:
+        timings_path = self._timings_path_for_audio(audio_path)
+        if not timings_path.exists():
+            return []
+
+        try:
+            data = json.loads(timings_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return data
+        except (OSError, json.JSONDecodeError) as err:
+            logger.warning(f"Failed to read timing cache {timings_path.name}: {err}")
+        return []
+
+    def _save_cached_timed_segments(
+        self, audio_path: Path, timed_segments: List[Dict[str, Any]]
+    ) -> None:
+        timings_path = self._timings_path_for_audio(audio_path)
+        try:
+            timings_path.write_text(
+                json.dumps(timed_segments, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+        except OSError as err:
+            logger.warning(f"Failed to write timing cache {timings_path.name}: {err}")
+
+    def _resolve_cached_audio_path(self, cache_hash: str, format: str) -> Tuple[Path, str]:
+        ext = {"mp3": "mp3", "oggopus": "ogg", "lpcm": "wav"}.get(format, "mp3")
+        filename = f"CACHE_{cache_hash[:16]}.{ext}"
+        return self.audio_dir / filename, filename
 
     def _validate(
         self,
@@ -111,6 +243,7 @@ class SynthesisPipeline:
         """Подготовка сегментов. Mixed: детекция. Иначе: разбивка по длине."""
         if language == "mixed":
             segments = self.language_detector.detect_segments(text)
+            segments = self._smooth_mixed_segments(segments)
             if len(segments) > settings.mixed_segment_limit:
                 raise ValidationError(
                     f"Слишком много переключений языков (лимит {settings.mixed_segment_limit} сегментов). "
@@ -263,6 +396,22 @@ class SynthesisPipeline:
             voice_en = self.voice_manager.get_voice_for_language(voice_en, "en-US")
             logger.debug(f"Mixed mode: voice_ru={voice_ru}, voice_en={voice_en}")
 
+        cache_hash = self._build_content_hash(
+            text=sanitized_text,
+            language=language,
+            format=format,
+            sample_rate=sample_rate,
+            speed=speed,
+            emotion=emotion,
+            voice=voice,
+            voice_ru=voice_ru,
+            voice_en=voice_en,
+        )
+        cached_path, cached_filename = self._resolve_cached_audio_path(cache_hash, format)
+        if cached_path.exists() and cached_path.stat().st_size > 0:
+            logger.info(f"✅ Cache hit: {cached_filename} (skip Yandex synthesis)")
+            return cached_path, cached_filename, self._load_cached_timed_segments(cached_path)
+
         iam_token = "" if settings.yandex_api_key else await self.yandex_client.get_iam_token()
         folder_id = self._folder_id or ""
 
@@ -287,8 +436,20 @@ class SynthesisPipeline:
             logger.error(f"No audio chunks generated. Errors: {errors}")
             self._map_errors_to_exception(errors)
 
-        if len(audio_chunks) != len(segments):
-            logger.warning(f"Only {len(audio_chunks)}/{len(segments)} segments synthesized")
+        if errors:
+            error_ratio = len(errors) / len(segments)
+            if error_ratio > 0.5:
+                # Majority of segments failed — returning a fragment is worse than an error
+                logger.error(
+                    f"Partial failure threshold exceeded: "
+                    f"{len(errors)}/{len(segments)} segments failed ({error_ratio:.0%})"
+                )
+                self._map_errors_to_exception(errors)
+            else:
+                logger.warning(
+                    f"Partial synthesis: {len(audio_chunks)}/{len(segments)} segments OK "
+                    f"({error_ratio:.0%} failure rate) — returning partial audio"
+                )
 
         if len(audio_chunks) == 1:
             final_audio = audio_chunks[0]
@@ -299,25 +460,24 @@ class SynthesisPipeline:
                     audio_chunks, format, len(segments)
                 )
                 logger.debug(f"Combined {len(audio_chunks)} chunks → {len(final_audio)} bytes")
-            except Exception as e:
+            except (CouldntDecodeError, OSError, ValueError, RuntimeError) as e:
                 logger.error(f"Audio combination failed: {e}")
                 raise SynthesisError(f"Failed to combine audio chunks: {e}") from e
 
-        ext = {"mp3": "mp3", "oggopus": "ogg", "lpcm": "wav"}.get(format, "mp3")
-        prefix = "MIXED" if language == "mixed" else ("RU" if language == "ru-RU" else "EN")
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = f"{prefix}_{voice}_{ts}"
-        filename = f"{base}.{ext}"
-        path = self.audio_dir / filename
-        n = 1
-        while path.exists():
-            filename = f"{base}_{n}.{ext}"
-            path = self.audio_dir / filename
-            n += 1
-            if n > 1000:
-                raise SynthesisError("Too many duplicate files")
+        path, filename = self._resolve_cached_audio_path(cache_hash, format)
 
-        path.write_bytes(final_audio)
+        # Atomic write: write to .tmp then rename so a partial disk-full write
+        # never leaves a corrupt file that passes the cached_path.stat().st_size > 0 check.
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        try:
+            tmp_path.write_bytes(final_audio)
+            tmp_path.replace(path)  # atomic on the same filesystem
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        self._save_cached_timed_segments(path, timed_segments)
         logger.info(f"✅ Synthesis complete: {filename} ({len(final_audio):,} bytes)")
-        logger.info(f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB, {len(timed_segments)} segments)")
+        logger.info(
+            f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB, {len(timed_segments)} segments)"
+        )
         return path, filename, timed_segments

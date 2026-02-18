@@ -83,20 +83,22 @@ class TestYandexClient(unittest.TestCase):
             mr.text = ""
 
             with patch.object(self.client.client, "post", new_callable=AsyncMock, return_value=mr) as mock_post:
-                with patch.dict(
-                    "os.environ",
-                    {"YANDEX_API_KEY": "api_key_value", "YANDEX_API_KEY_HEADER": "Invalid-Header"},
-                    clear=False,
-                ):
-                    out = await self.client.synthesize(
-                        text="test",
-                        voice="oksana",
-                        language="ru-RU",
-                        format="mp3",
-                        sample_rate="48000",
-                        folder_id="test_folder",
-                        iam_token="ignored",
-                    )
+                with patch("app.yandex_client.settings") as mock_settings:
+                    with patch.dict(
+                        "os.environ",
+                        {"YANDEX_API_KEY_HEADER": "Invalid-Header"},
+                        clear=False,
+                    ):
+                        mock_settings.yandex_api_key = "api_key_value"
+                        out = await self.client.synthesize(
+                            text="test",
+                            voice="oksana",
+                            language="ru-RU",
+                            format="mp3",
+                            sample_rate="48000",
+                            folder_id="test_folder",
+                            iam_token="ignored",
+                        )
 
             self.assertEqual(out, b"audio_data")
             _, kwargs = mock_post.call_args

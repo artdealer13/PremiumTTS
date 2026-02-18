@@ -82,7 +82,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.assertIsInstance(path, Path)
         self.assertTrue(path.exists())
         self.assertIn(".mp3", filename)
-        self.assertIn("oksana", filename)
+        self.assertTrue(filename.startswith("CACHE_"))
 
     def test_run_empty_text_raises_validation_error(self):
         """Пустой текст → ValidationError."""
@@ -150,8 +150,15 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_run_mixed_too_many_segments_raises_validation_error(self):
         """Mixed с >100 сегментами → ValidationError."""
+        alternating_segments = [
+            {
+                "text": f"рус{i}" if i % 2 == 0 else f"engword{i}",
+                "language": "ru-RU" if i % 2 == 0 else "en-US",
+            }
+            for i in range(101)
+        ]
         self.pipeline.language_detector.detect_segments = MagicMock(
-            return_value=[{"text": "x", "language": "ru-RU"}] * 101
+            return_value=alternating_segments
         )
         with self.assertRaises(ValidationError) as ctx:
             self._run(
@@ -329,6 +336,79 @@ class TestSynthesisPipeline(unittest.TestCase):
         )
         args = self.pipeline.yandex_client.synthesize_with_retry.call_args[0]
         self.assertEqual(args[1], "john")
+
+    def test_content_hash_cache_skips_repeated_yandex_call(self):
+        """Одинаковый текст+параметры должны браться из локального кэша."""
+        first_path, first_filename, first_segments = self._run(
+            self.pipeline.run(
+                text="Повторяемый текст",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+            )
+        )
+        first_calls = self.pipeline.yandex_client.synthesize_with_retry.call_count
+
+        second_path, second_filename, second_segments = self._run(
+            self.pipeline.run(
+                text="Повторяемый текст",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+            )
+        )
+
+        self.assertEqual(first_path, second_path)
+        self.assertEqual(first_filename, second_filename)
+        self.assertEqual(first_segments, second_segments)
+        self.assertEqual(self.pipeline.yandex_client.synthesize_with_retry.call_count, first_calls)
+
+    def test_mixed_short_non_term_en_segment_collapses_to_ru(self):
+        """Короткое EN-вкрапление (<3) без спецтермина не должно переключать голос."""
+        self.pipeline.language_detector.detect_segments = MagicMock(
+            return_value=[
+                {"text": "Это", "language": "ru-RU"},
+                {"text": "x", "language": "en-US"},
+                {"text": "пример", "language": "ru-RU"},
+            ]
+        )
+
+        segments = self.pipeline._prepare_segments(
+            text="Это x пример",
+            language="mixed",
+            voice_ru="oksana",
+            voice_en="john",
+        )
+
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0]["language"], "ru-RU")
+        self.assertIn("x", segments[0]["text"])
+
+    def test_mixed_short_special_term_keeps_en_switch(self):
+        """Короткий спецтермин (AI/API) должен сохранять EN-сегмент."""
+        self.pipeline.language_detector.detect_segments = MagicMock(
+            return_value=[
+                {"text": "Это", "language": "ru-RU"},
+                {"text": "AI", "language": "en-US"},
+                {"text": "пример", "language": "ru-RU"},
+            ]
+        )
+
+        segments = self.pipeline._prepare_segments(
+            text="Это AI пример",
+            language="mixed",
+            voice_ru="oksana",
+            voice_en="john",
+        )
+
+        langs = [s["language"] for s in segments]
+        self.assertIn("en-US", langs)
 
 
 if __name__ == "__main__":
