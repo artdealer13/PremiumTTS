@@ -290,12 +290,15 @@
 
             <!-- Synthesis Button -->
             <div class="synthesis-section flex gap-3 items-center flex-wrap">
-                <button type="submit" id="synthesisBtn" class="synthesis-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 font-semibold shadow-lg shadow-indigo-500/30" aria-label="Start speech synthesis" aria-describedby="statusMessage">
+                <button type="submit" id="synthesisBtn" 
+                        class="synthesis-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 font-semibold shadow-lg shadow-indigo-500/50 hover:shadow-indigo-500/70 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200" 
+                        aria-label="Start speech synthesis" 
+                        aria-describedby="statusMessage">
                     <i class="fas fa-play" aria-hidden="true"></i>
                     Synthesize Speech
                 </button>
-                <button type="button" id="readerModeToggle" onclick="app.toggleReaderMode()"
-                        class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-indigo-400/30 bg-indigo-500/15 text-indigo-200 text-sm font-semibold hover:bg-indigo-500/25 transition"
+                <button type="button" id="readerModeToggle" 
+                        class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-indigo-400/30 bg-indigo-500/15 text-indigo-200 text-sm font-semibold hover:bg-indigo-500/25 hover:border-indigo-400/50 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
                         title="Синтез + синхронная подсветка слов (Режим чтения)">
                     <i class="fas fa-highlighter"></i> Режим чтения
                 </button>
@@ -303,10 +306,10 @@
         </form>
 
         <!-- Audio Player -->
-        <div id="audioSection" class="audio-section hidden rounded-2xl shadow-lg ring-1 ring-white/10">
-            <h3 class="mb-4">
-                <i class="fas fa-volume-up"></i>
-                Generated Audio
+        <div id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20">
+            <h3 class="mb-4 flex items-center gap-2">
+                <i class="fas fa-volume-up text-indigo-400"></i>
+                <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Generated Audio</span>
             </h3>
             <audio id="audioPlayer" class="audio-player" controls></audio>
             <div class="audio-download-row">
@@ -321,8 +324,8 @@
         </div>
 
         <!-- Reader Mode Panel -->
-        <div id="readerPanel" class="reader-section hidden rounded-2xl shadow-lg ring-1 ring-white/10">
-            <div class="reader-section-header">
+        <div id="readerPanel" class="reader-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20">
+            <div class="reader-section-header bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-t-2xl">
                 <div class="reader-section-title">
                     <i class="fas fa-highlighter"></i> Режим чтения
                     <span class="text-[0.7rem] font-normal text-slate-400">

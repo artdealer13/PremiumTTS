@@ -186,6 +186,54 @@ const Utils = {
             }
         }
     },
+    
+    /**
+     * Create ripple effect on click
+     * @param {MouseEvent} event - Click event
+     * @param {HTMLElement} element - Target element
+     */
+    createRipple(event, element) {
+        const rect = element.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        
+        const ripple = document.createElement('span');
+        ripple.style.position = 'absolute';
+        ripple.style.left = `${x}px`;
+        ripple.style.top = `${y}px`;
+        ripple.style.width = '0';
+        ripple.style.height = '0';
+        ripple.style.borderRadius = '50%';
+        ripple.style.background = 'rgba(255, 255, 255, 0.4)';
+        ripple.style.transform = 'translate(-50%, -50%)';
+        ripple.style.pointerEvents = 'none';
+        ripple.style.animation = 'ripple 0.6s ease-out';
+        
+        element.style.position = 'relative';
+        element.style.overflow = 'hidden';
+        element.appendChild(ripple);
+        
+        setTimeout(() => ripple.remove(), 600);
+    },
+    
+    /**
+     * Add bounce animation to element
+     * @param {HTMLElement} element - Target element
+     */
+    addBounce(element) {
+        if (!element) return;
+        element.classList.add('animate-bounce-subtle');
+        setTimeout(() => element.classList.remove('animate-bounce-subtle'), 500);
+    },
+    
+    /**
+     * Add slide-in animation to element
+     * @param {HTMLElement} element - Target element
+     */
+    addSlideIn(element) {
+        if (!element) return;
+        element.classList.add('animate-slide-in');
+    },
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -627,14 +675,25 @@ class PremiumTTSApp {
         const panel = DOM.readerPanel();
         
         toggle?.classList.toggle('reader-active', this.state.readerModeActive);
+        toggle?.classList.toggle('ring-2', this.state.readerModeActive);
+        toggle?.classList.toggle('ring-indigo-400', this.state.readerModeActive);
+        toggle?.classList.toggle('bg-indigo-500/30', this.state.readerModeActive);
+        
+        // Add bounce animation to toggle button
+        Utils.addBounce(toggle);
         
         if (this.state.readerModeActive) {
-            if (panel) panel.style.display = 'block';
+            panel?.classList.remove('hidden');
+            panel?.classList.add('block');
+            Utils.addSlideIn(panel);
             this.updateReaderPreview();
-            panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            this.showStatus('Режим чтения включён. Нажмите «Synthesize Speech» — слова будут подсвечены.', 'info');
+            setTimeout(() => {
+                panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }, 100);
+            this.showStatus('✨ Режим чтения включён! Нажмите «Synthesize Speech» для синхронной подсветки.', 'info');
         } else {
-            if (panel) panel.style.display = 'none';
+            panel?.classList.add('hidden');
+            panel?.classList.remove('block');
             if (this.resources.readerPlayer) {
                 this.resources.readerPlayer.destroy();
                 this.resources.readerPlayer = null;
@@ -1490,8 +1549,11 @@ NameSpan.textContent = filename;
             downloadBtn.download = filename;
         }
         
-        audioSection.style.display = 'block';
-        audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        audioSection?.classList.remove('hidden');
+        audioSection?.classList.add('block', 'animate-fade-in');
+        setTimeout(() => {
+            audioSection?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 100);
         
         audioPlayer.play().catch(e => console.log('Auto-play blocked:', e));
     }
