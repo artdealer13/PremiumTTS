@@ -32,7 +32,9 @@ class AudioProcessor:
     def _process_via_temp_file(self, audio_content: bytes, format: str) -> AudioSegment:
         """Process audio using temporary file"""
         file_ext = "ogg" if format == "oggopus" else "wav" if format == "lpcm" else "mp3"
-        with tempfile.NamedTemporaryFile(suffix=f'.{file_ext}', delete=False) as temp_file:
+        with tempfile.NamedTemporaryFile(
+            prefix="premiumtts_", suffix=f'.{file_ext}', delete=False
+        ) as temp_file:
             temp_file.write(audio_content)
             temp_path = temp_file.name
         

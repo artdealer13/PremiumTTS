@@ -6,6 +6,7 @@ TTS Service — тонкий HTTP-слой.
 
 import asyncio
 from contextlib import asynccontextmanager
+import tempfile
 import time
 import uuid
 from datetime import datetime
@@ -39,6 +40,9 @@ from .synthesis import SynthesisPipeline
 
 class TTSService:
     """HTTP-слой: маршруты + вызов конвейера синтеза."""
+
+    _ALLOWED_AUDIO_SUFFIXES = {".mp3", ".ogg", ".wav"}
+    _TEMP_AUDIO_PREFIX = "premiumtts_"
 
     def __init__(self):
         self.base_dir = Path(__file__).parent.parent
@@ -96,6 +100,48 @@ class TTSService:
         self.app.mount("/static", StaticFiles(directory=str(self.config.static_dir)), name="static")
         self.app.mount("/audio", StaticFiles(directory=str(self.config.audio_dir)), name="audio")
         self._setup_routes()
+
+    def _iter_safe_audio_files(self):
+        """Yield regular audio files from configured audio directory only."""
+        base_dir = self.config.audio_dir.resolve()
+        for file_path in self.config.audio_dir.iterdir():
+            resolved = file_path.resolve()
+            if resolved.parent != base_dir:
+                continue
+            if file_path.is_symlink() or not file_path.is_file():
+                continue
+            if file_path.suffix.lower() not in self._ALLOWED_AUDIO_SUFFIXES:
+                continue
+            yield file_path
+
+    def _iter_safe_temp_audio_files(self):
+        """Yield managed temp audio files from OS temp dir only."""
+        temp_dir = Path(tempfile.gettempdir()).resolve()
+        pattern = f"{self._TEMP_AUDIO_PREFIX}*"
+
+        for file_path in temp_dir.glob(pattern):
+            resolved = file_path.resolve()
+            if resolved.parent != temp_dir:
+                continue
+            if file_path.is_symlink() or not file_path.is_file():
+                continue
+            if file_path.suffix.lower() not in self._ALLOWED_AUDIO_SUFFIXES:
+                continue
+            yield file_path
+
+    @staticmethod
+    def _delete_file_batch(file_paths):
+        deleted_count = 0
+        deleted_size = 0
+
+        for file_path in file_paths:
+            file_size = file_path.stat().st_size
+            file_path.unlink()
+            deleted_count += 1
+            deleted_size += file_size
+            logger.info(f"Deleted {file_path}")
+
+        return deleted_count, deleted_size
 
     def _setup_routes(self):
         @self.app.get("/", response_class=HTMLResponse)
@@ -513,18 +559,17 @@ class TTSService:
         async def get_files():
             try:
                 files = []
-                for file_path in self.config.audio_dir.glob("*"):
-                    if file_path.suffix.lower() in [".mp3", ".ogg", ".wav"]:
-                        stat = file_path.stat()
-                        files.append(
-                            {
-                                "name": file_path.name,
-                                "size": f"{stat.st_size / 1024 / 1024:.1f} MB",
-                                "time": datetime.fromtimestamp(stat.st_mtime).strftime(
-                                    "%Y-%m-%d %H:%M:%S"
-                                ),
-                            }
-                        )
+                for file_path in self._iter_safe_audio_files():
+                    stat = file_path.stat()
+                    files.append(
+                        {
+                            "name": file_path.name,
+                            "size": f"{stat.st_size / 1024 / 1024:.1f} MB",
+                            "time": datetime.fromtimestamp(stat.st_mtime).strftime(
+                                "%Y-%m-%d %H:%M:%S"
+                            ),
+                        }
+                    )
                 files.sort(key=lambda x: x["time"], reverse=True)
                 return files
             except OSError as e:
@@ -536,31 +581,28 @@ class TTSService:
             days: int = Query(7, ge=1, le=365), delete_all: bool = Query(False)
         ):
             try:
-                deleted_count = 0
-                deleted_size = 0
                 now = datetime.now().timestamp()
-                base_dir = self.config.audio_dir.resolve()
-                allowed_suffixes = {".mp3", ".ogg", ".wav"}
 
-                for file_path in self.config.audio_dir.iterdir():
-                    resolved = file_path.resolve()
-                    if resolved.parent != base_dir:
-                        continue
-                    if file_path.is_symlink() or not file_path.is_file():
-                        continue
-                    if file_path.suffix.lower() not in allowed_suffixes:
-                        continue
-
+                def _is_expired(file_path: Path) -> bool:
+                    if delete_all:
+                        return True
                     file_age_days = (now - file_path.stat().st_mtime) / 86400
-                    if delete_all or file_age_days > days:
-                        file_size = file_path.stat().st_size
-                        file_path.unlink()
-                        deleted_count += 1
-                        deleted_size += file_size
-                        logger.info(f"Deleted {file_path.name}")
+                    return file_age_days > days
+
+                audio_candidates = [p for p in self._iter_safe_audio_files() if _is_expired(p)]
+                temp_candidates = [p for p in self._iter_safe_temp_audio_files() if _is_expired(p)]
+
+                deleted_audio_count, deleted_audio_size = self._delete_file_batch(audio_candidates)
+                deleted_temp_count, deleted_temp_size = self._delete_file_batch(temp_candidates)
+
+                deleted_count = deleted_audio_count + deleted_temp_count
+                deleted_size = deleted_audio_size + deleted_temp_size
+
                 return {
                     "status": "success",
                     "deleted_count": deleted_count,
+                    "deleted_audio_count": deleted_audio_count,
+                    "deleted_temp_count": deleted_temp_count,
                     "deleted_size_mb": f"{deleted_size / 1024 / 1024:.1f}",
                     "message": f"Удалено {deleted_count} файлов ({deleted_size / 1024 / 1024:.1f} MB)",
                 }
@@ -571,28 +613,20 @@ class TTSService:
         @self.app.delete("/files/all")
         async def delete_all_files():
             try:
-                deleted_count = 0
-                deleted_size = 0
-                base_dir = self.config.audio_dir.resolve()
-                allowed_suffixes = {".mp3", ".ogg", ".wav"}
+                audio_candidates = list(self._iter_safe_audio_files())
+                temp_candidates = list(self._iter_safe_temp_audio_files())
 
-                for file_path in self.config.audio_dir.iterdir():
-                    resolved = file_path.resolve()
-                    if resolved.parent != base_dir:
-                        continue
-                    if file_path.is_symlink() or not file_path.is_file():
-                        continue
-                    if file_path.suffix.lower() not in allowed_suffixes:
-                        continue
+                deleted_audio_count, deleted_audio_size = self._delete_file_batch(audio_candidates)
+                deleted_temp_count, deleted_temp_size = self._delete_file_batch(temp_candidates)
 
-                    file_size = file_path.stat().st_size
-                    file_path.unlink()
-                    deleted_count += 1
-                    deleted_size += file_size
-                    logger.info(f"Deleted {file_path.name}")
+                deleted_count = deleted_audio_count + deleted_temp_count
+                deleted_size = deleted_audio_size + deleted_temp_size
+
                 return {
                     "status": "success",
                     "deleted_count": deleted_count,
+                    "deleted_audio_count": deleted_audio_count,
+                    "deleted_temp_count": deleted_temp_count,
                     "deleted_size_mb": f"{deleted_size / 1024 / 1024:.1f}",
                     "message": f"Удалено {deleted_count} файлов ({deleted_size / 1024 / 1024:.1f} MB)",
                 }
