@@ -1,28 +1,36 @@
 /**
- * HighlightPlayer: синхронная подсветка текста с аудио (killer feature MVP)
- * 
- * Использование:
- * const player = new HighlightPlayer(containerElement);
- * player.load(audioUrl, segments); // segments = [{text, language, start_ms, end_ms}]
- * player.play();
+ * HighlightPlayer — синхронная подсветка текста с аудио
+ *
+ * API:
+ *   const player = new HighlightPlayer(containerEl, { wordLevel: true });
+ *   player.load(audioUrl, segments);   // segments: [{text, language, start_ms, end_ms}]
+ *   player.play();
+ *   player.destroy();
+ *
+ * wordLevel: true  → каждое слово — отдельный span, время делится равномерно внутри сегмента
+ * wordLevel: false → подсветка по сегментам (старое поведение)
  */
-
 class HighlightPlayer {
-    constructor(containerElement) {
+    constructor(containerElement, options = {}) {
         this.container = containerElement;
+        this.wordLevel = options.wordLevel !== false; // default: true
         this.audio = null;
         this.segments = [];
+        this.wordData = [];          // [{id, start_ms, end_ms}] — flat, sorted
+        this.activeEl = null;
         this.currentSegmentIndex = -1;
-        this.animationFrameId = null;
-        this.render();
+        this._boundHandlers = {};
+        this._render();
     }
 
-    render() {
+    // ── DOM skeleton ─────────────────────────────────────────────────────────
+    _render() {
         this.container.innerHTML = `
             <div class="highlight-player">
                 <div class="audio-controls">
                     <button class="btn-play" title="Play/Pause">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                             <polygon points="5 3 19 12 5 21 5 3"></polygon>
                         </svg>
                     </button>
@@ -36,203 +44,263 @@ class HighlightPlayer {
             </div>
         `;
 
-        this.playBtn = this.container.querySelector('.btn-play');
-        this.progressBar = this.container.querySelector('.progress-bar');
-        this.progressFill = this.container.querySelector('.progress-fill');
-        this.progressHandle = this.container.querySelector('.progress-handle');
-        this.timeDisplay = this.container.querySelector('.time-display');
-        this.textDisplay = this.container.querySelector('.text-display');
+        this._playBtn       = this.container.querySelector('.btn-play');
+        this._progressBar   = this.container.querySelector('.progress-bar');
+        this._progressFill  = this.container.querySelector('.progress-fill');
+        this._progressHandle = this.container.querySelector('.progress-handle');
+        this._timeDisplay   = this.container.querySelector('.time-display');
+        this._textDisplay   = this.container.querySelector('.text-display');
 
-        this.setupEventListeners();
+        this._playBtn.addEventListener('click', () => this.togglePlay());
+        this._progressBar.addEventListener('click', (e) => this._seekByClick(e));
     }
 
-    setupEventListeners() {
-        this.playBtn.addEventListener('click', () => this.togglePlay());
-        
-        // Seek on progress bar click
-        this.progressBar.addEventListener('click', (e) => {
-            if (!this.audio) return;
-            const rect = this.progressBar.getBoundingClientRect();
-            const percent = (e.clientX - rect.left) / rect.width;
-            this.audio.currentTime = percent * this.audio.duration;
-        });
+    // ── Public API ───────────────────────────────────────────────────────────
+    load(audioUrl, segments) {
+        this._teardownAudio();
 
-        // Segment click to jump to that time
-        this.textDisplay.addEventListener('click', (e) => {
-            const segmentEl = e.target.closest('.segment');
-            if (segmentEl && this.audio) {
-                const idx = parseInt(segmentEl.dataset.index);
-                const segment = this.segments[idx];
-                if (segment) {
-                    this.audio.currentTime = segment.start_ms / 1000;
-                    if (this.audio.paused) {
-                        this.audio.play();
-                    }
+        this.audio = new Audio(audioUrl);
+        this.segments = segments || [];
+        this.activeEl = null;
+        this.currentSegmentIndex = -1;
+
+        this._boundHandlers = {
+            timeupdate: this._onTimeUpdate.bind(this),
+            ended:      this._onEnded.bind(this),
+            playstate:  this._updatePlayButton.bind(this),
+            metadata:   this._updateTimeDisplay.bind(this),
+        };
+
+        this.audio.addEventListener('timeupdate',    this._boundHandlers.timeupdate);
+        this.audio.addEventListener('ended',         this._boundHandlers.ended);
+        this.audio.addEventListener('play',          this._boundHandlers.playstate);
+        this.audio.addEventListener('pause',         this._boundHandlers.playstate);
+        this.audio.addEventListener('loadedmetadata', this._boundHandlers.metadata);
+
+        this._renderText();
+        this._updatePlayButton();
+    }
+
+    play()   { this.audio?.play(); }
+    pause()  { this.audio?.pause(); }
+
+    togglePlay() {
+        if (!this.audio) return;
+        this.audio.paused ? this.audio.play() : this.audio.pause();
+    }
+
+    destroy() {
+        this._teardownAudio();
+    }
+
+    // ── Text rendering ───────────────────────────────────────────────────────
+    _renderText() {
+        if (!this.segments.length) {
+            this._textDisplay.innerHTML =
+                '<p class="no-segments">Нет данных для подсветки</p>';
+            return;
+        }
+        this.wordLevel ? this._renderWords() : this._renderSegmentBlocks();
+    }
+
+    /**
+     * Word-level: split each segment's text into words,
+     * distribute the segment's time range proportionally across words.
+     * Result: flat array of word spans with precise (approximate) timestamps.
+     */
+    _renderWords() {
+        this.wordData = [];
+        let html = '';
+        let globalIdx = 0;
+
+        for (let i = 0; i < this.segments.length; i++) {
+            const seg = this.segments[i];
+            const words = seg.text.trim().split(/\s+/).filter(Boolean);
+            if (!words.length) continue;
+
+            const duration = Math.max(seg.end_ms - seg.start_ms, 1);
+            const msPerWord = duration / words.length;
+            const langClass = seg.language === 'en-US' ? 'lang-en' : 'lang-ru';
+
+            for (let j = 0; j < words.length; j++) {
+                const wStart = Math.round(seg.start_ms + j * msPerWord);
+                const wEnd   = Math.round(seg.start_ms + (j + 1) * msPerWord);
+                const id = `hp-w-${globalIdx}`;
+                html += `<span class="word ${langClass}" id="${id}" `
+                      + `data-start="${wStart}" data-end="${wEnd}">`
+                      + _escHtml(words[j]) + `</span> `;
+                this.wordData.push({ id, start_ms: wStart, end_ms: wEnd });
+                globalIdx++;
+            }
+
+            // Separate segments with a line break when language switches,
+            // or add a small visual gap between all segments
+            if (i < this.segments.length - 1) {
+                const nextLang = this.segments[i + 1].language;
+                html += seg.language !== nextLang ? '<br><br>' : '<br>';
+            }
+        }
+
+        this._textDisplay.innerHTML = html.trim();
+
+        // Click-to-seek on each word
+        this._textDisplay.querySelectorAll('.word').forEach(el => {
+            el.addEventListener('click', () => {
+                if (this.audio) {
+                    this.audio.currentTime = parseFloat(el.dataset.start) / 1000;
+                    if (this.audio.paused) this.audio.play();
+                }
+            });
+        });
+    }
+
+    /** Segment-level fallback (original behaviour). */
+    _renderSegmentBlocks() {
+        this._textDisplay.innerHTML = this.segments.map((seg, idx) => {
+            const langClass = seg.language === 'en-US' ? 'lang-en' : 'lang-ru';
+            return `<span class="segment ${langClass}" data-index="${idx}">`
+                 + _escHtml(seg.text) + `</span>`;
+        }).join(' ');
+
+        this._textDisplay.addEventListener('click', (e) => {
+            const el = e.target.closest('.segment');
+            if (el && this.audio) {
+                const seg = this.segments[parseInt(el.dataset.index)];
+                if (seg) {
+                    this.audio.currentTime = seg.start_ms / 1000;
+                    if (this.audio.paused) this.audio.play();
                 }
             }
         });
     }
 
-    load(audioUrl, segments) {
-        // Clean up previous audio
-        if (this.audio) {
-            this.audio.pause();
-            this.audio.removeEventListener('timeupdate', this.handleTimeUpdate);
-            this.audio.removeEventListener('ended', this.handleEnded);
-            this.audio.removeEventListener('play', this.handlePlayState);
-            this.audio.removeEventListener('pause', this.handlePlayState);
-        }
+    // ── Audio event handlers ─────────────────────────────────────────────────
+    _onTimeUpdate() {
+        const ms = this.audio.currentTime * 1000;
+        this._updateProgress();
+        this._updateTimeDisplay();
+        this.wordLevel
+            ? this._highlightWord(ms)
+            : this._highlightSegment(ms);
+    }
 
-        this.audio = new Audio(audioUrl);
-        this.segments = segments || [];
+    _onEnded() {
+        this.activeEl?.classList.remove('active');
+        this.activeEl = null;
         this.currentSegmentIndex = -1;
-
-        // Bind event handlers
-        this.handleTimeUpdate = this.onTimeUpdate.bind(this);
-        this.handleEnded = this.onEnded.bind(this);
-        this.handlePlayState = this.updatePlayButton.bind(this);
-
-        this.audio.addEventListener('timeupdate', this.handleTimeUpdate);
-        this.audio.addEventListener('ended', this.handleEnded);
-        this.audio.addEventListener('play', this.handlePlayState);
-        this.audio.addEventListener('pause', this.handlePlayState);
-
-        this.renderSegments();
-        this.updatePlayButton();
+        this._updatePlayButton();
     }
 
-    renderSegments() {
-        if (!this.segments || this.segments.length === 0) {
-            this.textDisplay.innerHTML = '<p class="no-segments">Нет данных для подсветки</p>';
-            return;
+    // ── Highlight ────────────────────────────────────────────────────────────
+
+    /** Binary search over sorted wordData. O(log n). */
+    _highlightWord(ms) {
+        const wd = this.wordData;
+        let lo = 0, hi = wd.length - 1, found = null;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if      (ms < wd[mid].start_ms) hi = mid - 1;
+            else if (ms > wd[mid].end_ms)   lo = mid + 1;
+            else { found = wd[mid]; break; }
         }
 
-        this.textDisplay.innerHTML = this.segments.map((seg, idx) => {
-            const langClass = seg.language === 'ru-RU' ? 'lang-ru' : 'lang-en';
-            return `<span class="segment ${langClass}" data-index="${idx}">${this.escapeHtml(seg.text)}</span>`;
-        }).join(' ');
-    }
+        const newEl = found ? document.getElementById(found.id) : null;
+        if (newEl === this.activeEl) return;
 
-    escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
-    }
-
-    togglePlay() {
-        if (!this.audio) return;
-        if (this.audio.paused) {
-            this.audio.play();
-        } else {
-            this.audio.pause();
+        this.activeEl?.classList.remove('active');
+        if (newEl) {
+            newEl.classList.add('active');
+            newEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
+        this.activeEl = newEl;
     }
 
-    play() {
-        if (this.audio) {
-            this.audio.play();
-        }
-    }
-
-    pause() {
-        if (this.audio) {
-            this.audio.pause();
-        }
-    }
-
-    onTimeUpdate() {
-        if (!this.audio) return;
-
-        const currentMs = this.audio.currentTime * 1000;
-        this.updateProgress();
-        this.updateTimeDisplay();
-        this.highlightCurrentSegment(currentMs);
-    }
-
-    updateProgress() {
-        if (!this.audio || !this.audio.duration) return;
-        const percent = (this.audio.currentTime / this.audio.duration) * 100;
-        this.progressFill.style.width = `${percent}%`;
-        this.progressHandle.style.left = `${percent}%`;
-    }
-
-    updateTimeDisplay() {
-        if (!this.audio) return;
-        const current = this.formatTime(this.audio.currentTime);
-        const total = this.formatTime(this.audio.duration || 0);
-        this.timeDisplay.textContent = `${current} / ${total}`;
-    }
-
-    formatTime(seconds) {
-        if (isNaN(seconds)) return '0:00';
-        const mins = Math.floor(seconds / 60);
-        const secs = Math.floor(seconds % 60).toString().padStart(2, '0');
-        return `${mins}:${secs}`;
-    }
-
-    highlightCurrentSegment(currentMs) {
-        const segmentEls = this.textDisplay.querySelectorAll('.segment');
-        
-        // Find active segment
+    /** Segment-level linear search (segments are few, O(n) is fine). */
+    _highlightSegment(ms) {
         let activeIdx = -1;
         for (let i = 0; i < this.segments.length; i++) {
-            const seg = this.segments[i];
-            if (currentMs >= seg.start_ms && currentMs < seg.end_ms) {
-                activeIdx = i;
-                break;
+            if (ms >= this.segments[i].start_ms && ms < this.segments[i].end_ms) {
+                activeIdx = i; break;
             }
         }
+        if (activeIdx === this.currentSegmentIndex) return;
 
-        // Update highlight
-        if (activeIdx !== this.currentSegmentIndex) {
-            segmentEls.forEach((el, idx) => {
-                el.classList.toggle('active', idx === activeIdx);
-            });
-            this.currentSegmentIndex = activeIdx;
-
-            // Auto-scroll to active segment
-            if (activeIdx >= 0 && segmentEls[activeIdx]) {
-                segmentEls[activeIdx].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            }
-        }
-    }
-
-    onEnded() {
-        this.currentSegmentIndex = -1;
-        this.textDisplay.querySelectorAll('.segment').forEach(el => {
-            el.classList.remove('active');
+        this._textDisplay.querySelectorAll('.segment').forEach((el, idx) => {
+            el.classList.toggle('active', idx === activeIdx);
         });
-        this.updatePlayButton();
+        this.currentSegmentIndex = activeIdx;
+
+        if (activeIdx >= 0) {
+            const el = this._textDisplay.querySelectorAll('.segment')[activeIdx];
+            el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
     }
 
-    updatePlayButton() {
+    // ── Progress bar ─────────────────────────────────────────────────────────
+    _updateProgress() {
+        if (!this.audio?.duration) return;
+        const pct = (this.audio.currentTime / this.audio.duration) * 100;
+        this._progressFill.style.width = `${pct}%`;
+        this._progressHandle.style.left = `${pct}%`;
+    }
+
+    _seekByClick(e) {
         if (!this.audio) return;
-        const isPlaying = !this.audio.paused;
-        
-        const icon = isPlaying 
+        const rect = this._progressBar.getBoundingClientRect();
+        const pct  = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        this.audio.currentTime = pct * (this.audio.duration || 0);
+    }
+
+    // ── Time display ─────────────────────────────────────────────────────────
+    _updateTimeDisplay() {
+        if (!this.audio) return;
+        const cur   = _fmtTime(this.audio.currentTime);
+        const total = _fmtTime(this.audio.duration || 0);
+        this._timeDisplay.textContent = `${cur} / ${total}`;
+    }
+
+    // ── Play button ──────────────────────────────────────────────────────────
+    _updatePlayButton() {
+        if (!this.audio) return;
+        const playing = !this.audio.paused;
+        const icon = playing
             ? '<rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect>'
             : '<polygon points="5 3 19 12 5 21 5 3"></polygon>';
-        
-        this.playBtn.innerHTML = `
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        this._playBtn.innerHTML =
+            `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                 ${icon}
-            </svg>
-        `;
-        this.playBtn.classList.toggle('playing', isPlaying);
+             </svg>`;
+        this._playBtn.classList.toggle('playing', playing);
     }
 
-    destroy() {
-        if (this.audio) {
-            this.audio.pause();
-            this.audio = null;
-        }
-        if (this.animationFrameId) {
-            cancelAnimationFrame(this.animationFrameId);
-        }
+    // ── Cleanup ──────────────────────────────────────────────────────────────
+    _teardownAudio() {
+        if (!this.audio) return;
+        this.audio.pause();
+        const h = this._boundHandlers;
+        this.audio.removeEventListener('timeupdate',     h.timeupdate);
+        this.audio.removeEventListener('ended',          h.ended);
+        this.audio.removeEventListener('play',           h.playstate);
+        this.audio.removeEventListener('pause',          h.playstate);
+        this.audio.removeEventListener('loadedmetadata', h.metadata);
+        this.audio = null;
     }
 }
 
-// Export for use in other modules
+// ── Helpers (module-private) ──────────────────────────────────────────────────
+function _escHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function _fmtTime(sec) {
+    if (!isFinite(sec)) return '0:00';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+}
+
+// CommonJS compat (Node / test env)
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = HighlightPlayer;
 }

@@ -6,6 +6,7 @@
     <title>MAgNOlia TTS - AI Voice Synthesis</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/highlight-player.css">
     <style>
         /* Dark Theme (default) */
         :root, [data-theme="dark"] {
@@ -1151,6 +1152,84 @@
                 padding: 1rem;
             }
         }
+
+        /* ── Reader Mode ──────────────────────────────────────────────────── */
+        #readerModeToggle.reader-active {
+            background: rgba(102,126,234,0.28);
+            border-color: rgba(102,126,234,0.6);
+            color: #c0c0ff;
+        }
+
+        .reader-section {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 1.25rem;
+            margin-top: 1rem;
+        }
+
+        .reader-section-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1rem;
+            padding-bottom: 0.75rem;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .reader-section-title {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--accent-purple);
+        }
+
+        .reader-preview {
+            font-size: 1.1rem;
+            line-height: 2.2;
+            color: var(--text-primary);
+            min-height: 60px;
+        }
+
+        .reader-preview p.rm-para {
+            margin-bottom: 1em;
+        }
+
+        /* EN words are always visually distinct — even before synthesis */
+        .reader-preview .rm-word.lang-en,
+        #readerPlayerContainer .word.lang-en {
+            color: var(--accent-blue);
+        }
+
+        .reader-hint {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+        }
+
+        .reader-stats {
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            display: flex;
+            gap: 0.4rem;
+            flex-wrap: wrap;
+        }
+
+        .reader-stat-badge {
+            background: var(--hover-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 0.15rem 0.45rem;
+        }
+
+        .reader-stat-badge.en {
+            color: var(--accent-blue);
+            border-color: rgba(88,166,255,0.3);
+        }
     </style>
 </head>
 <body>
@@ -1416,10 +1495,15 @@
             <div id="statusMessage" class="status-message"></div>
 
             <!-- Synthesis Button -->
-            <div class="synthesis-section">
+            <div class="synthesis-section" style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
                 <button type="submit" id="synthesisBtn" class="synthesis-btn" aria-label="Start speech synthesis" aria-describedby="statusMessage">
                     <i class="fas fa-play" aria-hidden="true"></i>
                     Synthesize Speech
+                </button>
+                <button type="button" id="readerModeToggle" onclick="app.toggleReaderMode()"
+                        style="display:inline-flex;align-items:center;gap:0.45rem;padding:0.65rem 1.15rem;border-radius:10px;background:rgba(102,126,234,0.12);border:1px solid rgba(102,126,234,0.3);color:#a5a6ff;font-size:0.875rem;font-weight:600;cursor:pointer;font-family:inherit;transition:all 0.2s;"
+                        title="Синтез + синхронная подсветка слов (Режим чтения)">
+                    <i class="fas fa-highlighter"></i> Режим чтения
                 </button>
             </div>
         </form>
@@ -1435,6 +1519,23 @@
                 <span id="audioFileName">filename.mp3</span>
                 <span id="audioFileSize">0 MB</span>
             </div>
+        </div>
+
+        <!-- Reader Mode Panel -->
+        <div id="readerPanel" class="reader-section" style="display:none;">
+            <div class="reader-section-header">
+                <div class="reader-section-title">
+                    <i class="fas fa-highlighter"></i> Режим чтения
+                    <span style="font-size:0.7rem;font-weight:400;color:var(--text-secondary);">
+                        — EN термины синим &nbsp;·&nbsp; кликни слово = перемотка
+                    </span>
+                </div>
+                <div class="reader-stats" id="readerStats"></div>
+            </div>
+            <!-- Preview: language-colored text shown immediately after toggle (before synthesis) -->
+            <div id="readerPreview" class="reader-preview"></div>
+            <!-- Player: replaces preview after synthesis -->
+            <div id="readerPlayerContainer"></div>
         </div>
 
         <!-- User Stats (from DB by session) -->
@@ -1650,6 +1751,7 @@
         ?
     </button>
 
+    <script src="/static/js/highlight-player.js"></script>
     <script src="/static/js/premium-app.js"></script>
 </body>
 </html> 

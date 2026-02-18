@@ -10,6 +10,8 @@ class PremiumTTSApp {
         this.currentController = null;
         this.currentPreviewAudio = null;
         this.currentPreviewBtn = null;
+        this.readerModeActive = false;
+        this.readerPlayer = null;
         
         // Simple analytics
         this.analytics = {
@@ -59,8 +61,20 @@ class PremiumTTSApp {
         // Form submission
         document.getElementById('ttsForm').addEventListener('submit', (e) => this.handleSubmit(e));
         
-        // Text area character counter
-        document.getElementById('text').addEventListener('input', () => this.updateCharCounter());
+        // Text area: character counter + live reader preview refresh
+        document.getElementById('text').addEventListener('input', () => {
+            this.updateCharCounter();
+            if (this.readerModeActive) {
+                const text = document.getElementById('text').value.trim();
+                if (text) {
+                    const { html, wordCount, enTerms } = PremiumTTSApp.textToSmartSpans(text);
+                    document.getElementById('readerPreview').innerHTML = html;
+                    document.getElementById('readerPlayerContainer').innerHTML = '';
+                    if (this.readerPlayer) { this.readerPlayer.destroy(); this.readerPlayer = null; }
+                    this._updateReaderStats(wordCount, enTerms, null);
+                }
+            }
+        });
         
         // File upload
         document.getElementById('uploadBtn').addEventListener('click', () => {
@@ -473,6 +487,39 @@ class PremiumTTSApp {
             
             this.currentController = new AbortController();
             
+            // ── Reader Mode: use /synthesize_v2 to get word timings ────────
+            if (this.readerModeActive) {
+                const r = await fetch('/synthesize_v2', {
+                    method: 'POST',
+                    body: formData,
+                    signal: this.currentController.signal,
+                });
+                if (!r.ok) {
+                    const e = await r.json().catch(() => ({}));
+                    throw new Error(e.detail || `HTTP ${r.status}`);
+                }
+                const data = await r.json();
+                this.setupReaderPlayer(data);
+                this.showStatus(
+                    `✅ Режим чтения: ${data.segments.length} сегментов · ${
+                        data.segments.reduce((a, s) => a + s.text.trim().split(/\s+/).length, 0)
+                    } слов`,
+                    'success'
+                );
+                this.analytics.synthCount++;
+                this.trackEvent('synthesis_reader', {
+                    textLength: text.length,
+                    segments: data.segments.length,
+                });
+                setTimeout(() => {
+                    this.loadFileHistory();
+                    this.loadMyHistory();
+                    this.loadUserStats();
+                }, 1000);
+                return; // reader path handled, skip the binary blob path below
+            }
+            // ───────────────────────────────────────────────────────────────
+
             let response;
             if (isLargeText) {
                 // Use batch processing endpoint for large texts
@@ -484,7 +531,7 @@ class PremiumTTSApp {
                     signal: this.currentController.signal
                 });
             }
-            
+
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
                 throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
@@ -728,6 +775,134 @@ class PremiumTTSApp {
         return chunks.filter(chunk => chunk.trim().length > 0);
     }
     
+    // ── Reader Mode ─────────────────────────────────────────────────────────
+
+    /**
+     * Toggle Reader Mode.
+     * When ON: shows language-colored preview of current textarea text.
+     * On next synthesis, uses /synthesize_v2 and loads HighlightPlayer.
+     */
+    toggleReaderMode() {
+        this.readerModeActive = !this.readerModeActive;
+        const toggle = document.getElementById('readerModeToggle');
+        const panel  = document.getElementById('readerPanel');
+
+        toggle.classList.toggle('reader-active', this.readerModeActive);
+
+        if (this.readerModeActive) {
+            panel.style.display = 'block';
+            const text = document.getElementById('text').value.trim();
+            if (text) {
+                const { html, wordCount, enTerms } = PremiumTTSApp.textToSmartSpans(text);
+                document.getElementById('readerPreview').innerHTML   = html;
+                document.getElementById('readerPlayerContainer').innerHTML = '';
+                this._updateReaderStats(wordCount, enTerms, null);
+            }
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            this.showStatus('Режим чтения включён. Нажмите «Synthesize Speech» — слова будут подсвечены.', 'info');
+        } else {
+            panel.style.display = 'none';
+            if (this.readerPlayer) {
+                this.readerPlayer.destroy();
+                this.readerPlayer = null;
+            }
+        }
+    }
+
+    /**
+     * After /synthesize_v2 returns, replace the preview with HighlightPlayer.
+     */
+    setupReaderPlayer(data) {
+        const container = document.getElementById('readerPlayerContainer');
+        const preview   = document.getElementById('readerPreview');
+
+        // Clear the static preview — player takes over
+        preview.innerHTML = '';
+
+        if (!this.readerPlayer) {
+            this.readerPlayer = new HighlightPlayer(container, { wordLevel: true });
+        }
+        this.readerPlayer.load(data.file_url, data.segments || []);
+        setTimeout(() => this.readerPlayer.play(), 120);
+
+        const wordCount = (data.segments || []).reduce(
+            (a, s) => a + s.text.trim().split(/\s+/).length, 0
+        );
+        const enTerms = (data.segments || [])
+            .filter(s => s.language === 'en-US')
+            .reduce((a, s) => a + s.text.trim().split(/\s+/).length, 0);
+        this._updateReaderStats(wordCount, enTerms, data.processing_time_ms);
+
+        document.getElementById('readerPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    _updateReaderStats(wordCount, enTerms, processingMs) {
+        const el = document.getElementById('readerStats');
+        let html = `<span class="reader-stat-badge">${wordCount} слов</span>`;
+        if (enTerms) {
+            html += `<span class="reader-stat-badge en">🇺🇸 ${enTerms} EN</span>`;
+        }
+        if (processingMs) {
+            html += `<span class="reader-stat-badge">${(processingMs / 1000).toFixed(1)}с</span>`;
+        }
+        el.innerHTML = html;
+    }
+
+    /**
+     * Core function: converts plain text → HTML with <span> per word.
+     *
+     * EN words (majority Latin chars) get class "lang-en" and show in blue color
+     * even BEFORE synthesis — as a visual "bilingual map" of the text.
+     *
+     * Returns { html, wordCount, enTerms }
+     */
+    static textToSmartSpans(text) {
+        const isMostlyLatin = (word) => {
+            const lat = (word.match(/[a-zA-Z]/g) || []).length;
+            const cyr = (word.match(/[а-яёА-ЯЁ]/g) || []).length;
+            return lat > 0 && lat >= cyr;
+        };
+
+        // Strip leading/trailing punctuation to detect language, keep original token
+        const stripPunct = (s) => s.replace(/^[«"'([\-–—]+|[»"'.!?,;:)\]–—]+$/g, '');
+
+        const paragraphs = text.split(/\n\s*\n|\n/).filter(p => p.trim());
+        let wordIdx = 0;
+        let enTerms = 0;
+        let html = '';
+
+        for (const para of paragraphs) {
+            if (!para.trim()) continue;
+            html += '<p class="rm-para">';
+
+            // Split preserving whitespace tokens
+            const tokens = para.trim().split(/(\s+)/);
+            for (const token of tokens) {
+                // Preserve whitespace as-is
+                if (/^\s+$/.test(token) || !token) {
+                    html += token;
+                    continue;
+                }
+
+                const core = stripPunct(token);
+                const langClass = isMostlyLatin(core) ? 'lang-en' : 'lang-ru';
+                if (langClass === 'lang-en') enTerms++;
+
+                const id = `rm-w-${wordIdx}`;
+                // XSS-safe
+                const safe = token.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                html += `<span class="rm-word ${langClass}" id="${id}" data-idx="${wordIdx}">${safe}</span>`;
+                wordIdx++;
+            }
+
+            html += '</p>';
+        }
+
+        return { html, wordCount: wordIdx, enTerms };
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+
     startProcessing() {
         this.isProcessing = true;
         const btn = document.getElementById('synthesisBtn');
