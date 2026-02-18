@@ -2,9 +2,6 @@
 Centralized configuration using Pydantic Settings.
 Reads from .env file and environment variables with validation.
 """
-from pathlib import Path
-from typing import Optional
-
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 

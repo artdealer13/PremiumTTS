@@ -3,6 +3,7 @@ TTS Service — тонкий HTTP-слой.
 Маршруты, парсинг Form, вызов конвейера синтеза, маппинг исключений в HTTP.
 Вся бизнес-логика — в app.synthesis.SynthesisPipeline.
 """
+
 import asyncio
 from contextlib import asynccontextmanager
 import time
@@ -46,9 +47,12 @@ class TTSService:
 
         self.voice_manager = VoiceManager()
         import os
+
         api_key = os.environ.get("YANDEX_API_KEY", "").strip()
         self.yandex_client = (
-            YandexClient(self.config.service_account or {"folder_id": os.environ.get("YANDEX_FOLDER_ID", "")})
+            YandexClient(
+                self.config.service_account or {"folder_id": os.environ.get("YANDEX_FOLDER_ID", "")}
+            )
             if self.config.service_account or api_key
             else NoKeyYandexClient()
         )
@@ -60,7 +64,8 @@ class TTSService:
             voice_manager=self.voice_manager,
             language_detector=self.language_detector,
             audio_dir=self.config.audio_dir,
-            folder_id=(self.config.service_account or {}).get("folder_id", "") or os.environ.get("YANDEX_FOLDER_ID", ""),
+            folder_id=(self.config.service_account or {}).get("folder_id", "")
+            or os.environ.get("YANDEX_FOLDER_ID", ""),
         )
 
         yandex_client = self.yandex_client
@@ -96,7 +101,9 @@ class TTSService:
         @self.app.get("/", response_class=HTMLResponse)
         async def root():
             try:
-                with open(self.config.templates_dir / "premium_index.html", "r", encoding="utf-8") as f:
+                with open(
+                    self.config.templates_dir / "premium_index.html", "r", encoding="utf-8"
+                ) as f:
                     return HTMLResponse(content=f.read())
             except Exception as e:
                 logger.error(f"Error loading template: {e}")
@@ -125,7 +132,9 @@ class TTSService:
 
             voice_ru = voiceRu or voice
             voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
-            logger.info(f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}")
+            logger.info(
+                f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}"
+            )
 
             try:
                 output_path, filename = await self.pipeline.run(
@@ -165,7 +174,11 @@ class TTSService:
                     ),
                 )
 
-                media_type = "audio/mpeg" if format == "mp3" else ("audio/wav" if format == "lpcm" else "audio/ogg")
+                media_type = (
+                    "audio/mpeg"
+                    if format == "mp3"
+                    else ("audio/wav" if format == "lpcm" else "audio/ogg")
+                )
                 resp = FileResponse(path=str(output_path), filename=filename, media_type=media_type)
                 resp.set_cookie("session_id", session_id, max_age=31536000)
                 return resp
@@ -175,6 +188,7 @@ class TTSService:
 
             except TTSAppError as e:
                 processing_time_ms = int((time.time() - start_time) * 1000)
+                user_error_message = getattr(e, "user_message", str(e))
                 await loop.run_in_executor(
                     None,
                     lambda: log_synthesis(
@@ -182,7 +196,7 @@ class TTSService:
                         text_length=len(text),
                         processing_time_ms=processing_time_ms,
                         status="error",
-                        error_message=getattr(e, "user_message", str(e)),
+                        error_message=user_error_message,
                     ),
                 )
                 raise HTTPException(status_code=e.http_status, detail=e.user_message)
@@ -247,9 +261,9 @@ class TTSService:
                     "ru-RU": "Привет! Это образец моего голоса. Как вам звучание?",
                     "en-US": "Hello! This is a sample of my voice. How do you like it?",
                 }
-                
+
                 sample_text = preview_texts.get(language, preview_texts["ru-RU"])
-                
+
                 # Synthesize short sample with proper parameters
                 output_path, _ = await self.pipeline.run(
                     text=sample_text,
@@ -262,20 +276,19 @@ class TTSService:
                     speed="1.0",
                     emotion="neutral",
                 )
-                
+
                 # Return audio file
                 return FileResponse(
                     path=str(output_path),
                     filename=f"preview_{voice_id}.mp3",
                     media_type="audio/mpeg",
-                    headers={"Cache-Control": "public, max-age=3600"}  # Cache for 1 hour
+                    headers={"Cache-Control": "public, max-age=3600"},  # Cache for 1 hour
                 )
-                
+
             except Exception as e:
                 logger.error(f"Voice preview error for {voice_id}: {e}")
                 raise HTTPException(
-                    status_code=500,
-                    detail=f"Failed to generate voice preview: {str(e)}"
+                    status_code=500, detail=f"Failed to generate voice preview: {str(e)}"
                 )
 
         @self.app.get("/files")
@@ -285,11 +298,15 @@ class TTSService:
                 for file_path in self.config.audio_dir.glob("*"):
                     if file_path.suffix.lower() in [".mp3", ".ogg", ".wav"]:
                         stat = file_path.stat()
-                        files.append({
-                            "name": file_path.name,
-                            "size": f"{stat.st_size / 1024 / 1024:.1f} MB",
-                            "time": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
-                        })
+                        files.append(
+                            {
+                                "name": file_path.name,
+                                "size": f"{stat.st_size / 1024 / 1024:.1f} MB",
+                                "time": datetime.fromtimestamp(stat.st_mtime).strftime(
+                                    "%Y-%m-%d %H:%M:%S"
+                                ),
+                            }
+                        )
                 files.sort(key=lambda x: x["time"], reverse=True)
                 return files
             except Exception as e:
@@ -297,7 +314,9 @@ class TTSService:
                 return []
 
         @self.app.delete("/files/cleanup")
-        async def cleanup_files(days: int = Query(7, ge=1, le=365), delete_all: bool = Query(False)):
+        async def cleanup_files(
+            days: int = Query(7, ge=1, le=365), delete_all: bool = Query(False)
+        ):
             try:
                 deleted_count = 0
                 deleted_size = 0
@@ -375,6 +394,7 @@ class TTSService:
 
     def run(self, host: str = "0.0.0.0", port: int = 8084, reload: bool = False):
         import uvicorn
+
         uvicorn.run(self.app, host=host, port=port, reload=reload)
 
 

@@ -1,0 +1,20 @@
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+exclude = [
+  "docs/archive",
+  "__pycache__",
+  "audio_files",
+  "logs",
+]
+
+[tool.ruff.lint]
+select = ["F"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["F401"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"

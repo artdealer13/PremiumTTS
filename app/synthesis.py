@@ -3,6 +3,7 @@
 Валидация → сегменты → синтез → склейка → сохранение.
 Без HTTP, без FastAPI. Типизированные исключения.
 """
+
 import asyncio
 from datetime import datetime
 from pathlib import Path
@@ -61,11 +62,11 @@ class SynthesisPipeline:
         # Sanitize and validate text (includes length check)
         sanitized_text = self.text_sanitizer.sanitize(text, max_length=TEXT_MAX_LENGTH)
         logger.debug(f"Text sanitized: {len(text)} → {len(sanitized_text)} chars")
-        
+
         # Validate format and sample rate
         self.text_sanitizer.validate_format(format, list(VALID_FORMATS))
         self.text_sanitizer.validate_sample_rate(sample_rate, list(VALID_SAMPLE_RATES))
-        
+
         # Validate voice parameters
         if language == "mixed":
             if not voice_ru:
@@ -75,7 +76,7 @@ class SynthesisPipeline:
                 pass  # Will be validated by VoiceManager
         elif not voice:
             raise ValidationError("Voice is required.")
-        
+
         return sanitized_text
 
     def _prepare_segments(
@@ -125,7 +126,9 @@ class SynthesisPipeline:
             tasks = []
             for seg in batch:
                 seg_voice = (
-                    voice_ru if seg["language"] == "ru-RU" else voice_en
+                    voice_ru
+                    if seg["language"] == "ru-RU"
+                    else voice_en
                     if language == "mixed"
                     else voice
                 )
@@ -146,7 +149,9 @@ class SynthesisPipeline:
             for i, res in enumerate(results):
                 if isinstance(res, Exception):
                     msg = str(res)
-                    logger.error(f"Synthesis failed for segment '{batch[i]['text'][:50]}...': {msg}")
+                    logger.error(
+                        f"Synthesis failed for segment '{batch[i]['text'][:50]}...': {msg}"
+                    )
                     errors.append(msg)
                 elif res and len(res) > 0:
                     audio_chunks.append(res)
@@ -184,7 +189,7 @@ class SynthesisPipeline:
         """
         Выполнить синтез. Возвращает (путь_к_файлу, имя_файла).
         Raises: ValidationError, YandexAuthError, YandexAPIError, SynthesisError.
-        
+
         Args:
             text: Text to synthesize
             voice: Primary voice name
@@ -197,8 +202,12 @@ class SynthesisPipeline:
             emotion: Voice emotion ('neutral', 'good', 'evil')
         """
         # Validate and sanitize input
-        sanitized_text = self._validate(text, voice, voice_ru, voice_en, format, sample_rate, language)
-        logger.info(f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}")
+        sanitized_text = self._validate(
+            text, voice, voice_ru, voice_en, format, sample_rate, language
+        )
+        logger.info(
+            f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}"
+        )
 
         if language == "mixed":
             voice_ru = self.voice_manager.get_voice_for_language(voice_ru, "ru-RU")
@@ -206,15 +215,26 @@ class SynthesisPipeline:
             logger.debug(f"Mixed mode: voice_ru={voice_ru}, voice_en={voice_en}")
 
         import os
+
         api_key = os.environ.get("YANDEX_API_KEY", "").strip()
         iam_token = "" if api_key else await self.yandex_client.get_iam_token()
         folder_id = self._folder_id or ""
 
         segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
         logger.debug(f"Prepared {len(segments)} segments for synthesis")
-        
+
         audio_chunks, errors = await self._synthesize_segments(
-            segments, voice, voice_ru, voice_en, format, sample_rate, language, iam_token, folder_id, speed, emotion
+            segments,
+            voice,
+            voice_ru,
+            voice_en,
+            format,
+            sample_rate,
+            language,
+            iam_token,
+            folder_id,
+            speed,
+            emotion,
         )
 
         if not audio_chunks:

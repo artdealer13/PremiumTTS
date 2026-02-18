@@ -51,4 +51,9 @@ pytest-cov==6.0.0  # Code coverage reports
 pytest-mock==3.14.0  # Mocking support for tests
 
 # Development tools (optional but recommended)
+# Code quality
+ruff==0.7.4  # Fast linter/formatter
+pre-commit==4.0.1  # Automatic checks before commit
+
+# Security
 # pip-audit  # For security vulnerability checking
