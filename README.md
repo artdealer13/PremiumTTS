@@ -53,7 +53,64 @@ A premium text-to-speech application for **Russian and English** (one language p
 
 ## 🛠️ Installation
 
-### Ubuntu Linux
+### 🚀 Ubuntu Quick Start (Recommended)
+
+**Для Ubuntu/Linux: до 5 минут, одна команда для постоянной установки**
+
+#### Step 1: На Mac (один раз) — экспортируй конфигурацию
+
+```bash
+cd PremiumTTS
+chmod +x scripts/make_env.sh
+./scripts/make_env.sh
+```
+
+Скрипт создаст `.env` файл из `yandex_api_env.sh`. Скопируй его на Ubuntu:
+
+```bash
+# Вариант A: через SCP (если есть SSH)
+scp .env username@ubuntu-ip:~/PremiumTTS/.env
+
+# Вариант B: через USB, облако, Telegram — файл маленький (~1KB)
+```
+
+#### Step 2: На Ubuntu (один раз) — настройка
+
+```bash
+# Скопируй проект (если еще нет)
+git clone <твой-репо> PremiumTTS
+cd PremiumTTS
+
+# Прекопируй .env (если через SCP не получилось — вручную добавь файл)
+# или отредактируй существующий файл
+
+# Полная автоматизированная установка
+chmod +x scripts/setup_ubuntu.sh
+./scripts/setup_ubuntu.sh
+```
+
+**Что `setup_ubuntu.sh` делает автоматически:**
+- ✅ Устанавливает системные пакеты (Python 3, ffmpeg, build-essential)
+- ✅ Создаёт virtual environment
+- ✅ Устанавливает все Python зависимости
+- ✅ Настраивает `.env` (с умной миграцией из старых форматов)
+- ✅ Инициализирует БД
+- ✅ Проверяет конфигурацию Yandex
+
+#### Step 3: Каждый следующий раз — быстрый старт
+
+```bash
+cd PremiumTTS
+./start_premium.sh
+```
+
+**Время запуска:** 1-2 сек (вместо 30-60 сек на старой версии), потому что `pip install` не повторяется, если `requirements.txt` не изменился.
+
+📱 Браузер: **http://127.0.0.1:8084**
+
+---
+
+### Ubuntu Linux (Alternative: Manual)
 
 См. **[UBUNTU_SETUP.md](UBUNTU_SETUP.md)** — пошаговая инструкция: системные пакеты, ключ, запуск.
 

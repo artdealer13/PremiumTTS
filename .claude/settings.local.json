@@ -5,7 +5,9 @@
       "Bash(pip show:*)",
       "Bash(source:*)",
       "Bash(pip install:*)",
-      "Bash(python3:*)"
+      "Bash(python3:*)",
+      "Bash(chmod:*)",
+      "Bash(bash -n /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/scripts/setup_ubuntu.sh)"
     ]
   }
 }

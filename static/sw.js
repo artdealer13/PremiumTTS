@@ -1,14 +1,15 @@
-const APP_CACHE = 'magnolia-app-v1';
-const AUDIO_CACHE = 'magnolia-audio-v1';
-const RUNTIME_CACHE = 'magnolia-runtime-v1';
+const APP_CACHE = 'magnolia-app-v2';
+const AUDIO_CACHE = 'magnolia-audio-v2';
+const RUNTIME_CACHE = 'magnolia-runtime-v2';
 
 const APP_SHELL = [
   '/',
   '/offline.html',
   '/manifest.webmanifest',
-  '/static/js/premium-app.js',
-  '/static/js/highlight-player.js',
-  '/static/css/highlight-player.css'
+  '/static/js/premium-app.js?v=20260219-polish1',
+  '/static/js/highlight-player.js?v=20260219-polish1',
+  '/static/css/highlight-player.css?v=20260219-polish1',
+  '/static/css/premium-main.css?v=20260219-polish1'
 ];
 
 self.addEventListener('install', (event) => {

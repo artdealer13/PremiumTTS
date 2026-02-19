@@ -177,7 +177,14 @@ class TTSService:
                 with open(
                     self.config.templates_dir / "premium_index.html", "r", encoding="utf-8"
                 ) as f:
-                    return HTMLResponse(content=f.read())
+                    return HTMLResponse(
+                        content=f.read(),
+                        headers={
+                            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                            "Pragma": "no-cache",
+                            "Expires": "0",
+                        },
+                    )
             except (FileNotFoundError, OSError) as e:
                 logger.error(f"Error loading template: {e}")
                 raise HTTPException(status_code=500, detail="Error loading interface")
@@ -187,7 +194,11 @@ class TTSService:
             manifest_path = self.config.static_dir / "manifest.webmanifest"
             if not manifest_path.exists():
                 raise HTTPException(status_code=404, detail="Manifest not found")
-            return FileResponse(path=str(manifest_path), media_type="application/manifest+json")
+            return FileResponse(
+                path=str(manifest_path),
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-cache"},
+            )
 
         @self.app.get("/sw.js")
         async def service_worker():
