@@ -22,6 +22,7 @@ const CONFIG = {
     
     // Timeouts
     STATUS_AUTO_HIDE_MS: 5000,
+    TOAST_AUTO_HIDE_MS: 4200,
     OUTPUT_TYPE_PREVIEW_MS: 3000,
     PREVIEW_ERROR_RESET_MS: 2000,
     HISTORY_RELOAD_DELAY_MS: 1000,
@@ -97,6 +98,7 @@ const DOM = {
     
     // Status messages
     statusMessage: () => document.getElementById('statusMessage'),
+    toastContainer: () => document.getElementById('toastContainer'),
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -504,6 +506,14 @@ class PremiumTTSApp {
         DOM.outputTypeRadios().forEach(radio => {
             radio.addEventListener('change', () => this.updateOutputTypePreview());
         });
+
+        // Global ripple feedback for interactive elements
+        document.addEventListener('click', (event) => {
+            const target = event.target.closest('.synthesis-btn, .action-btn, .voice-card, #readerModeToggle, .language-option');
+            if (target) {
+                Utils.createRipple(event, target);
+            }
+        });
     }
     
     // ═══════════════════════════════════════════════════════════════════════
@@ -527,6 +537,8 @@ class PremiumTTSApp {
         container.innerHTML = voices
             .map(voice => Templates.voiceCard(voice, clickHandler, gradient, language))
             .join('');
+
+        Utils.addSlideIn(container);
     }
     
     /**
@@ -654,13 +666,15 @@ class PremiumTTSApp {
         const dualSection = DOM.dualVoiceSection();
         
         if (this.state.mixedLanguageMode) {
-            if (singleSection) singleSection.style.display = 'none';
-            if (dualSection) dualSection.style.display = 'block';
+            singleSection?.classList.add('hidden');
+            dualSection?.classList.remove('hidden');
+            dualSection?.classList.add('animate-slide-in');
             this.updateDualVoiceGrids();
             this.showStatus('🇷🇺🇺🇸 Mixed language: выберите голос для русского и для английского — нативные акценты.', 'success');
         } else {
-            if (singleSection) singleSection.style.display = 'block';
-            if (dualSection) dualSection.style.display = 'none';
+            singleSection?.classList.remove('hidden');
+            singleSection?.classList.add('animate-slide-in');
+            dualSection?.classList.add('hidden');
             this.updateVoiceGrid();
             this.showStatus('Single language mode enabled', 'info');
         }
@@ -786,13 +800,6 @@ class PremiumTTSApp {
         } else if (outputType === 'combined') {
             this.showStatus(`🎵 Combined mode: Will create 1 unified audio file`, 'info');
         }
-        
-        setTimeout(() => {
-            const statusMessage = DOM.statusMessage();
-            if (statusMessage && statusMessage.textContent.includes('mode:')) {
-                statusMessage.style.display = 'none';
-            }
-        }, CONFIG.OUTPUT_TYPE_PREVIEW_MS);
     }
     
     // ═══════════════════════════════════════════════════════════════════════
@@ -1364,7 +1371,8 @@ class PremiumTTSApp {
             estimatedTimeEl.textContent = estimatedMinutes > 1 ? `~${estimatedMinutes} min` : '~1 min';
         }
         
-        progressSection.style.display = 'block';
+        progressSection.classList.remove('hidden');
+        progressSection.classList.add('animate-slide-in');
         progressSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     
@@ -1373,7 +1381,7 @@ class PremiumTTSApp {
      */
     hideProgressSection() {
         const progressSection = DOM.progressSection();
-        if (progressSection) progressSection.style.display = 'none';
+        if (progressSection) progressSection.classList.add('hidden');
     }
     
     /**
@@ -1568,7 +1576,8 @@ class PremiumTTSApp {
         
         audioPlayer.src = `/audio/${filename}`;
         audioPlayer.load();
-        audioSection.style.display = 'block';
+        audioSection.classList.remove('hidden');
+        audioSection.classList.add('block', 'animate-slide-in');
         audioSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         
         const fileNameSpan = DOM.audioFileName();
@@ -1593,11 +1602,8 @@ class PremiumTTSApp {
         btn.disabled = true;
         btn.classList.add('processing');
         btn.innerHTML = `
-            <div class="loading-dots">
-                <div class="loading-dot"></div>
-                <div class="loading-dot"></div>
-                <div class="loading-dot"></div>
-            </div>
+            <span class="skeleton skeleton-line sm" style="width:22px;height:22px;border-radius:999px;"></span>
+            <span class="skeleton skeleton-line md" style="width:120px;height:12px;"></span>
             Processing...
         `;
         
@@ -1621,6 +1627,38 @@ class PremiumTTSApp {
         `;
         this.resources.currentController = null;
     }
+
+    /**
+     * Render skeleton placeholders
+     * @param {HTMLElement|null} container - Target container
+     * @param {'list'|'stats'} variant - Skeleton variant
+     * @param {number} count - Number of placeholder rows
+     */
+    showSkeleton(container, variant = 'list', count = 3) {
+        if (!container) return;
+        if (variant === 'stats') {
+            container.innerHTML = `
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0.75rem;">
+                    ${Array.from({ length: count }, () => `
+                        <div class="skeleton-card">
+                            <div class="skeleton skeleton-line sm"></div>
+                            <div class="skeleton skeleton-line md"></div>
+                            <div class="skeleton skeleton-line sm"></div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = Array.from({ length: count }, () => `
+            <div class="skeleton-card" style="margin-bottom:0.65rem;">
+                <div class="skeleton skeleton-line lg"></div>
+                <div class="skeleton skeleton-line md"></div>
+                <div class="skeleton skeleton-line sm"></div>
+            </div>
+        `).join('');
+    }
     
     /**
      * Show status message
@@ -1629,16 +1667,43 @@ class PremiumTTSApp {
      */
     showStatus(message, type) {
         const statusEl = DOM.statusMessage();
-        if (!statusEl) return;
-        
-        statusEl.className = `status-message status-${type}`;
-        statusEl.innerHTML = message;
-        statusEl.style.display = 'block';
-        
-        if (type === 'success' || type === 'info') {
-            setTimeout(() => {
-                statusEl.style.display = 'none';
-            }, CONFIG.STATUS_AUTO_HIDE_MS);
+        const toastContainer = DOM.toastContainer();
+
+        if (statusEl) {
+            statusEl.className = `status-message status-${type}`;
+            statusEl.innerHTML = message;
+            statusEl.style.display = 'none';
+        }
+
+        if (!toastContainer) return;
+
+        const iconMap = {
+            success: 'fa-circle-check',
+            error: 'fa-circle-xmark',
+            warning: 'fa-triangle-exclamation',
+            info: 'fa-circle-info',
+        };
+
+        const toast = document.createElement('div');
+        toast.className = `toast ${type}`;
+        toast.innerHTML = `
+            <i class="fas ${iconMap[type] || iconMap.info} toast-icon"></i>
+            <div class="toast-content">${message}</div>
+        `;
+        toastContainer.appendChild(toast);
+
+        const cleanup = () => {
+            toast.classList.add('hide');
+            setTimeout(() => toast.remove(), 220);
+        };
+
+        const timeout = (type === 'error' || type === 'warning')
+            ? CONFIG.STATUS_AUTO_HIDE_MS + 1200
+            : CONFIG.TOAST_AUTO_HIDE_MS;
+        setTimeout(cleanup, timeout);
+
+        while (toastContainer.children.length > 4) {
+            toastContainer.firstElementChild?.remove();
         }
     }
     
@@ -1650,11 +1715,13 @@ class PremiumTTSApp {
      * Load file history
      */
     async loadFileHistory() {
+        const filesList = DOM.filesList();
+        this.showSkeleton(filesList, 'list', 3);
+
         try {
             const response = await fetch('/files');
             const files = await response.json();
-            
-            const filesList = DOM.filesList();
+
             if (!filesList) return;
             
             if (files.length === 0) {
@@ -1691,11 +1758,13 @@ class PremiumTTSApp {
      * Load user history from database
      */
     async loadMyHistory() {
+        const el = DOM.myHistoryList();
+        this.showSkeleton(el, 'list', 2);
+
         try {
             const response = await fetch('/api/history', { credentials: 'include' });
             const data = await response.json();
             const files = data.files || [];
-            const el = DOM.myHistoryList();
             
             if (!el) return;
             
@@ -1722,11 +1791,13 @@ class PremiumTTSApp {
      * Load user statistics
      */
     async loadUserStats() {
+        const el = DOM.userStats();
+        this.showSkeleton(el, 'stats', 5);
+
         try {
             const response = await fetch('/api/stats', { credentials: 'include' });
             const data = await response.json();
             const stats = data.stats || {};
-            const el = DOM.userStats();
             
             if (!el) return;
             
