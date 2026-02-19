@@ -6,7 +6,10 @@ APP_DIR="$HOME/Applications/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-PROJECT_DIR="$(pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+cd "$PROJECT_DIR"
 
 echo "🎙️ Создание macOS приложения MAgNOlia TTS"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -26,7 +29,7 @@ mkdir -p "$RESOURCES_DIR"
 # Create icon if not exists
 if [ ! -f "AppIcon.icns" ]; then
     echo "🎨 Создание иконки..."
-    ./create_icon.sh
+    "$SCRIPT_DIR/create_icon.sh"
 fi
 
 # Copy icon to Resources
@@ -43,6 +46,9 @@ cat > "$MACOS_DIR/MAgNOliaTTS" << EOF
 # Путь к проекту
 PROJECT_DIR="$PROJECT_DIR"
 
+# В Finder PATH обычно урезан, поэтому добавляем стандартные пути
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:\$PATH"
+
 # Переходим в директорию проекта
 cd "\$PROJECT_DIR" || exit 1
 
@@ -53,8 +59,25 @@ elif [ -d "venv" ]; then
     source venv/bin/activate
 fi
 
-# Запускаем приложение
-./start_premium.sh
+# Каталог и файл логов
+LOG_DIR="\$PROJECT_DIR/logs"
+LOG_FILE="\$LOG_DIR/macos_app.log"
+mkdir -p "\$LOG_DIR"
+
+# Если уже запущено — просто открыть браузер
+if lsof -i :8084 >/dev/null 2>&1; then
+    open "http://127.0.0.1:8084" >/dev/null 2>&1 || true
+    exit 0
+fi
+
+# Запуск в фоне с логированием
+nohup "\$PROJECT_DIR/start_premium.sh" >> "\$LOG_FILE" 2>&1 &
+
+# Небольшая пауза и открытие браузера
+sleep 2
+open "http://127.0.0.1:8084" >/dev/null 2>&1 || true
+
+exit 0
 
 EOF
 
