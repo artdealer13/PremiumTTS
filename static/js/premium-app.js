@@ -289,9 +289,9 @@ const Templates = {
      */
     emptyState(icon, message) {
         return `
-            <div style="text-align: center; color: var(--text-secondary); padding: 2rem;">
-                <i class="fas ${icon}" style="font-size: 2rem; margin-bottom: 1rem; opacity: 0.5;"></i>
-                <p>${Utils.escapeHtml(message)}</p>
+            <div class="flex flex-col items-center gap-3 py-8 text-slate-400">
+                <i class="fas ${icon} text-3xl opacity-40"></i>
+                <p class="text-sm m-0">${Utils.escapeHtml(message)}</p>
             </div>
         `;
     },
@@ -319,8 +319,8 @@ const Templates = {
      */
     fileHistoryItem(file) {
         const safeName = Utils.escapeHtml(file.filename || '');
-        const safePreview = file.text_preview 
-            ? `<div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.3rem; font-style:italic;">"${Utils.escapeHtml((file.text_preview + '').substring(0, 55))}…"</div>`
+        const safePreview = file.text_preview
+            ? `<div class="text-[0.78rem] text-slate-400 mt-1 italic">"${Utils.escapeHtml((file.text_preview + '').substring(0, 55))}…"</div>`
             : '';
         
         return `
@@ -1750,7 +1750,7 @@ class PremiumTTSApp {
         if (!container) return;
         if (variant === 'stats') {
             container.innerHTML = `
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0.75rem;">
+                <div class="stats-grid">
                     ${Array.from({ length: count }, () => `
                         <div class="skeleton-card">
                             <div class="skeleton skeleton-line sm"></div>
@@ -1924,7 +1924,7 @@ class PremiumTTSApp {
             const chars = stats.total_characters || 0;
             
             el.innerHTML = `
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0.75rem;">
+                <div class="stats-grid">
                     ${Templates.statCard('fa-wave-square', total, 'Синтезов')}
                     ${Templates.statCard('fa-check-circle', ok, 'Успешно', ok > 0 ? 'var(--success)' : '')}
                     ${Templates.statCard('fa-times-circle', fail, 'Ошибок', fail > 0 ? 'var(--danger)' : '')}
