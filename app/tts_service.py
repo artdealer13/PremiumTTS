@@ -446,6 +446,7 @@ class TTSService:
                     "file_url": f"/audio/{filename}",
                     "file_name": filename,
                     "segments": timed_segments,
+                    "alignment_map": self.pipeline._compute_word_alignment(timed_segments),
                     "processing_time_ms": processing_time_ms,
                 }
                 resp = JSONResponse(content=response)

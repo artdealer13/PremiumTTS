@@ -31,6 +31,7 @@ const CONFIG = {
     // Debounce delays
     CHAR_COUNTER_DEBOUNCE_MS: 150,
     READER_PREVIEW_DEBOUNCE_MS: 300,
+    TERM_LAYER_DEBOUNCE_MS: 200,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -42,6 +43,7 @@ const DOM = {
     textArea: () => document.getElementById('text'),
     textFile: () => document.getElementById('textFile'),
     uploadBtn: () => document.getElementById('uploadBtn'),
+    processTextBtn: () => document.getElementById('processTextBtn'),
     synthesisBtn: () => document.getElementById('synthesisBtn'),
     ttsForm: () => document.getElementById('ttsForm'),
     
@@ -96,6 +98,10 @@ const DOM = {
     myHistoryList: () => document.getElementById('myHistoryList'),
     userStats: () => document.getElementById('userStats'),
     
+    // Term layer
+    termLayerToggle: () => document.getElementById('termLayerToggle'),
+    termLayerPreview: () => document.getElementById('termLayerPreview'),
+
     // Status messages
     statusMessage: () => document.getElementById('statusMessage'),
     toastContainer: () => document.getElementById('toastContainer'),
@@ -224,6 +230,8 @@ const Utils = {
      */
     addBounce(element) {
         if (!element) return;
+        element.classList.remove('animate-bounce-subtle');
+        void element.offsetWidth;
         element.classList.add('animate-bounce-subtle');
         setTimeout(() => element.classList.remove('animate-bounce-subtle'), 500);
     },
@@ -234,6 +242,8 @@ const Utils = {
      */
     addSlideIn(element) {
         if (!element) return;
+        element.classList.remove('animate-slide-in');
+        void element.offsetWidth;
         element.classList.add('animate-slide-in');
     },
 };
@@ -254,6 +264,9 @@ const Templates = {
     voiceCard(voice, clickHandler, gradient, language) {
         const genderIcon = voice.gender === 'female' ? '♀' : '♂';
         const genderClass = voice.gender === 'male' ? 'male' : '';
+        const categoryLabel = voice.category && voice.category.toLowerCase() !== 'standard'
+            ? ` ${voice.category}`
+            : '';
         const safeId = Utils.escapeHtml(voice.id);
         const safeName = Utils.escapeHtml(voice.name);
         const safeDesc = Utils.escapeHtml(voice.description);
@@ -262,7 +275,7 @@ const Templates = {
             <div class="voice-card" data-voice="${safeId}" onclick="app.${clickHandler}('${safeId}')">
                 <div class="voice-avatar" style="background: ${gradient};">${voice.emoji}</div>
                 <div class="voice-name">${safeName}</div>
-                <span class="voice-badge ${genderClass}">${genderIcon} ${voice.category}</span>
+                <span class="voice-badge ${genderClass}">${genderIcon}${categoryLabel}</span>
                 <div class="voice-desc">${safeDesc}</div>
                 <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${safeId}', '${language}');" title="Прослушать">
                     <i class="fas fa-play"></i>
@@ -379,6 +392,7 @@ class PremiumTTSApp {
             mixedLanguageMode: false,
             isProcessing: false,
             readerModeActive: false,
+            termLayerActive: false,
         };
         
         // Runtime resources (need cleanup)
@@ -424,7 +438,12 @@ class PremiumTTSApp {
             () => this.updateReaderPreview(),
             CONFIG.READER_PREVIEW_DEBOUNCE_MS
         );
-        
+
+        this.debouncedUpdateTermLayer = Utils.debounce(
+            () => this.updateTermLayer(),
+            CONFIG.TERM_LAYER_DEBOUNCE_MS
+        );
+
         this.init();
     }
     
@@ -486,6 +505,7 @@ class PremiumTTSApp {
         
         // Reader mode toggle
         DOM.readerModeToggle()?.addEventListener('click', () => this.toggleReaderMode());
+        DOM.processTextBtn()?.addEventListener('click', () => this.processPlainTextToReader());
         
         // Form submission
         DOM.ttsForm()?.addEventListener('submit', (e) => this.handleSubmit(e));
@@ -496,7 +516,14 @@ class PremiumTTSApp {
             if (this.state.readerModeActive) {
                 this.debouncedUpdateReaderPreview();
             }
+            if (this.state.termLayerActive) {
+                this.debouncedUpdateTermLayer();
+            }
         });
+
+        // Term layer toggle
+        DOM.termLayerToggle()?.setAttribute('aria-pressed', 'false');
+        DOM.termLayerToggle()?.addEventListener('click', () => this.toggleTermLayer());
         
         // File upload
         DOM.uploadBtn()?.addEventListener('click', () => DOM.textFile()?.click());
@@ -714,6 +741,41 @@ class PremiumTTSApp {
             }
         }
     }
+
+    /**
+     * Plain text workflow: build reader HTML without synthesis.
+     */
+    processPlainTextToReader() {
+        const text = DOM.textArea()?.value.trim() || '';
+        const panel = DOM.readerPanel();
+
+        if (!text) {
+            this.showStatus('Сначала вставьте текст в поле ввода.', 'warning');
+            return;
+        }
+
+        if (!this.state.readerModeActive) {
+            this.state.readerModeActive = true;
+            const toggle = DOM.readerModeToggle();
+            toggle?.classList.add('reader-active', 'ring-2', 'ring-indigo-400', 'bg-indigo-500/30');
+        }
+
+        panel?.classList.remove('hidden');
+        panel?.classList.add('block');
+        Utils.addSlideIn(panel);
+
+        this.updateReaderPreview();
+        this.trackEvent('reader_plain_text_render', {
+            textLength: text.length,
+            languageMixed: Utils.detectLanguageMix(text),
+        });
+
+        setTimeout(() => {
+            panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 80);
+
+        this.showStatus('✅ Текст обработан: HTML-подсветка построена без синтеза аудио.', 'success');
+    }
     
     // Will continue with remaining methods...
     // This is part 1 of the refactored file
@@ -785,6 +847,52 @@ class PremiumTTSApp {
     }
     
     /**
+     * Toggle term layer visibility
+     */
+    toggleTermLayer() {
+        this.state.termLayerActive = !this.state.termLayerActive;
+        const toggle = DOM.termLayerToggle();
+        const preview = DOM.termLayerPreview();
+
+        toggle?.classList.toggle('term-layer-active', this.state.termLayerActive);
+        toggle?.setAttribute('aria-pressed', this.state.termLayerActive ? 'true' : 'false');
+
+        if (this.state.termLayerActive) {
+            preview?.classList.remove('hidden');
+            Utils.addSlideIn(preview);
+            this.updateTermLayer();
+        } else {
+            preview?.classList.add('hidden');
+        }
+    }
+
+    /**
+     * Render term layer: highlight Latin (EN) words in the input text
+     */
+    updateTermLayer() {
+        const preview = DOM.termLayerPreview();
+        if (!preview || !this.state.termLayerActive) return;
+
+        const text = DOM.textArea()?.value || '';
+        if (!text.trim()) {
+            preview.innerHTML = '<span class="term-layer-empty">Введите текст выше — EN-слова подсветятся автоматически...</span>';
+            return;
+        }
+
+        // Escape HTML, then wrap Latin sequences in highlight spans
+        const escaped = text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+
+        const html = escaped
+            .replace(/[A-Za-z][A-Za-z'\-]*/g, '<span class="term-en">$&</span>')
+            .replace(/\n/g, '<br>');
+
+        preview.innerHTML = html;
+    }
+
+    /**
      * Update output type preview
      */
     updateOutputTypePreview() {
@@ -844,6 +952,13 @@ class PremiumTTSApp {
             }
             
             this.updateCharCounter();
+
+            if (this.state.readerModeActive) {
+                this.updateReaderPreview();
+            }
+            if (this.state.termLayerActive) {
+                this.updateTermLayer();
+            }
             
             // Auto-detect mixed language
             if (Utils.detectLanguageMix(text) && !this.state.mixedLanguageMode) {
@@ -1430,7 +1545,7 @@ class PremiumTTSApp {
             this.resources.readerPlayer = new HighlightPlayer(container, { wordLevel: true });
         }
         
-        this.resources.readerPlayer.load(data.file_url, data.segments || []);
+        this.resources.readerPlayer.load(data.file_url, data.segments || [], data.alignment_map || null);
         setTimeout(() => this.resources.readerPlayer.play(), CONFIG.PLAYER_AUTOPLAY_DELAY_MS);
         
         const wordCount = (data.segments || []).reduce(
@@ -1686,6 +1801,7 @@ class PremiumTTSApp {
 
         const toast = document.createElement('div');
         toast.className = `toast ${type}`;
+        toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
         toast.innerHTML = `
             <i class="fas ${iconMap[type] || iconMap.info} toast-icon"></i>
             <div class="toast-content">${message}</div>
@@ -1751,6 +1867,9 @@ class PremiumTTSApp {
             
         } catch (error) {
             console.error('Error loading file history:', error);
+            if (filesList) {
+                filesList.innerHTML = Templates.emptyState('fa-triangle-exclamation', 'Не удалось загрузить список файлов');
+            }
         }
     }
     
@@ -2018,6 +2137,13 @@ window.addEventListener('beforeunload', (e) => {
  */
 document.addEventListener('keydown', (e) => {
     if (!window.app) return;
+
+    // Ctrl/Cmd + Shift + Enter to build reader HTML without synthesis
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Enter') {
+        e.preventDefault();
+        window.app.processPlainTextToReader();
+        return;
+    }
     
     // Ctrl/Cmd + Enter to synthesize
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {

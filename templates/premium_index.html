@@ -118,6 +118,16 @@
                     </div>
                 </div>
                 
+                <!-- Term Layer -->
+                <div class="term-layer-bar">
+                    <button type="button" id="termLayerToggle" class="term-layer-btn" title="Подсветить английские слова в тексте">
+                        <i class="fas fa-highlighter"></i>
+                        Слой терминов
+                    </button>
+                    <span class="term-layer-hint">EN-слова в тексте</span>
+                </div>
+                <div id="termLayerPreview" class="term-layer-preview hidden"></div>
+
                 <!-- Progress Section for Large Texts -->
                 <div id="progressSection" class="progress-section hidden">
                     <div class="progress-title">
@@ -290,13 +300,18 @@
             <div id="statusMessage" class="status-message"></div>
 
             <!-- Synthesis Button -->
-            <div class="synthesis-section flex gap-3 items-center flex-wrap">
+            <div class="synthesis-section flex gap-3 items-center flex-wrap justify-center">
                 <button type="submit" id="synthesisBtn" 
                         class="synthesis-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 font-semibold shadow-lg shadow-indigo-500/50 hover:shadow-indigo-500/70 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200" 
                         aria-label="Start speech synthesis" 
                         aria-describedby="statusMessage">
                     <i class="fas fa-play" aria-hidden="true"></i>
                     Synthesize Speech
+                </button>
+                <button type="button" id="processTextBtn"
+                        class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-sky-400/40 bg-sky-500/15 text-sky-200 text-sm font-semibold hover:bg-sky-500/25 hover:border-sky-400/60 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
+                        title="Вставить plain text и построить HTML-подсветку без синтеза">
+                    <i class="fas fa-wand-magic-sparkles"></i> Обработать текст
                 </button>
                 <button type="button" id="readerModeToggle" 
                         class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-indigo-400/30 bg-indigo-500/15 text-indigo-200 text-sm font-semibold hover:bg-indigo-500/25 hover:border-indigo-400/50 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
@@ -335,6 +350,7 @@
                 </div>
                 <div class="reader-stats" id="readerStats"></div>
             </div>
+            <div class="text-[0.78rem] text-slate-400 mb-3">Plain Text workflow: вставь текст → нажми «Обработать текст» → изучай подсветку; синтез нужен только для аудио.</div>
             <!-- Preview: language-colored text shown immediately after toggle (before synthesis) -->
             <div id="readerPreview" class="reader-preview"></div>
             <!-- Player: replaces preview after synthesis -->

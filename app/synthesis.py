@@ -27,6 +27,9 @@ from .text_processor import split_text
 from .text_sanitizer import TextSanitizer
 from .settings import settings
 
+# EN segments in mixed mode are synthesized slightly slower for clarity.
+_ADAPTIVE_SPEED_EN_FACTOR = 0.85
+
 
 class SynthesisPipeline:
     """
@@ -142,6 +145,9 @@ class SynthesisPipeline:
             "voice": self._normalize_for_hash(voice),
             "voice_ru": self._normalize_for_hash(voice_ru),
             "voice_en": self._normalize_for_hash(voice_en),
+            # Mixed mode uses per-segment adaptive speeds — include in hash so
+            # caches built before adaptive pacing are not reused.
+            "adaptive_pacing": language == "mixed",
         }
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -149,6 +155,32 @@ class SynthesisPipeline:
     @staticmethod
     def _timings_path_for_audio(audio_path: Path) -> Path:
         return audio_path.with_suffix(audio_path.suffix + ".segments.json")
+
+    @staticmethod
+    def _compute_word_alignment(
+        timed_segments: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """
+        Proportional interpolation: split each segment's time window across its
+        words, weighted by character count so longer words get more time.
+
+        Returns flat list: [{word, start_ms, end_ms, lang}]
+        """
+        result: List[Dict[str, Any]] = []
+        for seg in timed_segments:
+            words = seg["text"].split()
+            if not words:
+                continue
+            duration = max(seg["end_ms"] - seg["start_ms"], 1)
+            lang = seg["language"]
+            char_counts = [max(len(w), 1) for w in words]
+            total_chars = sum(char_counts)
+            t = seg["start_ms"]
+            for word, chars in zip(words, char_counts):
+                word_ms = round(duration * chars / total_chars)
+                result.append({"word": word, "start_ms": t, "end_ms": t + word_ms, "lang": lang})
+                t += word_ms
+        return result
 
     def _load_cached_timed_segments(self, audio_path: Path) -> List[Dict[str, Any]]:
         timings_path = self._timings_path_for_audio(audio_path)
@@ -290,6 +322,12 @@ class SynthesisPipeline:
                     if language == "mixed"
                     else voice
                 )
+                # Adaptive pacing: EN segments in mixed mode synthesized at 0.85×
+                # the user-chosen speed so academic terms are clearer.
+                if language == "mixed" and seg["language"] == "en-US":
+                    seg_speed = str(round(float(speed) * _ADAPTIVE_SPEED_EN_FACTOR, 2))
+                else:
+                    seg_speed = speed
                 tasks.append(
                     self.yandex_client.synthesize_with_retry(
                         seg["text"],
@@ -299,7 +337,7 @@ class SynthesisPipeline:
                         sample_rate,
                         folder_id,
                         iam_token,
-                        speed,
+                        seg_speed,
                         emotion,
                     )
                 )

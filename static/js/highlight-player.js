@@ -56,11 +56,19 @@ class HighlightPlayer {
     }
 
     // ── Public API ───────────────────────────────────────────────────────────
-    load(audioUrl, segments) {
+
+    /**
+     * @param {string} audioUrl
+     * @param {Array}  segments      - [{text, language, start_ms, end_ms}]
+     * @param {Array}  [wordAlignment] - optional pre-computed [{word, start_ms, end_ms, lang}]
+     *                                  from the backend; more accurate than client-side interpolation.
+     */
+    load(audioUrl, segments, wordAlignment = null) {
         this._teardownAudio();
 
         this.audio = new Audio(audioUrl);
         this.segments = segments || [];
+        this._wordAlignment = wordAlignment || null;   // pre-computed backend timings
         this.activeEl = null;
         this.currentSegmentIndex = -1;
 
@@ -95,12 +103,19 @@ class HighlightPlayer {
 
     // ── Text rendering ───────────────────────────────────────────────────────
     _renderText() {
-        if (!this.segments.length) {
+        const hasData = this.segments.length || this._wordAlignment?.length;
+        if (!hasData) {
             this._textDisplay.innerHTML =
                 '<p class="no-segments">Нет данных для подсветки</p>';
             return;
         }
-        this.wordLevel ? this._renderWords() : this._renderSegmentBlocks();
+        if (this.wordLevel && this._wordAlignment?.length) {
+            this._renderWordsFromAlignment(this._wordAlignment);
+        } else if (this.wordLevel) {
+            this._renderWords();          // fallback: client-side equal distribution
+        } else {
+            this._renderSegmentBlocks();
+        }
     }
 
     /**
@@ -144,6 +159,37 @@ class HighlightPlayer {
         this._textDisplay.innerHTML = html.trim();
 
         // Click-to-seek on each word
+        this._textDisplay.querySelectorAll('.word').forEach(el => {
+            el.addEventListener('click', () => {
+                if (this.audio) {
+                    this.audio.currentTime = parseFloat(el.dataset.start) / 1000;
+                    if (this.audio.paused) this.audio.play();
+                }
+            });
+        });
+    }
+
+    /**
+     * Render from backend-computed alignment_map.
+     * Uses character-weighted timing — more accurate than equal distribution.
+     * @param {Array} wordAlignment - [{word, start_ms, end_ms, lang}]
+     */
+    _renderWordsFromAlignment(wordAlignment) {
+        this.wordData = [];
+        let html = '';
+
+        for (let i = 0; i < wordAlignment.length; i++) {
+            const w = wordAlignment[i];
+            const id = `hp-w-${i}`;
+            const langClass = w.lang === 'en-US' ? 'lang-en' : 'lang-ru';
+            html += `<span class="word ${langClass}" id="${id}" `
+                  + `data-start="${w.start_ms}" data-end="${w.end_ms}">`
+                  + _escHtml(w.word) + `</span> `;
+            this.wordData.push({ id, start_ms: w.start_ms, end_ms: w.end_ms });
+        }
+
+        this._textDisplay.innerHTML = html.trim();
+
         this._textDisplay.querySelectorAll('.word').forEach(el => {
             el.addEventListener('click', () => {
                 if (this.audio) {

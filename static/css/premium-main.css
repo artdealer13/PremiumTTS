@@ -882,6 +882,7 @@
         .toast .toast-content {
             font-size: 0.9rem;
             line-height: 1.45;
+            word-break: break-word;
         }
 
         @keyframes toast-in {
@@ -906,9 +907,13 @@
             content: '';
             position: absolute;
             inset: 0;
-            transform: translateX(-100%);
             background: linear-gradient(90deg, transparent, rgba(255,255,255,0.14), transparent);
-            animation: shimmer 1.2s infinite;
+            animation: skeleton-shimmer 1.2s infinite;
+        }
+
+        @keyframes skeleton-shimmer {
+            0%   { transform: translateX(-100%); }
+            100% { transform: translateX(100%); }
         }
 
         .skeleton-card {
@@ -1305,6 +1310,95 @@
             .accordion-header {
                 padding: 1rem;
             }
+
+            .toast-container {
+                top: 4.8rem;
+                right: 0.75rem;
+                left: 0.75rem;
+                width: auto;
+            }
+
+            .toast {
+                border-radius: 10px;
+                padding: 0.72rem 0.78rem;
+            }
+        }
+
+        /* ── Term Layer ───────────────────────────────────────────────────── */
+        .term-layer-bar {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-top: 0.5rem;
+        }
+
+        .term-layer-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.3rem 0.75rem;
+            font-size: 0.78rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+            background: transparent;
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            cursor: pointer;
+            transition: color 0.2s, border-color 0.2s, background 0.2s;
+        }
+
+        .term-layer-btn:hover {
+            color: var(--accent-blue);
+            border-color: var(--accent-blue);
+        }
+
+        .term-layer-btn.term-layer-active {
+            color: var(--accent-blue);
+            border-color: var(--accent-blue);
+            background: rgba(88, 166, 255, 0.1);
+        }
+
+        .term-layer-hint {
+            font-size: 0.74rem;
+            color: var(--text-secondary);
+            opacity: 0.55;
+        }
+
+        .term-layer-preview {
+            margin-top: 0.5rem;
+            padding: 0.875rem 1rem;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            line-height: 1.85;
+            font-size: 0.95rem;
+            max-height: 220px;
+            overflow-y: auto;
+            word-break: break-word;
+            white-space: pre-wrap;
+        }
+
+        .term-en {
+            color: var(--accent-blue);
+            font-weight: 600;
+            background: rgba(88, 166, 255, 0.1);
+            padding: 0.05em 0.2em;
+            border-radius: 3px;
+        }
+
+        .term-layer-empty {
+            color: var(--text-secondary);
+            font-style: italic;
+            opacity: 0.6;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
+            }
         }
 
         /* ── Reader Mode ──────────────────────────────────────────────────── */
@@ -1328,9 +1422,11 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 1rem;
-            padding-bottom: 0.75rem;
-            border-bottom: 1px solid var(--border-color);
+            /* Stretch to card edges, compensate parent padding */
+            margin: -1.25rem -1.25rem 1rem;
+            padding: 0.75rem 1.25rem;
+            border-radius: 12px 12px 0 0;
+            border-bottom: 1px solid rgba(165, 166, 255, 0.2);
         }
 
         .reader-section-title {
