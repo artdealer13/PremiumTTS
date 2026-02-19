@@ -189,6 +189,20 @@ class AppSettings(BaseSettings):
         description="Minimum EN letters in mixed segment before switching EN voice"
     )
 
+    mixed_min_en_cluster_words: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        description="Minimum non-loan EN words in intra-sentence cluster"
+    )
+
+    mixed_min_en_cluster_chars: int = Field(
+        default=10,
+        ge=3,
+        le=64,
+        description="Minimum EN letters in intra-sentence cluster for EN switch"
+    )
+
     mixed_dominance_threshold: float = Field(
         default=0.7,
         gt=0,

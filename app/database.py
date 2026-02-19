@@ -204,8 +204,8 @@ def save_audio_file(
     voice: str,
     language: str,
     format: str,
-    output_type: str,
     file_size: int,
+    output_type: str = "combined",
     duration_ms: Optional[int] = None,
 ) -> None:
     """Сохранить информацию об аудиофайле."""
@@ -234,8 +234,8 @@ async def async_save_audio_file(
     voice: str,
     language: str,
     format: str,
-    output_type: str,
     file_size: int,
+    output_type: str = "combined",
     duration_ms: Optional[int] = None,
 ) -> None:
     """Async version of save_audio_file."""

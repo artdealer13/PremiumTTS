@@ -14,8 +14,9 @@ cryptography==44.0.0  # Latest stable - critical security fixes
 pydub==0.25.1  # Stable version for audio manipulation
 audioop-lts==0.2.2; python_version >= '3.13'  # Python 3.13+ compatibility
 
-# Language detection (Google's library)
-langdetect==1.0.9  # Professional language detection for mixed text
+# Language detection
+langdetect==1.0.9           # Fallback detector (kept for compatibility)
+lingua-language-detector==2.1.0  # Primary: intra-sentence RU/EN boundary detection
 
 # Templates
 jinja2==3.1.5  # Updated - security and performance improvements

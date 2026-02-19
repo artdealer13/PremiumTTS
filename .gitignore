@@ -24,6 +24,7 @@ Thumbs.db
 audio_files/*.mp3
 audio_files/*.ogg
 audio_files/*.wav
+audio_files/*.segments.json
 logs/*.log
 logs/*.log.*
 tts_database.db

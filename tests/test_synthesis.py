@@ -410,6 +410,25 @@ class TestSynthesisPipeline(unittest.TestCase):
         langs = [s["language"] for s in segments]
         self.assertIn("en-US", langs)
 
+    def test_mixed_short_greeting_keeps_en_switch(self):
+        """Короткое приветствие Hi должно оставаться EN-сегментом."""
+        self.pipeline.language_detector.detect_segments = MagicMock(
+            return_value=[
+                {"text": "Hello", "language": "en-US"},
+                {"text": "Привет", "language": "ru-RU"},
+                {"text": "Hi", "language": "en-US"},
+            ]
+        )
+
+        segments = self.pipeline._prepare_segments(
+            text="Hello. Привет. Hi.",
+            language="mixed",
+            voice_ru="oksana",
+            voice_en="john",
+        )
+
+        self.assertEqual([s["language"] for s in segments], ["en-US", "ru-RU", "en-US"])
+
 
 if __name__ == "__main__":
     unittest.main()

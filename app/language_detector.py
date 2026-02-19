@@ -1,6 +1,11 @@
 """
 Language detection for mixed Russian/English text.
-Professional implementation using Google's langdetect library with smart filtering.
+
+Primary engine: lingua-language-detector
+  - detect_multiple_languages_of() natively finds RU/EN boundaries
+    inside a single sentence — no manual regex cluster extraction needed.
+
+Fallback: regex character-ratio analysis (no external deps).
 """
 
 import re
@@ -11,146 +16,103 @@ from cachetools import TTLCache
 
 from .settings import settings
 
+# ── lingua (primary engine) ──────────────────────────────────────────────────
+try:
+    from lingua import Language, LanguageDetectorBuilder
+
+    _LINGUA_DETECTOR = (
+        LanguageDetectorBuilder.from_languages(Language.RUSSIAN, Language.ENGLISH)
+        .with_preloaded_language_models()
+        .build()
+    )
+    LINGUA_AVAILABLE = True
+    logger.info("lingua-language-detector loaded — intra-sentence RU/EN detection active")
+except Exception:
+    _LINGUA_DETECTOR = None
+    LINGUA_AVAILABLE = False
+    logger.warning("lingua not available — falling back to regex detection")
+
+# ── langdetect (legacy fallback, used only if lingua absent) ──────────────────
 try:
     from langdetect import detect_langs, DetectorFactory, LangDetectException
 
-    # Set seed for consistent results
     DetectorFactory.seed = 0
     LANGDETECT_AVAILABLE = True
 except ImportError:
     LANGDETECT_AVAILABLE = False
-    logger.warning("langdetect not available, falling back to regex-based detection")
 
 
 class LanguageDetector:
     """
-    Professional language detector combining Google's langdetect with smart filtering.
+    Bilingual RU/EN detector for TTS segmentation.
 
-    Strategy:
-    - Use langdetect (Google quality) for primary detection
-    - Filter out loanwords and technical terms
-    - Context-aware segment merging for natural speech
-    - Fallback to regex-based detection if langdetect unavailable
+    Pipeline:
+      1. Split text into sentences (_split_into_phrases).
+      2. For each sentence, ask lingua for language spans
+         (detect_multiple_languages_of → natively splits "Это machine learning
+         алгоритм" into RU + EN + RU spans).
+      3. Post-filter: EN spans that contain only loanwords (API, ok, wifi…)
+         are collapsed back to Russian so the RU voice reads them naturally.
+      4. Adjacent same-language spans are merged.
+      5. Regex fallback when lingua is unavailable.
     """
 
-    # Common loanwords and technical terms used in Russian speech
-    # These should NOT trigger language switch
+    # ── Loanwords: Latin words commonly read in Russian TTS context ───────────
     LOANWORDS: frozenset = frozenset(
         {
-            # Tech terms
-            "api",
-            "app",
-            "web",
-            "email",
-            "login",
-            "online",
-            "offline",
-            "wifi",
-            "bluetooth",
-            "iphone",
-            "android",
-            "windows",
-            "mac",
-            "ios",
-            "google",
-            "youtube",
-            "pdf",
-            "jpeg",
-            "mp3",
-            "html",
-            "css",
-            "javascript",
-            "python",
-            "github",
-            # Common abbreviations
-            "ok",
-            "okay",
-            "it",
-            "ai",
-            "ml",
-            "pc",
-            "usb",
-            "ssd",
-            "ram",
-            "cpu",
-            "gpu",
-            "ceo",
-            "hr",
-            "pr",
-            "qa",
-            "ux",
-            "ui",
-            "seo",
-            "crm",
-            "vpn",
-            # Other
-            "covid",
-            "zoom",
-            "skype",
-            "telegram",
-            "whatsapp",
+            # Tech / brand names always pronounced in Russian context
+            "api", "app", "web", "email", "login", "online", "offline",
+            "wifi", "bluetooth", "iphone", "android", "windows", "mac",
+            "ios", "google", "youtube", "pdf", "jpeg", "mp3", "html",
+            "css", "javascript", "python", "github", "linux", "ubuntu",
+            # Two-letter abbreviations that are read letter-by-letter in RU
+            "ok", "okay", "it", "ai", "ml", "pc", "usb", "ssd", "ram",
+            "cpu", "gpu", "ceo", "hr", "pr", "qa", "ux", "ui", "seo",
+            "crm", "vpn", "ip", "id",
+            "sdk",
+            # Common brand/service names
+            "covid", "zoom", "skype", "telegram", "whatsapp", "tiktok",
         }
     )
 
-    # Pure English function words that indicate true English text
+    # Pure English function words — strong signal that text is real English
     ENGLISH_INDICATORS: frozenset = frozenset(
         {
-            "the",
-            "is",
-            "are",
-            "was",
-            "were",
-            "have",
-            "has",
-            "had",
-            "will",
-            "would",
-            "this",
-            "that",
-            "these",
-            "those",
-            "which",
-            "what",
-            "where",
-            "when",
-            "how",
-            "i",
-            "you",
-            "he",
-            "she",
-            "it",
-            "we",
-            "they",
-            "my",
-            "your",
-            "his",
-            "her",
+            "the", "is", "are", "was", "were", "have", "has", "had",
+            "will", "would", "this", "that", "these", "those", "which",
+            "what", "where", "when", "how", "i", "you", "he", "she",
+            "we", "they", "my", "your", "his", "her", "a", "an", "of",
+            "in", "on", "at", "to", "for", "with", "by", "from", "not",
+            "but", "and", "or", "if", "then", "than", "so", "as",
         }
     )
 
-    # Compiled patterns for better performance
+    ENGLISH_SHORT_STANDALONE: frozenset = frozenset({"hi", "hello"})
+
+    # ── Compiled patterns ─────────────────────────────────────────────────────
     CYRILLIC_PATTERN = re.compile(r"[а-яёА-ЯЁ]")
     LATIN_PATTERN = re.compile(r"[a-zA-Z]")
-    # Split by sentence boundaries or long pauses
     SENTENCE_SPLIT = re.compile(r"[.!?]+\s+|[.!?]+$|[\n]{2,}")
-    # Common abbreviations that should not trigger sentence boundary splits
     ABBREVIATION_PATTERN = re.compile(
         r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|vs|etc|e\.g|i\.e|т\.д|т\.п|г|ул|рис|см)\."
     )
     MULTI_DOT_ABBREVIATION_PATTERN = re.compile(r"\b(?:[A-Za-zА-Яа-яЁё]\.){2,}")
     MATH_EXPR_PATTERN = re.compile(r"\b\d+(?:[.,]\d+)?\s*[+\-*/=]\s*\d+(?:[.,]\d+)?\b")
-    QUOTED_GROUP_PATTERN = re.compile(r'[«"“][^»”"]+[»”"]')
+    QUOTED_GROUP_PATTERN = re.compile(r'[«""][^»""]+[»""]')
 
-    # Detection cache: 1000 most recent phrases, 1 hour TTL
-    # Speeds up repeated detections (e.g., common greetings, UI text)
-    _detection_cache = TTLCache(
+    # Shared TTL cache (class-level) for whole-phrase results
+    _detection_cache: TTLCache = TTLCache(
         maxsize=settings.mixed_langdetect_cache_size,
         ttl=settings.mixed_langdetect_cache_ttl,
     )
 
-    def __init__(self):
-        """Initialize language detector."""
-        self.use_langdetect = LANGDETECT_AVAILABLE
+    def __init__(self) -> None:
+        self._min_en_cluster_chars: int = max(
+            3, getattr(settings, "mixed_min_en_cluster_chars", 10)
+        )
+        self._min_en_cluster_words: int = max(
+            1, getattr(settings, "mixed_min_en_cluster_words", 2)
+        )
         self._last_quality_metrics: Dict[str, Any] = {
             "language_switches": 0,
             "fallback_detection_ratio": 0.0,
@@ -158,338 +120,392 @@ class LanguageDetector:
             "segments_count": 0,
             "phrases_count": 0,
         }
-        if self.use_langdetect:
-            logger.info("Using langdetect (Google's language detector) with TTL cache")
-        else:
-            logger.warning(
-                "Using fallback regex-based detection (install langdetect for better accuracy)"
-            )
+        mode = "lingua" if LINGUA_AVAILABLE else ("langdetect" if LANGDETECT_AVAILABLE else "regex")
+        logger.info(f"LanguageDetector initialised — engine: {mode}")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # Public API
+    # ═════════════════════════════════════════════════════════════════════════
 
     def detect_segments(self, text: str) -> List[Dict[str, Any]]:
         """
-        Detect language segments in mixed text using phrase-level analysis.
+        Return language segments for *text*.
 
-        Strategy:
-        1. Split text into phrases (by punctuation/newlines)
-        2. Determine dominant language for each phrase
-        3. Merge adjacent same-language phrases
-        4. Return minimal segments for natural speech
-
-        Args:
-            text: Input text with potentially mixed languages
-
-        Returns:
-            List of segment dictionaries with 'text', 'language', and 'confidence' keys
+        Each segment: {"text": str, "language": "ru-RU"|"en-US", "confidence": float}
         """
         if not text or not text.strip():
             return []
 
-        # Split into phrases for analysis
         phrases = self._split_into_phrases(text)
-
         if not phrases:
             return []
 
-        # Detect language for each phrase
         segments: List[Dict[str, Any]] = []
-
         fallback_count = 0
         phrase_count = 0
 
-        for phrase_text in phrases:
-            if not phrase_text.strip():
+        for phrase in phrases:
+            phrase = phrase.strip()
+            if not phrase:
                 continue
-
-            language, confidence, used_fallback = self._detect_phrase_language_with_meta(
-                phrase_text
-            )
             phrase_count += 1
-            fallback_count += int(used_fallback)
 
-            # Merge with previous segment if same language
-            if segments and segments[-1]["language"] == language:
-                segments[-1]["text"] += " " + phrase_text.strip()
-                # Update confidence to average
-                segments[-1]["confidence"] = (segments[-1]["confidence"] + confidence) / 2
+            if LINGUA_AVAILABLE:
+                subsegments, used_fallback = self._lingua_segments(phrase)
             else:
-                segments.append(
-                    {"text": phrase_text.strip(), "language": language, "confidence": confidence}
-                )
+                lang, conf = self._detect_fallback(phrase)
+                subsegments = [{"text": phrase, "language": lang, "confidence": conf}]
+                used_fallback = True
+
+            fallback_count += int(used_fallback)
+            for seg in subsegments:
+                self._append_or_merge(segments, seg["text"], seg["language"], seg["confidence"])
 
         if len(segments) > 1:
-            logger.debug(f"Detected {len(segments)} language segments")
+            logger.debug(f"detect_segments → {len(segments)} segments")
 
         switch_count = sum(
-            1
-            for i in range(1, len(segments))
+            1 for i in range(1, len(segments))
             if segments[i]["language"] != segments[i - 1]["language"]
         )
-        avg_segment_length = (
-            sum(len(segment["text"]) for segment in segments) / len(segments)
-            if segments
-            else 0.0
+        avg_len = (
+            sum(len(s["text"]) for s in segments) / len(segments) if segments else 0.0
         )
-        fallback_ratio = (fallback_count / phrase_count) if phrase_count else 0.0
-
         self._last_quality_metrics = {
             "language_switches": switch_count,
-            "fallback_detection_ratio": round(fallback_ratio, 3),
-            "average_segment_length": round(avg_segment_length, 2),
+            "fallback_detection_ratio": round(fallback_count / phrase_count, 3) if phrase_count else 0.0,
+            "average_segment_length": round(avg_len, 2),
             "segments_count": len(segments),
             "phrases_count": phrase_count,
         }
-
         return segments
 
     def get_last_quality_metrics(self) -> Dict[str, Any]:
-        """Get mixed-quality metrics for the latest detection run."""
         return dict(self._last_quality_metrics)
 
+    def clear_cache(self) -> None:
+        self._detection_cache.clear()
+        logger.debug("LanguageDetector cache cleared")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # Lingua engine
+    # ═════════════════════════════════════════════════════════════════════════
+
+    def _lingua_segments(self, phrase: str) -> Tuple[List[Dict[str, Any]], bool]:
+        """
+        Use lingua to get language spans, then post-filter loanword-only EN spans.
+
+        Returns (segments, used_fallback).
+        """
+        cache_key = "L:" + phrase.strip().lower()[:200]
+        if cache_key in self._detection_cache:
+            return self._detection_cache[cache_key], False
+
+        # Fast path: pure Cyrillic — skip lingua call
+        if not self.LATIN_PATTERN.search(phrase):
+            result: List[Dict[str, Any]] = [{"text": phrase, "language": "ru-RU", "confidence": 0.95}]
+            self._detection_cache[cache_key] = result
+            return result, False
+
+        has_cyrillic = bool(self.CYRILLIC_PATTERN.search(phrase))
+
+        # Pure Latin phrase: use detect_language_of (more reliable for short texts)
+        if not has_cyrillic:
+            result = self._lingua_pure_latin(phrase)
+            self._detection_cache[cache_key] = result
+            return result, False
+
+        # Mixed phrase: fast-path if all Latin words are loanwords
+        latin_words = set(re.findall(r"\b[A-Za-z]+\b", phrase.lower()))
+        if latin_words and latin_words.issubset(self.LOANWORDS):
+            result = [{"text": phrase, "language": "ru-RU", "confidence": 0.85}]
+            self._detection_cache[cache_key] = result
+            return result, False
+
+        # Use detect_multiple_languages_of for intra-sentence boundary detection
+        try:
+            spans = _LINGUA_DETECTOR.detect_multiple_languages_of(phrase)
+        except Exception as exc:
+            logger.debug(f"lingua error on phrase '{phrase[:40]}': {exc}")
+            lang, conf = self._detect_fallback(phrase)
+            return [{"text": phrase, "language": lang, "confidence": conf}], True
+
+        if not spans:
+            lang, conf = self._detect_fallback(phrase)
+            return [{"text": phrase, "language": lang, "confidence": conf}], True
+
+        # Convert lingua spans → segments with loanword post-filtering
+        result = []
+        for span in spans:
+            span_text = phrase[span.start_index:span.end_index]
+            if not span_text.strip():
+                continue
+            if span.language == Language.ENGLISH:
+                # Strip Cyrillic words that lingua incorrectly merged into EN span
+                # e.g. "Метод stochastic gradient" → peel off "Метод " as RU
+                ru_prefix, en_core, ru_suffix = self._peel_cyrillic_edges(span_text)
+                if ru_prefix:
+                    result.append({"text": ru_prefix, "language": "ru-RU", "confidence": 0.82})
+                if en_core and self._is_real_english(en_core):
+                    result.append({"text": en_core, "language": "en-US", "confidence": 0.92})
+                elif en_core:
+                    result.append({"text": en_core, "language": "ru-RU", "confidence": 0.78})
+                if ru_suffix:
+                    result.append({"text": ru_suffix, "language": "ru-RU", "confidence": 0.82})
+            else:
+                result.append({"text": span_text.strip(), "language": "ru-RU", "confidence": 0.90})
+
+        if not result:
+            result = [{"text": phrase, "language": "ru-RU", "confidence": 0.70}]
+        self._detection_cache[cache_key] = result
+        return result, False
+
+    def _lingua_pure_latin(self, phrase: str) -> List[Dict[str, Any]]:
+        """
+        Detect language for a phrase with NO Cyrillic.
+
+        Uses detect_language_of (single result) — more reliable for short texts
+        like "Hello" or "machine learning". Loanword-only phrases kept as Russian.
+        """
+        words_lower = [w.lower() for w in re.findall(r"\b[A-Za-z]+\b", phrase)]
+        if words_lower and all(w in self.LOANWORDS for w in words_lower):
+            return [{"text": phrase, "language": "ru-RU", "confidence": 0.80}]
+
+        try:
+            detected = _LINGUA_DETECTOR.detect_language_of(phrase)
+            if detected is None:
+                lang, conf = self._detect_with_regex(phrase)
+                return [{"text": phrase, "language": lang, "confidence": conf}]
+            lang = "en-US" if detected == Language.ENGLISH else "ru-RU"
+            return [{"text": phrase, "language": lang, "confidence": 0.92}]
+        except Exception as exc:
+            logger.debug(f"lingua pure-latin error '{phrase[:40]}': {exc}")
+            lang, conf = self._detect_with_regex(phrase)
+            return [{"text": phrase, "language": lang, "confidence": conf}]
+
+    @staticmethod
+    def _peel_cyrillic_edges(text: str) -> Tuple[str, str, str]:
+        """
+        Split a lingua-detected EN span into (ru_prefix, en_core, ru_suffix).
+
+        lingua sometimes includes adjacent Cyrillic words in an EN span:
+          "Метод stochastic gradient descent" → ("Метод", "stochastic gradient descent", "")
+          "attention mechanism для" → ("", "attention mechanism", "для")
+
+        Returns stripped strings; empty string means no prefix/suffix.
+        """
+        # Tokenise into word-level tokens preserving spaces
+        tokens = re.findall(r"[А-Яа-яЁё]+|[A-Za-z][A-Za-z'\-]*|[^\w]+|\d+", text)
+        if not tokens:
+            return "", text.strip(), ""
+
+        def is_cyrillic_word(t: str) -> bool:
+            return bool(re.fullmatch(r"[А-Яа-яЁё]+", t))
+
+        def is_whitespace(t: str) -> bool:
+            return t.strip() == ""
+
+        # Strip Cyrillic words from the left
+        left_cut = 0
+        for i, tok in enumerate(tokens):
+            if is_cyrillic_word(tok):
+                left_cut = i + 1
+            elif not is_whitespace(tok):
+                break
+
+        # Strip Cyrillic words from the right
+        right_cut = len(tokens)
+        for i in range(len(tokens) - 1, -1, -1):
+            if is_cyrillic_word(tokens[i]):
+                right_cut = i
+            elif not is_whitespace(tokens[i]):
+                break
+
+        prefix = "".join(tokens[:left_cut]).strip()
+        core = "".join(tokens[left_cut:right_cut]).strip()
+        suffix = "".join(tokens[right_cut:]).strip()
+        return prefix, core, suffix
+
+    def _is_real_english(self, text: str) -> bool:
+        """
+        Return True when an EN span should actually trigger the EN voice.
+
+        Filters out loanword-only spans like "API", "ok wifi", "CPU GPU".
+        """
+        words = re.findall(r"[A-Za-z][A-Za-z'\-]*", text)
+        if not words:
+            return False
+
+        words_lower = [w.lower() for w in words]
+
+        # English function words → definitely real English
+        if set(words_lower) & self.ENGLISH_INDICATORS:
+            return True
+
+        non_loanwords = [w for w in words_lower if w not in self.LOANWORDS]
+        if not non_loanwords:
+            return False  # All loanwords → keep Russian
+
+        # In mixed RU sentence, a single isolated EN term is usually pronounced
+        # in Russian context (e.g. "backpropagation" in technical lecture).
+        # Switch to EN voice only for richer clusters or explicit EN indicators.
+        if len(non_loanwords) == 1:
+            if non_loanwords[0] in self.ENGLISH_SHORT_STANDALONE:
+                return True
+            return False
+
+        letters_only = re.sub(r"[^A-Za-z]", "", text)
+
+        # Long enough cluster with real EN words
+        if len(letters_only) >= self._min_en_cluster_chars:
+            return True
+
+        # Enough substantial non-loanword EN words
+        substantial = [w for w in non_loanwords if len(w) >= 3]
+        return len(substantial) >= self._min_en_cluster_words
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # Fallback detection (langdetect → regex)
+    # ═════════════════════════════════════════════════════════════════════════
+
+    def _detect_fallback(self, phrase: str) -> Tuple[str, float]:
+        """Whole-phrase detection when lingua is unavailable."""
+        cache_key = phrase.strip().lower()[:200]
+        if cache_key in self._detection_cache:
+            return self._detection_cache[cache_key]
+
+        if LANGDETECT_AVAILABLE:
+            result = self._detect_with_langdetect(phrase)
+        else:
+            result = self._detect_with_regex(phrase)
+
+        self._detection_cache[cache_key] = result
+        return result
+
+    def _detect_with_langdetect(self, phrase: str) -> Tuple[str, float]:
+        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
+        latin_count = len(self.LATIN_PATTERN.findall(phrase))
+        total = cyrillic_count + latin_count
+
+        if total == 0:
+            return "ru-RU", 0.3
+        if latin_count == 0:
+            return "ru-RU", 0.95
+
+        words_lower = set(re.findall(r"\b\w+\b", phrase.lower()))
+        if words_lower and words_lower.issubset(self.LOANWORDS):
+            return "ru-RU", 0.80
+
+        try:
+            detections = detect_langs(phrase)  # type: ignore[name-defined]
+            if not detections:
+                return self._detect_with_regex(phrase)
+            top = detections[0]
+            lang_map = {"ru": "ru-RU", "en": "en-US"}
+            if top.lang not in lang_map:
+                return self._detect_with_regex(phrase)
+            mapped = lang_map[top.lang]
+            conf = float(top.prob)
+            if mapped == "en-US" and cyrillic_count / total > settings.mixed_cyrillic_skeptic_threshold:
+                return "ru-RU", 0.70
+            return mapped, min(0.95, conf)
+        except Exception:
+            return self._detect_with_regex(phrase)
+
+    def _detect_with_regex(self, phrase: str) -> Tuple[str, float]:
+        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
+        latin_count = len(self.LATIN_PATTERN.findall(phrase))
+        total = cyrillic_count + latin_count
+
+        if total == 0:
+            return "ru-RU", 0.3
+
+        cyrillic_ratio = cyrillic_count / total
+        latin_ratio = latin_count / total
+        words_lower = set(re.findall(r"\b\w+\b", phrase.lower()))
+        has_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
+
+        if cyrillic_count == 0:
+            if words_lower and words_lower.issubset(self.LOANWORDS) and not has_indicators:
+                return "ru-RU", 0.70
+            return "en-US", 0.90 if has_indicators else 0.75
+
+        if latin_count == 0:
+            return "ru-RU", min(0.95, 0.6 + cyrillic_ratio / 2.5)
+
+        if cyrillic_ratio > settings.mixed_dominance_threshold:
+            return "ru-RU", min(0.95, 0.6 + cyrillic_ratio / 2.5)
+
+        if latin_ratio > settings.mixed_dominance_threshold:
+            return ("en-US", min(0.95, 0.6 + latin_ratio / 2.5)) if has_indicators else ("ru-RU", 0.65)
+
+        return ("en-US", 0.70) if has_indicators else ("ru-RU", 0.60)
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # Utilities
+    # ═════════════════════════════════════════════════════════════════════════
+
+    def _append_or_merge(
+        self,
+        segments: List[Dict[str, Any]],
+        text: str,
+        language: str,
+        confidence: float,
+    ) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        if segments and segments[-1]["language"] == language:
+            prev = segments[-1]["text"]
+            joiner = "" if (
+                prev.endswith(("(", "[", "«", '"')) or
+                text.startswith((")", "]", ".", ",", ";", ":", "!", "?", "…"))
+            ) else " "
+            segments[-1]["text"] = f"{prev}{joiner}{text}".strip()
+            segments[-1]["confidence"] = (segments[-1]["confidence"] + confidence) / 2
+        else:
+            segments.append({"text": text, "language": language, "confidence": confidence})
+
     def _split_into_phrases(self, text: str) -> List[str]:
-        """
-        Split text into phrases for language analysis.
-
-        Splits on:
-        - Sentence endings (. ! ?)
-        - Paragraph breaks (double newlines)
-        - Keep punctuation with phrases
-
-        Args:
-            text: Input text
-
-        Returns:
-            List of phrase strings
-        """
-        protected_text = text
+        """Split text at sentence boundaries, protecting abbreviations/quotes."""
+        protected = text
         placeholder_map: Dict[str, str] = {}
-        placeholder_idx = 0
+        idx = 0
 
-        def _protect(pattern: re.Pattern, source: str) -> str:
-            nonlocal placeholder_idx
-
-            def repl(match: re.Match) -> str:
-                nonlocal placeholder_idx
-                key = f"__LDP_{placeholder_idx}__"
-                placeholder_idx += 1
-                placeholder_map[key] = match.group(0)
+        def protect(pattern: re.Pattern, src: str) -> str:
+            nonlocal idx
+            def repl(m: re.Match) -> str:
+                nonlocal idx
+                key = f"__P{idx}__"
+                idx += 1
+                placeholder_map[key] = m.group(0)
                 return key
+            return pattern.sub(repl, src)
 
-            return pattern.sub(repl, source)
+        protected = protect(self.QUOTED_GROUP_PATTERN, protected)
+        protected = protect(self.MULTI_DOT_ABBREVIATION_PATTERN, protected)
+        protected = protect(self.ABBREVIATION_PATTERN, protected)
+        protected = protect(self.MATH_EXPR_PATTERN, protected)
 
-        # Protect constructs where punctuation must stay inside a single phrase
-        protected_text = _protect(self.QUOTED_GROUP_PATTERN, protected_text)
-        protected_text = _protect(self.MULTI_DOT_ABBREVIATION_PATTERN, protected_text)
-        protected_text = _protect(self.ABBREVIATION_PATTERN, protected_text)
-        protected_text = _protect(self.MATH_EXPR_PATTERN, protected_text)
-
-        # Split but keep semantic boundaries outside protected spans
-        parts = self.SENTENCE_SPLIT.split(protected_text)
-
+        parts = self.SENTENCE_SPLIT.split(protected)
         phrases = []
         for part in parts:
             part = part.strip()
             if part:
                 for key, original in placeholder_map.items():
-                    if key in part:
-                        part = part.replace(key, original)
+                    part = part.replace(key, original)
                 phrases.append(part)
 
-        # If no splits found, return whole text
-        if not phrases:
-            return [text]
+        return phrases if phrases else [text]
 
-        return phrases
-
+    # ── Kept for backward-compat (synthesis.py uses _detect_phrase_language) ──
     def _detect_phrase_language(self, phrase: str) -> Tuple[str, float]:
-        """Compatibility wrapper returning language + confidence."""
-        language, confidence, _used_fallback = self._detect_phrase_language_with_meta(phrase)
-        return language, confidence
-
-    def _detect_phrase_language_with_meta(self, phrase: str) -> Tuple[str, float, bool]:
-        """
-        Detect language of a phrase using langdetect or fallback to regex.
-
-        Uses TTL cache to speed up repeated detections of common phrases.
-
-        Strategy with langdetect (Swiss precision):
-        1. Use langdetect for primary detection with confidence scores
-        2. Filter loanwords - if phrase only contains loanwords, treat as Russian
-        3. Check for strong language indicators
-        4. Smart fallback to Cyrillic ratio if detection uncertain
-
-        Fallback strategy (regex-based):
-        - Character ratio analysis
-        - Loanword filtering
-        - English indicator detection
-
-        Args:
-            phrase: Text phrase to analyze
-
-        Returns:
-            Tuple of (language_code, confidence)
-            where confidence is 0.0-1.0
-        """
-        # Check cache first (TTL: 1 hour)
-        cache_key = phrase.strip().lower()[:200]  # Limit key size
-        if cache_key in self._detection_cache:
-            result = self._detection_cache[cache_key]
-            logger.debug(f"Cache hit for phrase detection (len={len(phrase)})")
-            return result[0], result[1], False
-
-        # Perform detection
-        if self.use_langdetect:
-            result, used_fallback = self._detect_with_langdetect_with_meta(phrase)
-        else:
-            result = self._detect_with_regex(phrase)
-            used_fallback = True
-
-        # Store in cache
-        self._detection_cache[cache_key] = result
-
-        return result[0], result[1], used_fallback
-
-    def _detect_with_langdetect_with_meta(self, phrase: str) -> Tuple[Tuple[str, float], bool]:
-        """Detect with langdetect and indicate if regex fallback was used."""
-        # Quick checks first
-        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
-        latin_count = len(self.LATIN_PATTERN.findall(phrase))
-        total_letters = cyrillic_count + latin_count
-
-        if total_letters == 0:
-            return ("ru-RU", 0.3), False
-
-        # Pure Cyrillic - definitely Russian
-        if latin_count == 0 and cyrillic_count > 0:
-            return ("ru-RU", 0.95), False
-
-        # Check for loanwords - if only loanwords, treat as Russian context
-        words_lower = set(re.findall(r"\b\w+\b", phrase.lower()))
-        has_english_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
-
-        if latin_count > 0 and words_lower and words_lower.issubset(self.LOANWORDS):
-            return ("ru-RU", 0.8), False
-
-        try:
-            detections = detect_langs(phrase)
-            if not detections:
-                return self._detect_with_regex(phrase), True
-
-            top_detection = detections[0]
-            detected_lang = top_detection.lang
-            confidence = top_detection.prob
-
-            lang_map = {"ru": "ru-RU", "en": "en-US"}
-            if detected_lang not in lang_map:
-                return self._detect_with_regex(phrase), True
-
-            mapped_lang = lang_map[detected_lang]
-
-            if mapped_lang == "en-US" and has_english_indicators:
-                confidence = min(0.95, confidence + 0.15)
-
-            if (
-                mapped_lang == "en-US"
-                and cyrillic_count / total_letters > settings.mixed_cyrillic_skeptic_threshold
-            ):
-                return ("ru-RU", 0.7), False
-
-            if mapped_lang == "ru-RU" and cyrillic_count > 0:
-                confidence = min(0.95, confidence + 0.1)
-
-            return (mapped_lang, float(confidence)), False
-        except (LangDetectException, Exception) as e:
-            logger.debug(f"langdetect failed for phrase '{phrase[:50]}...': {e}")
-            return self._detect_with_regex(phrase), True
-
-    def _detect_with_langdetect(self, phrase: str) -> Tuple[str, float]:
-        """
-        Swiss-precision detection using Google's langdetect.
-
-        Returns:
-            Tuple of (language_code, confidence)
-        """
-        result, _used_fallback = self._detect_with_langdetect_with_meta(phrase)
-        return result
-
-    def _detect_with_regex(self, phrase: str) -> Tuple[str, float]:
-        """
-        Detect language of a phrase using character ratio and word analysis.
-
-        Logic:
-        - If 100% Latin (no Cyrillic) -> English (unless only loanwords)
-        - If >70% Cyrillic -> Russian (even with loanwords)
-        - If mixed -> check for English indicators
-        - Balanced ratio -> use word analysis
-
-        Args:
-            phrase: Text phrase to analyze
-
-        Returns:
-            Tuple of (language_code, confidence)
-            where confidence is 0.0-1.0
-        """
-        # Count character types
-        cyrillic_count = len(self.CYRILLIC_PATTERN.findall(phrase))
-        latin_count = len(self.LATIN_PATTERN.findall(phrase))
-        total_letters = cyrillic_count + latin_count
-
-        if total_letters == 0:
-            # No letters (numbers, punctuation only)
-            return "ru-RU", 0.3
-
-        # Calculate ratios
-        cyrillic_ratio = cyrillic_count / total_letters if total_letters > 0 else 0
-        latin_ratio = latin_count / total_letters if total_letters > 0 else 0
-
-        # Extract words for analysis
-        words_lower = set(re.findall(r"\b\w+\b", phrase.lower()))
-        has_english_indicators = bool(words_lower & self.ENGLISH_INDICATORS)
-
-        # CASE 1: Pure Latin (no Cyrillic at all)
-        if cyrillic_count == 0 and latin_count > 0:
-            # Check if it's only loanwords used in Russian context
-            if words_lower and words_lower.issubset(self.LOANWORDS) and not has_english_indicators:
-                # Only loanwords -> probably Russian context
-                return "ru-RU", 0.7
-            else:
-                # Real English text
-                confidence = 0.9 if has_english_indicators else 0.75
-                return "en-US", confidence
-
-        # CASE 2: Pure Cyrillic (no Latin at all)
-        if latin_count == 0 and cyrillic_count > 0:
-            confidence = min(0.95, 0.6 + cyrillic_ratio / 2.5)
-            return "ru-RU", confidence
-
-        # CASE 3: Mixed content - determine by dominance
-        # Strong Cyrillic presence (>70%) -> Russian even with loanwords
-        if cyrillic_ratio > settings.mixed_dominance_threshold:
-            confidence = min(0.95, 0.6 + cyrillic_ratio / 2.5)
-            return "ru-RU", confidence
-
-        # Strong Latin presence (>70%) -> check if really English
-        if latin_ratio > settings.mixed_dominance_threshold:
-            if has_english_indicators:
-                # True English text with function words
-                confidence = min(0.95, 0.6 + latin_ratio / 2.5)
-                return "en-US", confidence
-            else:
-                # Probably Russian with transliteration or many loanwords
-                return "ru-RU", 0.65
-
-        # CASE 4: Balanced mix (30-70% each)
-        # Use English indicators as deciding factor
-        if has_english_indicators:
-            return "en-US", 0.7
-
-        # Slight Cyrillic advantage -> Russian
-        if cyrillic_count >= latin_count:
-            return "ru-RU", 0.6
-        else:
-            # Slight Latin advantage but no indicators -> likely Russian with loanwords
-            return "ru-RU", 0.55
-
-    def clear_cache(self) -> None:
-        """Clear detection cache."""
-        self._detection_cache.clear()
-        logger.debug("Language detector cache cleared")
+        if LINGUA_AVAILABLE:
+            segs, _ = self._lingua_segments(phrase)
+            # Return dominant language
+            ru = sum(len(s["text"]) for s in segs if s["language"] == "ru-RU")
+            en = sum(len(s["text"]) for s in segs if s["language"] == "en-US")
+            lang = "ru-RU" if ru >= en else "en-US"
+            conf = max((s["confidence"] for s in segs if s["language"] == lang), default=0.7)
+            return lang, conf
+        return self._detect_fallback(phrase)

@@ -189,6 +189,48 @@ class TestAPI(unittest.TestCase):
 
         _run(_test())
 
+    def test_synthesize_v2_mixed_language_boundaries_regression(self):
+        """/synthesize_v2 must keep stable mixed language boundaries for key scenarios."""
+        async def _test():
+            cases = [
+                ("Это называется machine learning и deep neural networks", "ru-RU→en-US"),
+                ("convolutional layers дают результат", "en-US→ru-RU"),
+                ("API вызов через HTTP endpoint", "ru-RU→en-US"),
+                ("Используем API и SDK", "ru-RU"),
+                ("Мы изучаем backpropagation в этом курсе", "ru-RU"),
+                ("Hello. Привет. Hi.", "en-US→ru-RU→en-US"),
+            ]
+
+            for text, expected_chain in cases:
+                r = await self.client.post(
+                    "/synthesize_v2",
+                    data={
+                        "text": text,
+                        "voice": "oksana",
+                        "voiceRu": "oksana",
+                        "voiceEn": "john",
+                        "format": "mp3",
+                        "sampleRate": "48000",
+                        "language": "mixed",
+                        "speed": "1.0",
+                        "emotion": "neutral",
+                    },
+                )
+                self.assertEqual(r.status_code, 200, f"{text} :: {r.text[:500] if r.text else ''}")
+
+                data = r.json()
+                self.assertEqual(data.get("status"), "success")
+                self.assertIn("segments", data)
+
+                chain = "→".join(seg.get("language", "") for seg in data.get("segments", []))
+                self.assertEqual(
+                    chain,
+                    expected_chain,
+                    f"Unexpected chain for '{text}': got {chain}, expected {expected_chain}",
+                )
+
+        _run(_test())
+
     def test_post_synthesize_empty_text_rejected(self):
         async def _test():
             r = await self.client.post(

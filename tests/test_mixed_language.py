@@ -64,9 +64,7 @@ class TestMixedSegmentationQuality(unittest.TestCase):
     def test_alternating_three(self):
         """Hello. Привет. Hi. → EN, RU, EN."""
         langs = self._seg_langs("Hello. Привет. Hi.")
-        self.assertGreaterEqual(len(langs), 2)
-        self.assertIn("en-US", langs)
-        self.assertIn("ru-RU", langs)
+        self.assertEqual(langs, ["en-US", "ru-RU", "en-US"])
 
     def test_no_false_ru_in_en(self):
         """Pure English не должен давать ru-RU."""
@@ -172,4 +170,71 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertGreaterEqual(len(segs), 1)
         joined = " ".join(s["text"] for s in segs)
         self.assertIn("«The system is stable»", joined)
+
+    def test_intra_sentence_english_cluster_is_separate_segment(self):
+        """RU sentence with EN term cluster should switch voice for EN part."""
+        text = "Это называется machine learning и применяется для анализа данных."
+        segs = self.det.detect_segments(text)
+
+        langs = [segment["language"] for segment in segs]
+        self.assertIn("en-US", langs)
+        self.assertIn("ru-RU", langs)
+
+        en_segments = [segment["text"].lower() for segment in segs if segment["language"] == "en-US"]
+        self.assertTrue(any("machine learning" in segment for segment in en_segments))
+
+    def test_intra_sentence_quoted_english_cluster_keeps_quotes(self):
+        """Quoted EN cluster should switch to EN and preserve quotes."""
+        text = "Термин «machine learning» важен для проекта."
+        segs = self.det.detect_segments(text)
+
+        en_segments = [segment["text"] for segment in segs if segment["language"] == "en-US"]
+        self.assertTrue(any("«machine learning»" in segment for segment in en_segments))
+
+    def test_intra_sentence_loanword_insert_stays_russian(self):
+        """Short loanword-only insert should not trigger EN voice switch."""
+        text = "Это API и UX для команды."
+        segs = self.det.detect_segments(text)
+        self.assertEqual(len(segs), 1)
+        self.assertEqual(segs[0]["language"], "ru-RU")
+
+    def test_ml_clusters_inside_ru_sentence_are_split(self):
+        """RU sentence with two EN technical clusters should split RU→EN→RU→EN."""
+        text = "Это называется machine learning и deep neural networks."
+        segs = self.det.detect_segments(text)
+        langs = [segment["language"] for segment in segs]
+        self.assertIn("ru-RU", langs)
+        self.assertIn("en-US", langs)
+
+        en_text = " ".join(
+            segment["text"].lower() for segment in segs if segment["language"] == "en-US"
+        )
+        self.assertIn("machine learning", en_text)
+        self.assertIn("deep neural networks", en_text)
+
+    def test_convolutional_layers_inside_ru_sentence(self):
+        """Intra-sentence EN two-word cluster should be EN between RU parts."""
+        text = "convolutional layers дают результат"
+        langs = self._seg_langs(text)
+        self.assertEqual(langs, ["en-US", "ru-RU"])
+
+    def test_api_http_endpoint_split(self):
+        """Loanword API can stay RU while HTTP endpoint is EN cluster."""
+        text = "API вызов через HTTP endpoint"
+        langs = self._seg_langs(text)
+        self.assertEqual(langs, ["ru-RU", "en-US"])
+
+    def test_api_and_sdk_stay_russian(self):
+        """Loanword-only technical insert should remain ru-RU."""
+        text = "Используем API и SDK"
+        segs = self.det.detect_segments(text)
+        self.assertEqual(len(segs), 1)
+        self.assertEqual(segs[0]["language"], "ru-RU")
+
+    def test_single_long_english_term_inside_ru_stays_russian(self):
+        """Single EN term inside RU sentence should not force EN switch."""
+        text = "Мы изучаем backpropagation в этом курсе"
+        segs = self.det.detect_segments(text)
+        self.assertEqual(len(segs), 1)
+        self.assertEqual(segs[0]["language"], "ru-RU")
 

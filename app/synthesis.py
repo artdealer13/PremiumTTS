@@ -29,6 +29,7 @@ from .settings import settings
 
 # EN segments in mixed mode are synthesized slightly slower for clarity.
 _ADAPTIVE_SPEED_EN_FACTOR = 0.85
+_MIXED_SEGMENTATION_CACHE_VERSION = "lingua-v3"
 
 
 class SynthesisPipeline:
@@ -78,6 +79,9 @@ class SynthesisPipeline:
         normalized = re.sub(r"[^A-Za-z]", "", (segment_text or "")).lower()
         if not normalized:
             return False
+
+        if normalized in {"hi", "hello"}:
+            return True
 
         if normalized in self.language_detector.LOANWORDS:
             return True
@@ -148,6 +152,11 @@ class SynthesisPipeline:
             # Mixed mode uses per-segment adaptive speeds — include in hash so
             # caches built before adaptive pacing are not reused.
             "adaptive_pacing": language == "mixed",
+            # Mixed detector evolves frequently; bumping version invalidates stale
+            # cached audio/segments generated with older boundary rules.
+            "mixed_segmentation_version": (
+                _MIXED_SEGMENTATION_CACHE_VERSION if language == "mixed" else ""
+            ),
         }
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
