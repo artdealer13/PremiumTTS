@@ -23,8 +23,8 @@
             }
         };
     </script>
-    <link rel="stylesheet" href="/static/css/highlight-player.css">
-    <link rel="stylesheet" href="/static/css/premium-main.css">
+    <link rel="stylesheet" href="/static/css/highlight-player.css?v=20260219-uxfix2">
+    <link rel="stylesheet" href="/static/css/premium-main.css?v=20260219-uxfix2">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
     <!-- Theme Toggle Button -->
@@ -308,7 +308,7 @@
                     <i class="fas fa-play" aria-hidden="true"></i>
                     Synthesize Speech
                 </button>
-                <button type="button" id="processTextBtn"
+                <button type="button" id="processTextBtn" onclick="window.app?.processPlainTextToReader?.()"
                         class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-sky-400/40 bg-sky-500/15 text-sky-200 text-sm font-semibold hover:bg-sky-500/25 hover:border-sky-400/60 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
                         title="Вставить plain text и построить HTML-подсветку без синтеза">
                     <i class="fas fa-wand-magic-sparkles"></i> Обработать текст
@@ -570,7 +570,7 @@
         ?
     </button>
 
-    <script src="/static/js/highlight-player.js"></script>
-    <script src="/static/js/premium-app.js"></script>
+    <script src="/static/js/highlight-player.js?v=20260219-uxfix2"></script>
+    <script src="/static/js/premium-app.js?v=20260219-uxfix2"></script>
 </body>
 </html> 

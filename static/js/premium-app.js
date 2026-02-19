@@ -264,9 +264,6 @@ const Templates = {
     voiceCard(voice, clickHandler, gradient, language) {
         const genderIcon = voice.gender === 'female' ? '♀' : '♂';
         const genderClass = voice.gender === 'male' ? 'male' : '';
-        const categoryLabel = voice.category && voice.category.toLowerCase() !== 'standard'
-            ? ` ${voice.category}`
-            : '';
         const safeId = Utils.escapeHtml(voice.id);
         const safeName = Utils.escapeHtml(voice.name);
         const safeDesc = Utils.escapeHtml(voice.description);
@@ -275,7 +272,7 @@ const Templates = {
             <div class="voice-card" data-voice="${safeId}" onclick="app.${clickHandler}('${safeId}')">
                 <div class="voice-avatar" style="background: ${gradient};">${voice.emoji}</div>
                 <div class="voice-name">${safeName}</div>
-                <span class="voice-badge ${genderClass}">${genderIcon}${categoryLabel}</span>
+                <span class="voice-badge ${genderClass}">${genderIcon}</span>
                 <div class="voice-desc">${safeDesc}</div>
                 <button class="voice-preview-btn" onclick="event.stopPropagation(); app.playVoicePreview('${safeId}', '${language}');" title="Прослушать">
                     <i class="fas fa-play"></i>
