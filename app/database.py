@@ -18,6 +18,7 @@ class AudioFileRecord(TypedDict):
     voice: str
     language: str
     format: str
+    output_type: str
     file_size: int
     duration_ms: Optional[int]
     created_at: str
@@ -80,12 +81,22 @@ def init_database() -> None:
             voice TEXT NOT NULL,
             language TEXT NOT NULL,
             format TEXT DEFAULT 'mp3',
+            output_type TEXT NOT NULL DEFAULT 'combined',
             file_size INTEGER,
             duration_ms INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """)
+
+    # Backward-compatible migration for existing databases
+    try:
+        cursor.execute(
+            "ALTER TABLE audio_files ADD COLUMN output_type TEXT NOT NULL DEFAULT 'combined'"
+        )
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e).lower():
+            raise
 
     # Таблица логов синтеза
     cursor.execute("""
@@ -107,6 +118,9 @@ def init_database() -> None:
     )
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_audio_files_user_created ON audio_files(user_id, created_at DESC)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audio_files_user_output_created ON audio_files(user_id, output_type, created_at DESC)"
     )
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_audio_files_created ON audio_files(created_at DESC)"
@@ -190,6 +204,7 @@ def save_audio_file(
     voice: str,
     language: str,
     format: str,
+    output_type: str,
     file_size: int,
     duration_ms: Optional[int] = None,
 ) -> None:
@@ -200,9 +215,9 @@ def save_audio_file(
 
         preview = (text_preview or "")[:100]
         cursor.execute("""
-            INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, file_size, duration_ms)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (user_id, filename, preview, voice, language, format, file_size, duration_ms))
+            INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, output_type, file_size, duration_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (user_id, filename, preview, voice, language, format, output_type, file_size, duration_ms))
 
         conn.commit()
     except sqlite3.Error as e:
@@ -219,6 +234,7 @@ async def async_save_audio_file(
     voice: str,
     language: str,
     format: str,
+    output_type: str,
     file_size: int,
     duration_ms: Optional[int] = None,
 ) -> None:
@@ -228,10 +244,10 @@ async def async_save_audio_file(
         preview = (text_preview or "")[:100]
         await conn.execute(
             """
-        INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, file_size, duration_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, output_type, file_size, duration_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
-            (user_id, filename, preview, voice, language, format, file_size, duration_ms),
+            (user_id, filename, preview, voice, language, format, output_type, file_size, duration_ms),
         )
         await conn.commit()
     except Exception as e:

@@ -3,7 +3,14 @@
 # Снижает риск зайти в тупик: всё сохранено в git и на remote.
 
 set -e
-cd "$(dirname "$0")"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)"; then
+    cd "$REPO_ROOT"
+else
+    REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+    cd "$REPO_ROOT"
+fi
 
 if [ ! -d .git ]; then
     echo "Не git-репозиторий. Инициализация: git init && git add -A && git commit -m 'Initial'"

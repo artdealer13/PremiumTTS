@@ -60,6 +60,12 @@ class TTSService:
         }
         return {"code": code_map.get(status, "SYNTHESIS_ERROR"), "message": message}
 
+    @staticmethod
+    def _normalize_output_type(output_type: Optional[str]) -> str:
+        """Normalize requested output type to supported domain values."""
+        value = (output_type or "combined").strip().lower()
+        return value if value in {"combined", "separate"} else "combined"
+
     def __init__(self):
         self.base_dir = Path(__file__).parent.parent
         self.config = Config(self.base_dir)
@@ -241,8 +247,9 @@ class TTSService:
 
             voice_ru = voiceRu or voice
             voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
+            output_type = self._normalize_output_type(outputType)
             logger.info(
-                f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}"
+                f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, output_type={output_type}"
             )
 
             try:
@@ -269,6 +276,7 @@ class TTSService:
                     voice=voice,
                     language=language,
                     format=format,
+                    output_type=output_type,
                     file_size=file_size,
                 )
                 background_tasks.add_task(
@@ -285,6 +293,8 @@ class TTSService:
                     else ("audio/wav" if format == "lpcm" else "audio/ogg")
                 )
                 resp = FileResponse(path=str(output_path), filename=filename, media_type=media_type)
+                resp.headers["x-output-type"] = output_type
+                resp.headers["x-saved-files-count"] = "1"
                 resp.set_cookie("session_id", session_id, max_age=31536000)
                 return resp
 
@@ -406,6 +416,7 @@ class TTSService:
 
             voice_ru = voiceRu or voice
             voice_en = voiceEn if (voiceEn and language == "mixed") else voice_ru
+            output_type = "combined"
 
             try:
                 output_path, filename, timed_segments = await self.pipeline.run(
@@ -431,6 +442,7 @@ class TTSService:
                     voice=voice,
                     language=language,
                     format=format,
+                    output_type=output_type,
                     file_size=file_size,
                 )
                 background_tasks.add_task(
@@ -445,6 +457,7 @@ class TTSService:
                     "status": "success",
                     "file_url": f"/audio/{filename}",
                     "file_name": filename,
+                    "output_type": output_type,
                     "segments": timed_segments,
                     "alignment_map": self.pipeline._compute_word_alignment(timed_segments),
                     "processing_time_ms": processing_time_ms,

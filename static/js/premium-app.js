@@ -899,11 +899,11 @@ class PremiumTTSApp {
         
         if (outputType === 'separate' && estimatedChunks > 1) {
             this.showStatus(
-                `📂 Separate mode: Will create ${estimatedChunks} individual files + 1 combined file (${estimatedChunks + 1} total)`,
+                `📂 Режим «Отдельные части»: будет создано ${estimatedChunks} отдельных файлов + 1 общий (${estimatedChunks + 1} всего)`,
                 'info'
             );
         } else if (outputType === 'combined') {
-            this.showStatus(`🎵 Combined mode: Will create 1 unified audio file`, 'info');
+            this.showStatus(`🎵 Режим «Единый файл»: будет создан 1 итоговый аудиофайл`, 'info');
         }
     }
     
