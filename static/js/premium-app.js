@@ -409,6 +409,14 @@ class PremiumTTSApp {
             errorCount: 0,
         };
         
+        // Health monitoring
+        this.health = {
+            status: 'unknown',
+            lastCheck: null,
+            autoCheckInterval: null,
+            consecutiveFailures: 0,
+        };
+        
         // Voice data
         this.voices = {
             'ru-RU': [
@@ -448,6 +456,8 @@ class PremiumTTSApp {
      * Initialize application
      */
     init() {
+        // Start health monitoring
+        this.startHealthMonitoring();
         this.setupEventListeners();
         this.updateVoiceGrid();
         this.loadFileHistory();
@@ -462,6 +472,9 @@ class PremiumTTSApp {
      * Clean up resources before destruction
      */
     destroy() {
+        // Stop health monitoring
+        this.stopHealthMonitoring();
+        
         // Revoke audio URLs
         Utils.safeRevokeObjectURL(this.resources.currentAudioUrl);
         if (this.resources.currentPreviewAudio) {
@@ -1371,20 +1384,43 @@ class PremiumTTSApp {
                 if (response.ok) {
                     const blob = await response.blob();
                     audioChunks.push(blob);
+                    // Reset failure counter on success
+                    this.health.consecutiveFailures = 0;
                 } else {
-                    console.warn(`Chunk ${i + 1} failed, skipping...`);
+                    // Log detailed error for debugging
+                    const errorText = await response.text().catch(() => 'Unknown error');
+                    console.error(`Chunk ${i + 1} failed (HTTP ${response.status}):`, errorText);
+                    
+                    // Check for authentication errors
+                    if (response.status === 401 || errorText.includes('UNAUTHORIZED') || errorText.includes('401')) {
+                        // Trigger health check to update UI
+                        await this.checkHealth();
+                        throw new Error('Authentication failed: Yandex API credentials not configured. Please restart app with: ./start_premium.sh');
+                    }
+                    
+                    // Retry logic with exponential backoff
+                    if (i < chunks.length && response.status >= 500) {
+                        const retryDelay = Math.min(1000 * Math.pow(2, this.health.consecutiveFailures), 5000);
+                        console.warn(`Server error, retrying after ${retryDelay}ms...`);
+                        await new Promise(resolve => setTimeout(resolve, retryDelay));
+                        this.health.consecutiveFailures++;
+                    }
                 }
                 
                 await new Promise(resolve => setTimeout(resolve, CONFIG.CHUNK_DELAY_MS));
                 
             } catch (error) {
                 if (error.name === 'AbortError') throw error;
+                // Re-throw authentication errors
+                if (error.message && error.message.includes('Authentication failed')) {
+                    throw error;
+                }
                 console.warn(`Error processing chunk ${i + 1}:`, error);
             }
         }
         
         if (audioChunks.length === 0) {
-            throw new Error('No chunks could be processed successfully');
+            throw new Error('No chunks could be processed successfully. Check console for details or try restarting with ./start_premium.sh');
         }
         
         this.updateProgress(totalChunks, totalChunks, '🎵 Combining audio segments into final file...');
@@ -2105,6 +2141,104 @@ class PremiumTTSApp {
             errorCount: this.analytics.errorCount,
             events: this.analytics.events,
         };
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Health Monitoring
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * Start health monitoring
+     */
+    startHealthMonitoring() {
+        // Initial check
+        this.checkHealth();
+        
+        // Periodic checks every 30 seconds
+        this.health.checkInterval = setInterval(() => {
+            this.checkHealth();
+        }, 30000);
+        
+        console.log('🏥 Health monitoring started');
+    }
+
+    /**
+     * Stop health monitoring
+     */
+    stopHealthMonitoring() {
+        if (this.health.checkInterval) {
+            clearInterval(this.health.checkInterval);
+            this.health.checkInterval = null;
+            console.log('🏥 Health monitoring stopped');
+        }
+    }
+
+    /**
+     * Check backend health
+     */
+    async checkHealth() {
+        try {
+            const response = await fetch('/health');
+            const data = await response.json();
+            
+            this.health.lastCheck = Date.now();
+            this.health.isHealthy = data.status === 'ok';
+            this.health.authMethod = data.auth_method || 'unknown';
+            this.health.consecutiveFailures = 0;
+            
+            this.updateHealthStatus();
+        } catch (error) {
+            console.warn('❌ Health check failed:', error);
+            this.health.lastCheck = Date.now();
+            this.health.isHealthy = false;
+            this.health.consecutiveFailures++;
+            
+            this.updateHealthStatus();
+        }
+    }
+
+    /**
+     * Update health status UI indicator
+     */
+    updateHealthStatus() {
+        let badge = document.getElementById('health-status-badge');
+        
+        // Create badge if doesn't exist
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.id = 'health-status-badge';
+            badge.style.cssText = `
+                position: fixed;
+                top: 10px;
+                right: 10px;
+                padding: 6px 12px;
+                border-radius: 4px;
+                font-size: 12px;
+                font-weight: 500;
+                z-index: 9999;
+                cursor: help;
+                transition: all 0.3s ease;
+            `;
+            document.body.appendChild(badge);
+        }
+        
+        // Update badge based on health status
+        if (this.health.isHealthy) {
+            badge.style.backgroundColor = '#10b981';
+            badge.style.color = 'white';
+            badge.textContent = '● API OK';
+            badge.title = `Auth: ${this.health.authMethod}\nLast check: ${new Date(this.health.lastCheck).toLocaleTimeString()}`;
+        } else if (this.health.consecutiveFailures >= 3) {
+            badge.style.backgroundColor = '#ef4444';
+            badge.style.color = 'white';
+            badge.textContent = '● API Error';
+            badge.title = `Health checks failing\nConsecutive failures: ${this.health.consecutiveFailures}\nLast check: ${new Date(this.health.lastCheck).toLocaleTimeString()}`;
+        } else {
+            badge.style.backgroundColor = '#f59e0b';
+            badge.style.color = 'white';
+            badge.textContent = '● API Degraded';
+            badge.title = `Health check issues\nConsecutive failures: ${this.health.consecutiveFailures}\nLast check: ${new Date(this.health.lastCheck).toLocaleTimeString()}`;
+        }
     }
 }
 

@@ -52,6 +52,12 @@ class Config:
         
         # Load service account
         self.service_account = self._load_service_account()
+        
+        # Validate configuration
+        self._validate_config()
+        
+        # Validate configuration
+        self._validate_config()
     
     def _create_directories(self) -> None:
         """Create all required directories."""
@@ -184,3 +190,28 @@ class Config:
         
         logger.info(f"Service account loaded successfully from {path}")
         return account
+    
+    def _validate_config(self) -> None:
+        """Validate critical configuration on startup."""
+        # Check if any auth method is configured
+        has_api_key = bool(settings.yandex_api_key)
+        has_service_account = self.service_account is not None
+        
+        if not has_api_key and not has_service_account:
+            logger.warning(
+                "⚠️  NO YANDEX CREDENTIALS CONFIGURED\n"
+                "   App will start but synthesis will fail with 401 errors.\n"
+                "   Solution:\n"
+                "   1. Run: ./start_premium.sh (loads yandex_api_env.sh)\n"
+                "   2. OR add service_account_key.json to project root\n"
+                "   See: YANDEX_SETUP.md or QUICKSTART.md"
+            )
+        elif has_api_key:
+            key_preview = settings.yandex_api_key[:20] + "..."
+            logger.info(f"✅ YANDEX_API_KEY configured: {key_preview}")
+            if settings.yandex_folder_id:
+                logger.info(f"✅ YANDEX_FOLDER_ID: {settings.yandex_folder_id}")
+        elif has_service_account:
+            folder = self.service_account.get("folder_id", "unknown")
+            logger.info(f"✅ Service account loaded (folder: {folder})")
+

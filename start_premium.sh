@@ -22,12 +22,22 @@ source .venv/bin/activate
 if [[ ! -f ".env" ]]; then
     # Fallback: попробуем yandex_api_env.sh (совместимость с macOS)
     if [[ -f "yandex_api_env.sh" ]]; then
+        echo "🔑 Loading Yandex API credentials..."
         set +u
         source "yandex_api_env.sh"
         set -u
+        
+        # Проверка что ключи загружены
+        if [[ -n "${YANDEX_API_KEY:-}" ]]; then
+            echo "✅ YANDEX_API_KEY loaded (${#YANDEX_API_KEY} chars)"
+        fi
+        if [[ -n "${YANDEX_FOLDER_ID:-}" ]]; then
+            echo "✅ YANDEX_FOLDER_ID: $YANDEX_FOLDER_ID"
+        fi
     else
-        echo "❌ .env не найден. Запусти: ./scripts/setup_ubuntu.sh"
-        exit 1
+        echo "⚠️  Warning: No .env or yandex_api_env.sh found"
+        echo "   App will start but synthesis may fail without credentials"
+        echo "   See: QUICKSTART.md or YANDEX_SETUP.md"
     fi
 fi
 
