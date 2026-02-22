@@ -1,7 +1,8 @@
 """SQLite database for TTS synthesis history (coursework)."""
+
 import sqlite3
 from pathlib import Path
-from typing import List, Dict, Any, Optional, TypedDict
+from typing import List, Optional, TypedDict
 
 import aiosqlite
 from loguru import logger
@@ -11,6 +12,7 @@ DATABASE_PATH = Path(__file__).parent.parent / "tts_database.db"
 
 class AudioFileRecord(TypedDict):
     """Type-safe audio file record."""
+
     id: int
     user_id: int
     filename: str
@@ -26,6 +28,7 @@ class AudioFileRecord(TypedDict):
 
 class UserStatsRecord(TypedDict):
     """Type-safe user statistics record."""
+
     total_syntheses: int
     successful: int
     failed: int
@@ -113,9 +116,7 @@ def init_database() -> None:
     """)
 
     # Hot-path indexes for session, chronology, and status queries
-    cursor.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_session_id ON users(session_id)"
-    )
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_session_id ON users(session_id)")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_audio_files_user_created ON audio_files(user_id, created_at DESC)"
     )
@@ -138,7 +139,7 @@ def init_database() -> None:
 
 def get_or_create_user(session_id: str) -> int:
     """Получить или создать пользователя по session_id.
-    
+
     Uses INSERT OR IGNORE for atomic idempotency under concurrent access.
     """
     conn = _connect()
@@ -146,10 +147,7 @@ def get_or_create_user(session_id: str) -> int:
         cursor = conn.cursor()
 
         # Atomic: INSERT OR IGNORE ensures idempotency
-        cursor.execute(
-            "INSERT OR IGNORE INTO users (session_id) VALUES (?)",
-            (session_id,)
-        )
+        cursor.execute("INSERT OR IGNORE INTO users (session_id) VALUES (?)", (session_id,))
         conn.commit()
 
         # Now guaranteed to exist
@@ -168,23 +166,17 @@ def get_or_create_user(session_id: str) -> int:
 
 async def async_get_or_create_user(session_id: str) -> int:
     """Async version of get_or_create_user.
-    
+
     Uses INSERT OR IGNORE for atomic idempotency under concurrent access.
     """
     conn = await _aconnect()
     try:
         # Atomic: INSERT OR IGNORE ensures idempotency
-        await conn.execute(
-            "INSERT OR IGNORE INTO users (session_id) VALUES (?)",
-            (session_id,)
-        )
+        await conn.execute("INSERT OR IGNORE INTO users (session_id) VALUES (?)", (session_id,))
         await conn.commit()
 
         # Now guaranteed to exist
-        cursor = await conn.execute(
-            "SELECT id FROM users WHERE session_id = ?",
-            (session_id,)
-        )
+        cursor = await conn.execute("SELECT id FROM users WHERE session_id = ?", (session_id,))
         result = await cursor.fetchone()
         if not result:
             raise RuntimeError(f"User creation failed for session_id={session_id}")
@@ -214,10 +206,23 @@ def save_audio_file(
         cursor = conn.cursor()
 
         preview = (text_preview or "")[:100]
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, output_type, file_size, duration_ms)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (user_id, filename, preview, voice, language, format, output_type, file_size, duration_ms))
+        """,
+            (
+                user_id,
+                filename,
+                preview,
+                voice,
+                language,
+                format,
+                output_type,
+                file_size,
+                duration_ms,
+            ),
+        )
 
         conn.commit()
     except sqlite3.Error as e:
@@ -247,7 +252,17 @@ async def async_save_audio_file(
         INSERT INTO audio_files (user_id, filename, text_preview, voice, language, format, output_type, file_size, duration_ms)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """,
-            (user_id, filename, preview, voice, language, format, output_type, file_size, duration_ms),
+            (
+                user_id,
+                filename,
+                preview,
+                voice,
+                language,
+                format,
+                output_type,
+                file_size,
+                duration_ms,
+            ),
         )
         await conn.commit()
     except Exception as e:
@@ -269,10 +284,13 @@ def log_synthesis(
     try:
         cursor = conn.cursor()
 
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO synthesis_logs (user_id, text_length, processing_time_ms, status, error_message)
             VALUES (?, ?, ?, ?, ?)
-        """, (user_id, text_length, processing_time_ms, status, error_message))
+        """,
+            (user_id, text_length, processing_time_ms, status, error_message),
+        )
 
         conn.commit()
     except sqlite3.Error as e:
@@ -313,11 +331,14 @@ def get_user_files(user_id: int) -> List[AudioFileRecord]:
     try:
         cursor = conn.cursor()
 
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT * FROM audio_files
             WHERE user_id = ?
             ORDER BY created_at DESC
-        """, (user_id,))
+        """,
+            (user_id,),
+        )
 
         files = [dict(row) for row in cursor.fetchall()]
         return files  # type: ignore
@@ -355,7 +376,8 @@ def get_user_stats(user_id: int) -> UserStatsRecord:
     try:
         cursor = conn.cursor()
 
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT
                 COALESCE(COUNT(*), 0) as total_syntheses,
                 COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) as successful,
@@ -364,7 +386,9 @@ def get_user_stats(user_id: int) -> UserStatsRecord:
                 COALESCE(SUM(text_length), 0) as total_characters
             FROM synthesis_logs
             WHERE user_id = ?
-        """, (user_id,))
+        """,
+            (user_id,),
+        )
 
         row = cursor.fetchone()
         if not row:

@@ -109,9 +109,10 @@ class SynthesisPipeline:
 
             if seg_lang == "en-US":
                 letters_only = re.sub(r"[^A-Za-z]", "", seg_text)
-                if (
-                    len(letters_only) < self._min_mixed_en_segment_chars
-                    and not self._is_special_short_english_term(seg_text)
+                if len(
+                    letters_only
+                ) < self._min_mixed_en_segment_chars and not self._is_special_short_english_term(
+                    seg_text
                 ):
                     seg_lang = "ru-RU"
                     collapsed_count += 1
@@ -166,6 +167,17 @@ class SynthesisPipeline:
         return audio_path.with_suffix(audio_path.suffix + ".segments.json")
 
     @staticmethod
+    def _write_audio_atomically(path: Path, final_audio: bytes) -> None:
+        """Write audio bytes atomically via .tmp file, cleaning leftovers on failure."""
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        try:
+            tmp_path.write_bytes(final_audio)
+            tmp_path.replace(path)  # atomic on the same filesystem
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+    @staticmethod
     def _compute_word_alignment(
         timed_segments: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
@@ -216,6 +228,30 @@ class SynthesisPipeline:
         except OSError as err:
             logger.warning(f"Failed to write timing cache {timings_path.name}: {err}")
 
+    @staticmethod
+    def _rebuild_mixed_timed_segments(
+        segments: List[Dict[str, Any]],
+        word_duration_ms: int = 120,
+        pause_ms: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Reconstruct approximate timing map for mixed cached audio when metadata is missing."""
+        cursor = 0
+        rebuilt_timed_segments: List[Dict[str, Any]] = []
+
+        for segment in segments:
+            duration = max(1, len((segment.get("text") or "").split())) * word_duration_ms
+            rebuilt_timed_segments.append(
+                {
+                    "text": segment.get("text", ""),
+                    "language": segment.get("language", "ru-RU"),
+                    "start_ms": cursor,
+                    "end_ms": cursor + duration,
+                }
+            )
+            cursor += duration + pause_ms
+
+        return rebuilt_timed_segments
+
     def _resolve_cached_audio_path(self, cache_hash: str, format: str) -> Tuple[Path, str]:
         ext = {"mp3": "mp3", "oggopus": "ogg", "lpcm": "wav"}.get(format, "mp3")
         filename = f"CACHE_{cache_hash[:16]}.{ext}"
@@ -235,9 +271,7 @@ class SynthesisPipeline:
     ) -> str:
         """Валидация и санитизация входных данных. Returns sanitized text."""
         if language not in ("ru-RU", "en-US", "mixed"):
-            raise ValidationError(
-                "Неподдерживаемый язык. Используйте ru-RU, en-US или mixed."
-            )
+            raise ValidationError("Неподдерживаемый язык. Используйте ru-RU, en-US или mixed.")
 
         # Sanitize and validate text (includes length check)
         sanitized_text = self.text_sanitizer.sanitize(text, max_length=TEXT_MAX_LENGTH)
@@ -258,9 +292,7 @@ class SynthesisPipeline:
 
         allowed_emotions = {"neutral", "good", "evil"}
         if not emotion or str(emotion).strip().lower() not in allowed_emotions:
-            raise ValidationError(
-                "Неподдерживаемая эмоция. Используйте: neutral, good или evil"
-            )
+            raise ValidationError("Неподдерживаемая эмоция. Используйте: neutral, good или evil")
 
         # Validate voice parameters
         if language == "mixed":
@@ -365,12 +397,14 @@ class SynthesisPipeline:
                         res, format
                     )
                     end_time_ms = current_time_ms + duration_ms
-                    timed_segments.append({
-                        "text": batch[i]["text"],
-                        "language": batch[i]["language"],
-                        "start_ms": current_time_ms,
-                        "end_ms": end_time_ms,
-                    })
+                    timed_segments.append(
+                        {
+                            "text": batch[i]["text"],
+                            "language": batch[i]["language"],
+                            "start_ms": current_time_ms,
+                            "end_ms": end_time_ms,
+                        }
+                    )
                     current_time_ms = end_time_ms + pause_ms
                 else:
                     logger.warning(f"Empty audio chunk for segment {i}")
@@ -390,6 +424,36 @@ class SynthesisPipeline:
             "Synthesis failed - no audio chunks generated. "
             "Проверьте ключ/права Yandex и выбранные голоса."
         )
+
+    def _handle_partial_synthesis_errors(
+        self,
+        errors: List[str],
+        total_segments: int,
+        successful_segments: int,
+    ) -> None:
+        """Handle partial synthesis failures and raise on unsafe failure ratio."""
+        if not errors:
+            return
+
+        error_ratio = len(errors) / total_segments
+        if error_ratio > 0.5:
+            # Majority of segments failed — returning a fragment is worse than an error
+            logger.error(
+                f"Partial failure threshold exceeded: "
+                f"{len(errors)}/{total_segments} segments failed ({error_ratio:.0%})"
+            )
+            self._map_errors_to_exception(errors)
+        else:
+            logger.warning(
+                f"Partial synthesis: {successful_segments}/{total_segments} segments OK "
+                f"({error_ratio:.0%} failure rate) — returning partial audio"
+            )
+
+    async def _resolve_provider_context(self) -> Tuple[str, str]:
+        """Resolve IAM token and folder_id for provider calls."""
+        iam_token = "" if settings.yandex_api_key else await self.yandex_client.get_iam_token()
+        folder_id = self._folder_id or ""
+        return iam_token, folder_id
 
     async def run(
         self,
@@ -457,10 +521,18 @@ class SynthesisPipeline:
         cached_path, cached_filename = self._resolve_cached_audio_path(cache_hash, format)
         if cached_path.exists() and cached_path.stat().st_size > 0:
             logger.info(f"✅ Cache hit: {cached_filename} (skip Yandex synthesis)")
-            return cached_path, cached_filename, self._load_cached_timed_segments(cached_path)
+            cached_segments = self._load_cached_timed_segments(cached_path)
+            if not cached_segments and language == "mixed":
+                logger.warning(
+                    "Cache hit without timing metadata for mixed mode; rebuilding segments from detector"
+                )
+                rebuilt = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
+                cached_segments = self._rebuild_mixed_timed_segments(rebuilt)
+                self._save_cached_timed_segments(cached_path, cached_segments)
 
-        iam_token = "" if settings.yandex_api_key else await self.yandex_client.get_iam_token()
-        folder_id = self._folder_id or ""
+            return cached_path, cached_filename, cached_segments
+
+        iam_token, folder_id = await self._resolve_provider_context()
 
         segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
         logger.debug(f"Prepared {len(segments)} segments for synthesis")
@@ -483,20 +555,11 @@ class SynthesisPipeline:
             logger.error(f"No audio chunks generated. Errors: {errors}")
             self._map_errors_to_exception(errors)
 
-        if errors:
-            error_ratio = len(errors) / len(segments)
-            if error_ratio > 0.5:
-                # Majority of segments failed — returning a fragment is worse than an error
-                logger.error(
-                    f"Partial failure threshold exceeded: "
-                    f"{len(errors)}/{len(segments)} segments failed ({error_ratio:.0%})"
-                )
-                self._map_errors_to_exception(errors)
-            else:
-                logger.warning(
-                    f"Partial synthesis: {len(audio_chunks)}/{len(segments)} segments OK "
-                    f"({error_ratio:.0%} failure rate) — returning partial audio"
-                )
+        self._handle_partial_synthesis_errors(
+            errors=errors,
+            total_segments=len(segments),
+            successful_segments=len(audio_chunks),
+        )
 
         if len(audio_chunks) == 1:
             final_audio = audio_chunks[0]
@@ -513,15 +576,8 @@ class SynthesisPipeline:
 
         path, filename = self._resolve_cached_audio_path(cache_hash, format)
 
-        # Atomic write: write to .tmp then rename so a partial disk-full write
-        # never leaves a corrupt file that passes the cached_path.stat().st_size > 0 check.
-        tmp_path = path.with_suffix(path.suffix + ".tmp")
-        try:
-            tmp_path.write_bytes(final_audio)
-            tmp_path.replace(path)  # atomic on the same filesystem
-        except OSError:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        # Atomic write: write to .tmp then rename so partial writes never pollute cache.
+        self._write_audio_atomically(path, final_audio)
         self._save_cached_timed_segments(path, timed_segments)
         logger.info(f"✅ Synthesis complete: {filename} ({len(final_audio):,} bytes)")
         logger.info(

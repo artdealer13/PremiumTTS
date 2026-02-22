@@ -1,12 +1,17 @@
 """API tests with mocked Yandex client — no real HTTP calls"""
+
 import asyncio
 import tempfile
 import sys
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch, MagicMock, AsyncMock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from app.language_detector import LINGUA_AVAILABLE
+
 
 # Fake service account for Config mock
 FAKE_SA = {
@@ -24,9 +29,11 @@ SYNTHESIZE_CALLS = []
 def _mock_yandex_client():
     m = MagicMock()
     m.get_iam_token = AsyncMock(return_value="fake_iam_token")
+
     def _record_synth(*args, **kwargs):
         SYNTHESIZE_CALLS.append((args[0], args[1], args[2]))  # text, voice, lang
         return b"\xff\xfb\x90\x00" + b"\x00" * 200
+
     m.synthesize = AsyncMock(side_effect=_record_synth)
     m.synthesize_with_retry = AsyncMock(side_effect=_record_synth)
     m.close = AsyncMock(return_value=None)
@@ -38,12 +45,14 @@ def _mock_yandex_client():
 def _get_app(*args, **kwargs):
     """Приложение с замоканными Config._load_service_account и YandexClient."""
     from app.tts_service import app
+
     return app
 
 
 def _client():
     """Async HTTP client — ASGITransport требует AsyncClient (handle_async_request)."""
     import httpx
+
     app = _get_app()
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -120,6 +129,28 @@ class TestAPI(unittest.TestCase):
 
         _run(_test())
 
+    def test_synthesize_premium_sets_output_headers_and_session_cookie(self):
+        """synthesize_premium keeps stable response headers for clients."""
+
+        async def _test():
+            r = await self.client.post(
+                "/synthesize_premium",
+                data={
+                    "text": "Привет",
+                    "voice": "oksana",
+                    "format": "mp3",
+                    "sampleRate": "48000",
+                    "language": "ru-RU",
+                    "outputType": "separate",
+                },
+            )
+            self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")
+            self.assertEqual(r.headers.get("x-output-type"), "separate")
+            self.assertEqual(r.headers.get("x-saved-files-count"), "1")
+            self.assertIn("session_id=", (r.headers.get("set-cookie") or ""))
+
+        _run(_test())
+
     def test_post_synthesize_mixed_two_voices_mocked(self):
         async def _test():
             r = await self.client.post(
@@ -143,11 +174,13 @@ class TestAPI(unittest.TestCase):
 
     def test_post_mixed_voice_en_restricted_to_john_lea(self):
         """Mixed mode: EN segments must use only safe voices (john/lea); unknown voiceEn falls back to john."""
+
         async def _test():
+            unique_text = f"Привет. Hello world {uuid.uuid4().hex}."
             r = await self.client.post(
                 "/synthesize_premium",
                 data={
-                    "text": "Привет. Hello world.",
+                    "text": unique_text,
                     "voice": "oksana",
                     "voiceRu": "oksana",
                     "voiceEn": "alice",  # not in safe set — must be normalized to john
@@ -166,6 +199,7 @@ class TestAPI(unittest.TestCase):
 
     def test_post_mixed_too_many_segments_rejected(self):
         """Mixed with >100 segments returns 400."""
+
         async def _test():
             # Changed: use real English sentences with indicators to force segmentation
             # "Привет. This is test." creates 2 segments, * 51 = 102 segments
@@ -189,8 +223,12 @@ class TestAPI(unittest.TestCase):
 
         _run(_test())
 
+    @unittest.skipUnless(
+        LINGUA_AVAILABLE, "lingua-language-detector not installed — boundary chains require lingua"
+    )
     def test_synthesize_v2_mixed_language_boundaries_regression(self):
         """/synthesize_v2 must keep stable mixed language boundaries for key scenarios."""
+
         async def _test():
             cases = [
                 ("Это называется machine learning и deep neural networks", "ru-RU→en-US"),
@@ -228,6 +266,30 @@ class TestAPI(unittest.TestCase):
                     expected_chain,
                     f"Unexpected chain for '{text}': got {chain}, expected {expected_chain}",
                 )
+
+        _run(_test())
+
+    def test_synthesize_v2_sets_combined_output_type_and_session_cookie(self):
+        """synthesize_v2 must keep stable request-context outputs for clients."""
+
+        async def _test():
+            r = await self.client.post(
+                "/synthesize_v2",
+                data={
+                    "text": "Hello world",
+                    "voice": "john",
+                    "format": "mp3",
+                    "sampleRate": "48000",
+                    "language": "en-US",
+                    "speed": "1.0",
+                    "emotion": "neutral",
+                },
+            )
+            self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")
+            data = r.json()
+            self.assertEqual(data.get("status"), "success")
+            self.assertEqual(data.get("output_type"), "combined")
+            self.assertIn("session_id=", (r.headers.get("set-cookie") or ""))
 
         _run(_test())
 
@@ -279,6 +341,36 @@ class TestAPI(unittest.TestCase):
             detail = (r.json() or {}).get("detail", {})
             self.assertEqual(detail.get("code"), "VALIDATION_ERROR")
             self.assertIn("Неподдерживаемый язык", detail.get("message", ""))
+
+        _run(_test())
+
+    def test_synthesize_v2_unexpected_error_keeps_structured_500(self):
+        """Unexpected runtime failure in pipeline must return structured internal error."""
+
+        async def _test():
+            from app.tts_service import service
+
+            original_run = service.pipeline.run
+            service.pipeline.run = AsyncMock(side_effect=RuntimeError("boom"))
+            try:
+                r = await self.client.post(
+                    "/synthesize_v2",
+                    data={
+                        "text": "Hello",
+                        "voice": "john",
+                        "format": "mp3",
+                        "sampleRate": "48000",
+                        "language": "en-US",
+                        "speed": "1.0",
+                        "emotion": "neutral",
+                    },
+                )
+                self.assertEqual(r.status_code, 500)
+                detail = (r.json() or {}).get("detail", {})
+                self.assertEqual(detail.get("code"), "SYNTHESIS_INTERNAL")
+                self.assertEqual(detail.get("message"), "Internal server error")
+            finally:
+                service.pipeline.run = original_run
 
         _run(_test())
 
@@ -339,8 +431,34 @@ class TestAPI(unittest.TestCase):
 
         _run(_test())
 
+    def test_cleanup_endpoints_response_schema_stable(self):
+        """Cleanup endpoints keep stable payload contract for UI/client parsing."""
+
+        async def _test():
+            required_keys = {
+                "status",
+                "deleted_count",
+                "deleted_audio_count",
+                "deleted_temp_count",
+                "deleted_size_mb",
+                "message",
+            }
+
+            for endpoint in ("/files/cleanup?days=7", "/files/all"):
+                response = await self.client.delete(endpoint)
+                self.assertEqual(response.status_code, 200, endpoint)
+                payload = response.json()
+
+                self.assertEqual(payload.get("status"), "success")
+                self.assertTrue(required_keys.issubset(set(payload.keys())), endpoint)
+                self.assertIsInstance(payload.get("deleted_count"), int)
+                self.assertIsInstance(payload.get("message"), str)
+
+        _run(_test())
+
     def test_get_api_history_without_cookie(self):
         """Без cookie — пустой список."""
+
         async def _test():
             r = await self.client.get("/api/history")
             self.assertEqual(r.status_code, 200)
@@ -351,6 +469,7 @@ class TestAPI(unittest.TestCase):
 
     def test_get_api_stats_without_cookie(self):
         """Без cookie — пустая статистика."""
+
         async def _test():
             r = await self.client.get("/api/stats")
             self.assertEqual(r.status_code, 200)
@@ -358,8 +477,10 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(data.get("stats"), {})
 
         _run(_test())
+
     def test_integration_text_to_file_contract(self):
         """Full integration: text → endpoint → saved file with observable metadata."""
+
         async def _test():
             import tempfile
             from pathlib import Path

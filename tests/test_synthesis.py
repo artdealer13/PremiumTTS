@@ -1,10 +1,11 @@
 """Unit tests for SynthesisPipeline — конвейер синтеза (чистая логика)."""
+
 import asyncio
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -60,6 +61,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+
         if self.tmp_dir.exists():
             shutil.rmtree(self.tmp_dir)
 
@@ -177,8 +179,8 @@ class TestSynthesisPipeline(unittest.TestCase):
     def test_uses_synthesize_with_retry_not_synthesize(self):
         """Pipeline должен использовать synthesize_with_retry для надёжности."""
         # Verify that synthesize_with_retry exists and is called
-        self.assertTrue(hasattr(self.pipeline.yandex_client, 'synthesize_with_retry'))
-        
+        self.assertTrue(hasattr(self.pipeline.yandex_client, "synthesize_with_retry"))
+
         path, _, _ = self._run(
             self.pipeline.run(
                 text="Test text",
@@ -190,7 +192,7 @@ class TestSynthesisPipeline(unittest.TestCase):
                 language="ru-RU",
             )
         )
-        
+
         # synthesize_with_retry should be called, not synthesize
         self.pipeline.yandex_client.synthesize_with_retry.assert_called()
         self.assertTrue(path.exists())
@@ -199,13 +201,14 @@ class TestSynthesisPipeline(unittest.TestCase):
         """Pipeline должен использовать TextSanitizer для валидации."""
         # Verify TextSanitizer is initialized
         from app.text_sanitizer import TextSanitizer
+
         self.assertIsInstance(self.pipeline.text_sanitizer, TextSanitizer)
 
     def test_sanitized_text_used_in_mixed_mode(self):
         """В mixed mode должен использоваться sanitized текст."""
         # Test with text that has extra spaces
         text_with_spaces = "Привет    Hello  "
-        
+
         path, _, _ = self._run(
             self.pipeline.run(
                 text=text_with_spaces,
@@ -217,7 +220,7 @@ class TestSynthesisPipeline(unittest.TestCase):
                 language="mixed",
             )
         )
-        
+
         # detect_segments should be called with sanitized text (normalized spaces)
         called_text = self.pipeline.language_detector.detect_segments.call_args[0][0]
         # Sanitized text should not have multiple consecutive spaces
@@ -234,7 +237,7 @@ class TestSynthesisPipeline(unittest.TestCase):
                 {"text": "Пока", "language": "ru-RU"},
             ]
         )
-        
+
         path, _, _ = self._run(
             self.pipeline.run(
                 text="Привет Hello Пока",
@@ -246,7 +249,7 @@ class TestSynthesisPipeline(unittest.TestCase):
                 language="mixed",
             )
         )
-        
+
         # combine_chunks should be called because we have multiple segments
         self.pipeline.audio_processor.combine_chunks.assert_called_once()
         self.assertTrue(path.exists())
@@ -264,7 +267,7 @@ class TestSynthesisPipeline(unittest.TestCase):
                 language="ru-RU",
             )
         )
-        
+
         # combine_chunks should NOT be called for single chunk
         self.pipeline.audio_processor.combine_chunks.assert_not_called()
         self.assertTrue(path.exists())
@@ -369,6 +372,61 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.assertEqual(first_segments, second_segments)
         self.assertEqual(self.pipeline.yandex_client.synthesize_with_retry.call_count, first_calls)
 
+    def test_rebuild_mixed_timed_segments_is_deterministic(self):
+        """Rebuilt mixed timings should keep deterministic monotonic windows."""
+        rebuilt = self.pipeline._rebuild_mixed_timed_segments(
+            [
+                {"text": "Привет", "language": "ru-RU"},
+                {"text": "Hello world", "language": "en-US"},
+            ]
+        )
+
+        self.assertEqual(len(rebuilt), 2)
+        self.assertEqual(rebuilt[0]["start_ms"], 0)
+        self.assertEqual(rebuilt[0]["end_ms"], 120)
+        self.assertEqual(rebuilt[1]["start_ms"], 170)
+        self.assertEqual(rebuilt[1]["end_ms"], 410)
+
+    def test_mixed_cache_hit_rebuilds_missing_timing_metadata(self):
+        """On mixed cache hit without .segments.json, pipeline should rebuild and persist timings."""
+        text = "Привет Hello"
+
+        first_path, first_filename, _ = self._run(
+            self.pipeline.run(
+                text=text,
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="mixed",
+            )
+        )
+
+        timings_path = self.pipeline._timings_path_for_audio(first_path)
+        self.assertTrue(timings_path.exists())
+        timings_path.unlink()
+        self.assertFalse(timings_path.exists())
+
+        second_path, second_filename, rebuilt_segments = self._run(
+            self.pipeline.run(
+                text=text,
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="mixed",
+            )
+        )
+
+        self.assertEqual(first_path, second_path)
+        self.assertEqual(first_filename, second_filename)
+        self.assertGreaterEqual(len(rebuilt_segments), 1)
+        self.assertTrue(timings_path.exists())
+
+        self.assertEqual(self.pipeline.yandex_client.synthesize_with_retry.call_count, 2)
+
     def test_mixed_short_non_term_en_segment_collapses_to_ru(self):
         """Короткое EN-вкрапление (<3) без спецтермина не должно переключать голос."""
         self.pipeline.language_detector.detect_segments = MagicMock(
@@ -428,6 +486,85 @@ class TestSynthesisPipeline(unittest.TestCase):
         )
 
         self.assertEqual([s["language"] for s in segments], ["en-US", "ru-RU", "en-US"])
+
+    def test_handle_partial_synthesis_errors_raises_on_majority_failures(self):
+        """If more than half segments fail, pipeline must escalate via mapped exception."""
+        self.pipeline._map_errors_to_exception = MagicMock(side_effect=SynthesisError("boom"))
+
+        with self.assertRaises(SynthesisError):
+            self.pipeline._handle_partial_synthesis_errors(
+                errors=["e1", "e2", "e3"],
+                total_segments=5,
+                successful_segments=2,
+            )
+
+        self.pipeline._map_errors_to_exception.assert_called_once_with(["e1", "e2", "e3"])
+
+    def test_handle_partial_synthesis_errors_allows_minor_failures(self):
+        """If failure ratio is <=50%, pipeline returns partial audio without escalation."""
+        self.pipeline._map_errors_to_exception = MagicMock()
+
+        self.pipeline._handle_partial_synthesis_errors(
+            errors=["e1", "e2"],
+            total_segments=5,
+            successful_segments=3,
+        )
+
+        self.pipeline._map_errors_to_exception.assert_not_called()
+
+    def test_handle_partial_synthesis_errors_no_errors_noop(self):
+        """No errors means no exception mapping and no side effects."""
+        self.pipeline._map_errors_to_exception = MagicMock()
+
+        self.pipeline._handle_partial_synthesis_errors(
+            errors=[],
+            total_segments=3,
+            successful_segments=3,
+        )
+
+        self.pipeline._map_errors_to_exception.assert_not_called()
+
+    def test_resolve_provider_context_uses_api_key_without_iam_fetch(self):
+        """With API key configured, pipeline should skip IAM token retrieval."""
+        with patch("app.synthesis.settings.yandex_api_key", "test_api_key"):
+            iam_token, folder_id = self._run(self.pipeline._resolve_provider_context())
+
+        self.assertEqual(iam_token, "")
+        self.assertEqual(folder_id, "")
+        self.pipeline.yandex_client.get_iam_token.assert_not_awaited()
+
+    def test_resolve_provider_context_fetches_iam_without_api_key(self):
+        """Without API key, pipeline should request IAM token from client."""
+        self.pipeline._folder_id = "folder-123"
+
+        with patch("app.synthesis.settings.yandex_api_key", ""):
+            iam_token, folder_id = self._run(self.pipeline._resolve_provider_context())
+
+        self.assertEqual(iam_token, "fake_token")
+        self.assertEqual(folder_id, "folder-123")
+        self.pipeline.yandex_client.get_iam_token.assert_awaited_once()
+
+    def test_write_audio_atomically_writes_target_file(self):
+        """Atomic helper should persist payload to target path on success."""
+        target = self.tmp_dir / "atomic_ok.mp3"
+        payload = b"abc123"
+
+        self.pipeline._write_audio_atomically(target, payload)
+
+        self.assertTrue(target.exists())
+        self.assertEqual(target.read_bytes(), payload)
+
+    def test_write_audio_atomically_cleans_tmp_on_replace_error(self):
+        """Atomic helper must remove .tmp file if replace fails."""
+        target = self.tmp_dir / "atomic_fail.mp3"
+        tmp_path = target.with_suffix(target.suffix + ".tmp")
+
+        with patch.object(Path, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaises(OSError):
+                self.pipeline._write_audio_atomically(target, b"payload")
+
+        self.assertFalse(tmp_path.exists())
+        self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":

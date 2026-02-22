@@ -34,7 +34,7 @@ except Exception:
 
 # ── langdetect (legacy fallback, used only if lingua absent) ──────────────────
 try:
-    from langdetect import detect_langs, DetectorFactory, LangDetectException
+    from langdetect import detect_langs, DetectorFactory
 
     DetectorFactory.seed = 0
     LANGDETECT_AVAILABLE = True
@@ -61,33 +61,124 @@ class LanguageDetector:
     LOANWORDS: frozenset = frozenset(
         {
             # Tech / brand names always pronounced in Russian context
-            "api", "app", "web", "email", "login", "online", "offline",
-            "wifi", "bluetooth", "iphone", "android", "windows", "mac",
-            "ios", "google", "youtube", "pdf", "jpeg", "mp3", "html",
-            "css", "javascript", "python", "github", "linux", "ubuntu",
+            "api",
+            "app",
+            "web",
+            "email",
+            "login",
+            "online",
+            "offline",
+            "wifi",
+            "bluetooth",
+            "iphone",
+            "android",
+            "windows",
+            "mac",
+            "ios",
+            "google",
+            "youtube",
+            "pdf",
+            "jpeg",
+            "mp3",
+            "html",
+            "css",
+            "javascript",
+            "python",
+            "github",
+            "linux",
+            "ubuntu",
             # Two-letter abbreviations that are read letter-by-letter in RU
-            "ok", "okay", "it", "ai", "ml", "pc", "usb", "ssd", "ram",
-            "cpu", "gpu", "ceo", "hr", "pr", "qa", "ux", "ui", "seo",
-            "crm", "vpn", "ip", "id",
+            "ok",
+            "okay",
+            "it",
+            "ai",
+            "ml",
+            "pc",
+            "usb",
+            "ssd",
+            "ram",
+            "cpu",
+            "gpu",
+            "ceo",
+            "hr",
+            "pr",
+            "qa",
+            "ux",
+            "ui",
+            "seo",
+            "crm",
+            "vpn",
+            "ip",
+            "id",
             "sdk",
             # Common brand/service names
-            "covid", "zoom", "skype", "telegram", "whatsapp", "tiktok",
+            "covid",
+            "zoom",
+            "skype",
+            "telegram",
+            "whatsapp",
+            "tiktok",
         }
     )
 
     # Pure English function words — strong signal that text is real English
     ENGLISH_INDICATORS: frozenset = frozenset(
         {
-            "the", "is", "are", "was", "were", "have", "has", "had",
-            "will", "would", "this", "that", "these", "those", "which",
-            "what", "where", "when", "how", "i", "you", "he", "she",
-            "we", "they", "my", "your", "his", "her", "a", "an", "of",
-            "in", "on", "at", "to", "for", "with", "by", "from", "not",
-            "but", "and", "or", "if", "then", "than", "so", "as",
+            "the",
+            "is",
+            "are",
+            "was",
+            "were",
+            "have",
+            "has",
+            "had",
+            "will",
+            "would",
+            "this",
+            "that",
+            "these",
+            "those",
+            "which",
+            "what",
+            "where",
+            "when",
+            "how",
+            "i",
+            "you",
+            "he",
+            "she",
+            "we",
+            "they",
+            "my",
+            "your",
+            "his",
+            "her",
+            "a",
+            "an",
+            "of",
+            "in",
+            "on",
+            "at",
+            "to",
+            "for",
+            "with",
+            "by",
+            "from",
+            "not",
+            "but",
+            "and",
+            "or",
+            "if",
+            "then",
+            "than",
+            "so",
+            "as",
         }
     )
 
-    ENGLISH_SHORT_STANDALONE: frozenset = frozenset({"hi", "hello"})
+    ENGLISH_SHORT_STANDALONE: frozenset = frozenset(
+        {"hi", "hello", "yes", "no", "please", "sorry", "thanks", "bye"}
+    )
 
     # ── Compiled patterns ─────────────────────────────────────────────────────
     CYRILLIC_PATTERN = re.compile(r"[а-яёА-ЯЁ]")
@@ -110,9 +201,7 @@ class LanguageDetector:
         self._min_en_cluster_chars: int = max(
             3, getattr(settings, "mixed_min_en_cluster_chars", 10)
         )
-        self._min_en_cluster_words: int = max(
-            1, getattr(settings, "mixed_min_en_cluster_words", 2)
-        )
+        self._min_en_cluster_words: int = max(1, getattr(settings, "mixed_min_en_cluster_words", 2))
         self._last_quality_metrics: Dict[str, Any] = {
             "language_switches": 0,
             "fallback_detection_ratio": 0.0,
@@ -154,7 +243,7 @@ class LanguageDetector:
                 subsegments, used_fallback = self._lingua_segments(phrase)
             else:
                 lang, conf = self._detect_fallback(phrase)
-                subsegments = [{"text": phrase, "language": lang, "confidence": conf}]
+                subsegments = self._build_single_segment(phrase, lang, conf)
                 used_fallback = True
 
             fallback_count += int(used_fallback)
@@ -164,21 +253,41 @@ class LanguageDetector:
         if len(segments) > 1:
             logger.debug(f"detect_segments → {len(segments)} segments")
 
+        self._update_quality_metrics(
+            segments=segments,
+            fallback_count=fallback_count,
+            phrase_count=phrase_count,
+        )
+        return segments
+
+    def _update_quality_metrics(
+        self,
+        segments: List[Dict[str, Any]],
+        fallback_count: int,
+        phrase_count: int,
+    ) -> None:
+        """Compute and persist quality metrics for the latest detect_segments call."""
         switch_count = sum(
-            1 for i in range(1, len(segments))
+            1
+            for i in range(1, len(segments))
             if segments[i]["language"] != segments[i - 1]["language"]
         )
-        avg_len = (
-            sum(len(s["text"]) for s in segments) / len(segments) if segments else 0.0
-        )
+        avg_len = sum(len(s["text"]) for s in segments) / len(segments) if segments else 0.0
+
         self._last_quality_metrics = {
             "language_switches": switch_count,
-            "fallback_detection_ratio": round(fallback_count / phrase_count, 3) if phrase_count else 0.0,
+            "fallback_detection_ratio": round(fallback_count / phrase_count, 3)
+            if phrase_count
+            else 0.0,
             "average_segment_length": round(avg_len, 2),
             "segments_count": len(segments),
             "phrases_count": phrase_count,
         }
-        return segments
+
+    @staticmethod
+    def _build_single_segment(text: str, language: str, confidence: float) -> List[Dict[str, Any]]:
+        """Build normalized single-segment payload used by fallback code paths."""
+        return [{"text": text, "language": language, "confidence": confidence}]
 
     def get_last_quality_metrics(self) -> Dict[str, Any]:
         return dict(self._last_quality_metrics)
@@ -186,6 +295,18 @@ class LanguageDetector:
     def clear_cache(self) -> None:
         self._detection_cache.clear()
         logger.debug("LanguageDetector cache cleared")
+
+    @staticmethod
+    def _build_lingua_cache_key(phrase: str) -> str:
+        """Build normalized cache key for Lingua phrase-level detection."""
+        normalized = re.sub(r"\s+", " ", (phrase or "").strip().lower())
+        return "L:" + normalized[:200]
+
+    @staticmethod
+    def _build_fallback_cache_key(phrase: str) -> str:
+        """Build normalized cache key for fallback whole-phrase detection."""
+        normalized = re.sub(r"\s+", " ", (phrase or "").strip().lower())
+        return "F:" + normalized[:200]
 
     # ═════════════════════════════════════════════════════════════════════════
     # Lingua engine
@@ -197,13 +318,15 @@ class LanguageDetector:
 
         Returns (segments, used_fallback).
         """
-        cache_key = "L:" + phrase.strip().lower()[:200]
+        cache_key = self._build_lingua_cache_key(phrase)
         if cache_key in self._detection_cache:
             return self._detection_cache[cache_key], False
 
         # Fast path: pure Cyrillic — skip lingua call
         if not self.LATIN_PATTERN.search(phrase):
-            result: List[Dict[str, Any]] = [{"text": phrase, "language": "ru-RU", "confidence": 0.95}]
+            result: List[Dict[str, Any]] = [
+                {"text": phrase, "language": "ru-RU", "confidence": 0.95}
+            ]
             self._detection_cache[cache_key] = result
             return result, False
 
@@ -228,16 +351,16 @@ class LanguageDetector:
         except Exception as exc:
             logger.debug(f"lingua error on phrase '{phrase[:40]}': {exc}")
             lang, conf = self._detect_fallback(phrase)
-            return [{"text": phrase, "language": lang, "confidence": conf}], True
+            return self._build_single_segment(phrase, lang, conf), True
 
         if not spans:
             lang, conf = self._detect_fallback(phrase)
-            return [{"text": phrase, "language": lang, "confidence": conf}], True
+            return self._build_single_segment(phrase, lang, conf), True
 
         # Convert lingua spans → segments with loanword post-filtering
         result = []
         for span in spans:
-            span_text = phrase[span.start_index:span.end_index]
+            span_text = phrase[span.start_index : span.end_index]
             if not span_text.strip():
                 continue
             if span.language == Language.ENGLISH:
@@ -253,10 +376,10 @@ class LanguageDetector:
                 if ru_suffix:
                     result.append({"text": ru_suffix, "language": "ru-RU", "confidence": 0.82})
             else:
-                result.append({"text": span_text.strip(), "language": "ru-RU", "confidence": 0.90})
+                result.extend(self._split_short_english_markers_in_ru_text(span_text.strip()))
 
         if not result:
-            result = [{"text": phrase, "language": "ru-RU", "confidence": 0.70}]
+            result = self._build_single_segment(phrase, "ru-RU", 0.70)
         self._detection_cache[cache_key] = result
         return result, False
 
@@ -275,13 +398,13 @@ class LanguageDetector:
             detected = _LINGUA_DETECTOR.detect_language_of(phrase)
             if detected is None:
                 lang, conf = self._detect_with_regex(phrase)
-                return [{"text": phrase, "language": lang, "confidence": conf}]
+                return self._build_single_segment(phrase, lang, conf)
             lang = "en-US" if detected == Language.ENGLISH else "ru-RU"
-            return [{"text": phrase, "language": lang, "confidence": 0.92}]
+            return self._build_single_segment(phrase, lang, 0.92)
         except Exception as exc:
             logger.debug(f"lingua pure-latin error '{phrase[:40]}': {exc}")
             lang, conf = self._detect_with_regex(phrase)
-            return [{"text": phrase, "language": lang, "confidence": conf}]
+            return self._build_single_segment(phrase, lang, conf)
 
     @staticmethod
     def _peel_cyrillic_edges(text: str) -> Tuple[str, str, str]:
@@ -350,7 +473,8 @@ class LanguageDetector:
         # in Russian context (e.g. "backpropagation" in technical lecture).
         # Switch to EN voice only for richer clusters or explicit EN indicators.
         if len(non_loanwords) == 1:
-            if non_loanwords[0] in self.ENGLISH_SHORT_STANDALONE:
+            normalized_single = re.sub(r"[^a-z]", "", non_loanwords[0].lower())
+            if normalized_single in self.ENGLISH_SHORT_STANDALONE:
                 return True
             return False
 
@@ -364,13 +488,60 @@ class LanguageDetector:
         substantial = [w for w in non_loanwords if len(w) >= 3]
         return len(substantial) >= self._min_en_cluster_words
 
+    def _split_short_english_markers_in_ru_text(
+        self,
+        text: str,
+        ru_confidence: float = 0.90,
+        en_confidence: float = 0.88,
+    ) -> List[Dict[str, Any]]:
+        """Split RU span when it contains standalone short EN markers."""
+        marker_pattern = re.compile(r"\b[A-Za-z][A-Za-z'\-]*\b")
+        en_tail_pattern = re.compile(r"(?:[\s,;:!?\"'«»“”()\[\]{}-]+[A-Za-z][A-Za-z'\-]*){0,3}")
+        trailing_punct_pattern = re.compile(r'[\]\)\}"\'»”.,!?;:…-]*')
+        parts: List[Dict[str, Any]] = []
+        cursor = 0
+
+        for match in marker_pattern.finditer(text):
+            token = match.group(0)
+            normalized = re.sub(r"[^a-z]", "", token.lower())
+            if normalized not in self.ENGLISH_SHORT_STANDALONE:
+                continue
+
+            ru_chunk = text[cursor : match.start()]
+            if ru_chunk.strip():
+                parts.append(
+                    {"text": ru_chunk.strip(), "language": "ru-RU", "confidence": ru_confidence}
+                )
+
+            en_tail_match = en_tail_pattern.match(text[match.end() :])
+            en_tail = en_tail_match.group(0) if en_tail_match else ""
+            en_chunk_end = match.end() + len(en_tail)
+            en_chunk_text = text[match.start() : en_chunk_end]
+
+            punctuation_match = trailing_punct_pattern.match(text[en_chunk_end:])
+            trailing = punctuation_match.group(0) if punctuation_match else ""
+            parts.append(
+                {
+                    "text": f"{en_chunk_text}{trailing}".strip(),
+                    "language": "en-US",
+                    "confidence": en_confidence,
+                }
+            )
+            cursor = en_chunk_end + len(trailing)
+
+        tail = text[cursor:]
+        if tail.strip():
+            parts.append({"text": tail.strip(), "language": "ru-RU", "confidence": ru_confidence})
+
+        return parts or self._build_single_segment(text.strip(), "ru-RU", ru_confidence)
+
     # ═════════════════════════════════════════════════════════════════════════
     # Fallback detection (langdetect → regex)
     # ═════════════════════════════════════════════════════════════════════════
 
     def _detect_fallback(self, phrase: str) -> Tuple[str, float]:
         """Whole-phrase detection when lingua is unavailable."""
-        cache_key = phrase.strip().lower()[:200]
+        cache_key = self._build_fallback_cache_key(phrase)
         if cache_key in self._detection_cache:
             return self._detection_cache[cache_key]
 
@@ -406,7 +577,10 @@ class LanguageDetector:
                 return self._detect_with_regex(phrase)
             mapped = lang_map[top.lang]
             conf = float(top.prob)
-            if mapped == "en-US" and cyrillic_count / total > settings.mixed_cyrillic_skeptic_threshold:
+            if (
+                mapped == "en-US"
+                and cyrillic_count / total > settings.mixed_cyrillic_skeptic_threshold
+            ):
                 return "ru-RU", 0.70
             return mapped, min(0.95, conf)
         except Exception:
@@ -437,7 +611,9 @@ class LanguageDetector:
             return "ru-RU", min(0.95, 0.6 + cyrillic_ratio / 2.5)
 
         if latin_ratio > settings.mixed_dominance_threshold:
-            return ("en-US", min(0.95, 0.6 + latin_ratio / 2.5)) if has_indicators else ("ru-RU", 0.65)
+            return (
+                ("en-US", min(0.95, 0.6 + latin_ratio / 2.5)) if has_indicators else ("ru-RU", 0.65)
+            )
 
         return ("en-US", 0.70) if has_indicators else ("ru-RU", 0.60)
 
@@ -457,10 +633,14 @@ class LanguageDetector:
             return
         if segments and segments[-1]["language"] == language:
             prev = segments[-1]["text"]
-            joiner = "" if (
-                prev.endswith(("(", "[", "«", '"')) or
-                text.startswith((")", "]", ".", ",", ";", ":", "!", "?", "…"))
-            ) else " "
+            joiner = (
+                ""
+                if (
+                    prev.endswith(("(", "[", "«", '"'))
+                    or text.startswith((")", "]", ".", ",", ";", ":", "!", "?", "…"))
+                )
+                else " "
+            )
             segments[-1]["text"] = f"{prev}{joiner}{text}".strip()
             segments[-1]["confidence"] = (segments[-1]["confidence"] + confidence) / 2
         else:
@@ -474,12 +654,14 @@ class LanguageDetector:
 
         def protect(pattern: re.Pattern, src: str) -> str:
             nonlocal idx
+
             def repl(m: re.Match) -> str:
                 nonlocal idx
                 key = f"__P{idx}__"
                 idx += 1
                 placeholder_map[key] = m.group(0)
                 return key
+
             return pattern.sub(repl, src)
 
         protected = protect(self.QUOTED_GROUP_PATTERN, protected)

@@ -97,7 +97,19 @@ MAgNOlia TTS.app/
 ```bash
 cd /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS
 
-# Пересоздать иконку (опционально):
+# Способ 1: Быстрое обновление + очистка кэша (рекомендуется):
+./scripts/refresh_macos_app.sh
+
+# Способ 2: Только пересоздать .app bundle:
+./scripts/create_macos_app.sh
+
+# Способ 3: Полная пересборка с иконкой:
+./scripts/create_icon.sh
+./scripts/create_macos_app.sh
+./scripts/refresh_macos_app.sh
+```
+
+💡 **Важно**: После обновления кода всегда используйте `refresh_macos_app.sh` чтобы macOS увидел изменения!
 ./scripts/create_icon.sh
 
 # Пересоздать .app bundle:
@@ -167,6 +179,42 @@ chmod +x /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/start_premium.sh
 xattr -cr "$HOME/Applications/MAgNOlia TTS.app"
 ```
 
+### Иконка запускает старую версию приложения
+
+**Симптом**: При запуске через иконку открывается старая версия, хотя код обновлён
+
+**Проблема**: macOS кэширует приложения в Launch Services и не видит изменения
+
+**Решение (автоматическое)**:
+```bash
+# Запустите скрипт очистки кэша:
+cd /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS
+./scripts/refresh_macos_app.sh
+```
+
+Скрипт автоматически:
+- Пересоздаст .app bundle
+- Очистит кэш Launch Services
+- Перезапустит Dock
+- Обновит все временные метки
+
+**Решение (ручное)**:
+```bash
+cd /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS
+
+# 1. Пересоздайте приложение:
+./scripts/create_macos_app.sh
+
+# 2. Удалите атрибуты карантина:
+xattr -cr "$HOME/Applications/MAgNOlia TTS.app"
+
+# 3. Очистите кэш Launch Services:
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -r -domain local -domain system -domain user
+
+# 4. Перезапустите Dock:
+killall Dock
+```
+
 ### Иконка не отображается
 
 **Решение**:
@@ -176,9 +224,8 @@ cd /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS
 ./scripts/create_icon.sh
 ./scripts/create_macos_app.sh
 
-# Обновите кэш иконок macOS:
-killall Dock
-killall Finder
+# Обновите кэш:
+./scripts/refresh_macos_app.sh
 ```
 
 ### Приложение запускается, но сразу закрывается
@@ -236,6 +283,7 @@ sudo ln -s "$HOME/Applications/MAgNOlia TTS.app" /Applications/
 - **Скрипты**: [scripts/README.md](scripts/README.md)
 - **Иконка**: [scripts/create_icon.sh](scripts/create_icon.sh)
 - **App builder**: [scripts/create_macos_app.sh](scripts/create_macos_app.sh)
+- **Очистка кэша**: [scripts/refresh_macos_app.sh](scripts/refresh_macos_app.sh)
 
 ---
 

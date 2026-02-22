@@ -1,0 +1,65 @@
+[
+  {
+    "text": "Это называется machine learning и deep neural networks",
+    "expected_chain": "ru-RU→en-US",
+    "note": "RU sentence with two EN technical clusters",
+    "requires_lingua": true
+  },
+  {
+    "text": "convolutional layers дают результат",
+    "expected_chain": "en-US→ru-RU",
+    "note": "EN cluster followed by RU continuation",
+    "requires_lingua": true
+  },
+  {
+    "text": "API вызов через HTTP endpoint",
+    "expected_chain": "ru-RU→en-US",
+    "note": "Loanword API in RU plus EN cluster",
+    "requires_lingua": true
+  },
+  {
+    "text": "Используем API и SDK",
+    "expected_chain": "ru-RU",
+    "note": "Loanword-only technical insert stays RU"
+  },
+  {
+    "text": "Мы изучаем backpropagation в этом курсе",
+    "expected_chain": "ru-RU",
+    "note": "Single EN term inside RU sentence stays RU"
+  },
+  {
+    "text": "Hello. Привет. Hi.",
+    "expected_chain": "en-US→ru-RU→en-US",
+    "note": "Alternating EN/RU/EN sequence"
+  },
+  {
+    "text": "Привет. Hello there, my friend.",
+    "expected_chain": "ru-RU→en-US",
+    "note": "RU sentence followed by EN sentence"
+  },
+  {
+    "text": "The system is stable. Потом проверяем логи.",
+    "expected_chain": "en-US→ru-RU",
+    "note": "EN sentence followed by RU sentence"
+  },
+  {
+    "text": "Мы делаем AI ML API для бизнеса.",
+    "expected_chain": "ru-RU",
+    "note": "RU sentence with abbreviation-only Latin stays RU"
+  },
+  {
+    "text": "I will update the API today.",
+    "expected_chain": "en-US",
+    "note": "Pure EN with loanword API stays en-US"
+  },
+  {
+    "text": "Привет, как дела? Сегодня хорошая погода.",
+    "expected_chain": "ru-RU",
+    "note": "Pure Russian multi-sentence stays RU"
+  },
+  {
+    "text": "My name is John. The book is on the table.",
+    "expected_chain": "en-US",
+    "note": "Pure English multi-sentence stays en-US"
+  }
+]

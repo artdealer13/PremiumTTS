@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """Тесты качества микса RU/EN: сегментация и границы языков"""
+
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.language_detector import LanguageDetector
+from app.language_detector import LanguageDetector, LINGUA_AVAILABLE
 
 
 class TestMixedSegmentationQuality(unittest.TestCase):
@@ -146,6 +149,88 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertIn("average_segment_length", metrics)
         self.assertGreater(metrics["average_segment_length"], 0)
 
+    def test_update_quality_metrics_calculation_is_stable(self):
+        """Internal metrics formula should remain stable after refactors."""
+        segments = [
+            {"text": "Hello", "language": "en-US"},
+            {"text": "Привет", "language": "ru-RU"},
+            {"text": "world", "language": "en-US"},
+        ]
+
+        self.det._update_quality_metrics(
+            segments=segments,
+            fallback_count=1,
+            phrase_count=4,
+        )
+        metrics = self.det.get_last_quality_metrics()
+
+        self.assertEqual(metrics["language_switches"], 2)
+        self.assertEqual(metrics["fallback_detection_ratio"], 0.25)
+        self.assertEqual(metrics["average_segment_length"], 5.33)
+        self.assertEqual(metrics["segments_count"], 3)
+        self.assertEqual(metrics["phrases_count"], 4)
+
+    def test_build_lingua_cache_key_normalizes_case_and_whitespace(self):
+        """Cache key should be stable for same phrase despite spacing/case noise."""
+        key_a = self.det._build_lingua_cache_key("  HELLO   world  ")
+        key_b = self.det._build_lingua_cache_key("hello world")
+        self.assertEqual(key_a, key_b)
+
+    def test_build_lingua_cache_key_is_bounded(self):
+        """Lingua cache key must be capped to avoid unbounded cache key growth."""
+        long_phrase = "A" * 500
+        key = self.det._build_lingua_cache_key(long_phrase)
+        self.assertTrue(key.startswith("L:"))
+        self.assertEqual(len(key), 202)
+
+    def test_build_fallback_cache_key_normalizes_case_and_whitespace(self):
+        """Fallback cache key should be stable for same phrase despite spacing/case noise."""
+        key_a = self.det._build_fallback_cache_key("  HELLO   world  ")
+        key_b = self.det._build_fallback_cache_key("hello world")
+        self.assertEqual(key_a, key_b)
+
+    def test_build_fallback_cache_key_is_bounded(self):
+        """Fallback cache key must be capped to avoid unbounded cache key growth."""
+        long_phrase = "A" * 500
+        key = self.det._build_fallback_cache_key(long_phrase)
+        self.assertTrue(key.startswith("F:"))
+        self.assertEqual(len(key), 202)
+
+    def test_build_single_segment_payload_shape(self):
+        """Single-segment helper should return stable payload contract."""
+        payload = self.det._build_single_segment("Hello", "en-US", 0.9)
+        self.assertEqual(payload, [{"text": "Hello", "language": "en-US", "confidence": 0.9}])
+
+    def test_lingua_pure_latin_none_result_uses_single_segment_contract(self):
+        """Pure-latin lingua None result should fallback to regex with stable payload shape."""
+        fake_detector = SimpleNamespace(detect_language_of=lambda phrase: None)
+
+        with patch("app.language_detector._LINGUA_DETECTOR", fake_detector):
+            with patch.object(self.det, "_detect_with_regex", return_value=("en-US", 0.66)):
+                result = self.det._lingua_pure_latin("Alpha beta")
+
+        self.assertEqual(
+            result,
+            [{"text": "Alpha beta", "language": "en-US", "confidence": 0.66}],
+        )
+
+    def test_lingua_pure_latin_exception_uses_single_segment_contract(self):
+        """Pure-latin lingua exception should fallback to regex with stable payload shape."""
+
+        def _raise(_phrase):
+            raise RuntimeError("boom")
+
+        fake_detector = SimpleNamespace(detect_language_of=_raise)
+
+        with patch("app.language_detector._LINGUA_DETECTOR", fake_detector):
+            with patch.object(self.det, "_detect_with_regex", return_value=("ru-RU", 0.77)):
+                result = self.det._lingua_pure_latin("Alpha beta")
+
+        self.assertEqual(
+            result,
+            [{"text": "Alpha beta", "language": "ru-RU", "confidence": 0.77}],
+        )
+
     def test_abbreviation_does_not_force_extra_split(self):
         """Abbreviations like Dr./e.g./т.д. should not create noisy switches."""
         text = "Dr. Smith сказал: это т.д. важно. The system is ready."
@@ -171,6 +256,7 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         joined = " ".join(s["text"] for s in segs)
         self.assertIn("«The system is stable»", joined)
 
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
     def test_intra_sentence_english_cluster_is_separate_segment(self):
         """RU sentence with EN term cluster should switch voice for EN part."""
         text = "Это называется machine learning и применяется для анализа данных."
@@ -180,9 +266,12 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertIn("en-US", langs)
         self.assertIn("ru-RU", langs)
 
-        en_segments = [segment["text"].lower() for segment in segs if segment["language"] == "en-US"]
+        en_segments = [
+            segment["text"].lower() for segment in segs if segment["language"] == "en-US"
+        ]
         self.assertTrue(any("machine learning" in segment for segment in en_segments))
 
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
     def test_intra_sentence_quoted_english_cluster_keeps_quotes(self):
         """Quoted EN cluster should switch to EN and preserve quotes."""
         text = "Термин «machine learning» важен для проекта."
@@ -198,6 +287,7 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertEqual(len(segs), 1)
         self.assertEqual(segs[0]["language"], "ru-RU")
 
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
     def test_ml_clusters_inside_ru_sentence_are_split(self):
         """RU sentence with two EN technical clusters should split RU→EN→RU→EN."""
         text = "Это называется machine learning и deep neural networks."
@@ -212,12 +302,14 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertIn("machine learning", en_text)
         self.assertIn("deep neural networks", en_text)
 
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
     def test_convolutional_layers_inside_ru_sentence(self):
         """Intra-sentence EN two-word cluster should be EN between RU parts."""
         text = "convolutional layers дают результат"
         langs = self._seg_langs(text)
         self.assertEqual(langs, ["en-US", "ru-RU"])
 
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
     def test_api_http_endpoint_split(self):
         """Loanword API can stay RU while HTTP endpoint is EN cluster."""
         text = "API вызов через HTTP endpoint"
@@ -238,3 +330,105 @@ class TestMixedSegmentationQuality(unittest.TestCase):
         self.assertEqual(len(segs), 1)
         self.assertEqual(segs[0]["language"], "ru-RU")
 
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
+    def test_short_polite_english_insert_switches_to_en(self):
+        """Short polite EN markers should not be swallowed as RU in mixed sentence."""
+        text = "Это важно, please."
+        langs = self._seg_langs(text)
+        self.assertIn("ru-RU", langs)
+        self.assertIn("en-US", langs)
+
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
+    def test_short_apology_english_insert_switches_to_en(self):
+        """Short apology EN marker should keep EN voice switch in mixed sentence."""
+        text = "Извини, sorry."
+        langs = self._seg_langs(text)
+        self.assertIn("ru-RU", langs)
+        self.assertIn("en-US", langs)
+
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
+    def test_short_english_marker_keeps_trailing_punctuation_in_en_segment(self):
+        """Short EN marker should not create extra RU-only punctuation segment."""
+        segs = self.det.detect_segments("Это важно, please.")
+
+        self.assertFalse(
+            any(seg["language"] == "ru-RU" and seg["text"].strip() == "." for seg in segs)
+        )
+        en_texts = [seg["text"] for seg in segs if seg["language"] == "en-US"]
+        self.assertTrue(any("please" in text.lower() for text in en_texts))
+
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
+    def test_short_marker_absorbs_adjacent_english_tail(self):
+        """Short EN marker should keep immediate EN tail words in same EN segment."""
+        segs = self.det.detect_segments("Это важно, please confirm.")
+
+        en_texts = [seg["text"].lower() for seg in segs if seg["language"] == "en-US"]
+        self.assertTrue(any("please confirm" in text for text in en_texts))
+        self.assertFalse(
+            any(seg["language"] == "ru-RU" and "confirm" in seg["text"].lower() for seg in segs)
+        )
+
+    @unittest.skipUnless(LINGUA_AVAILABLE, "requires lingua for intra-sentence boundary detection")
+    def test_field_regression_common_mixed_phrases(self):
+        """Table-driven field phrases to catch practical RU/EN segmentation regressions."""
+        cases = [
+            {
+                "text": "Извини, sorry.",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+            {
+                "text": "Это важно, please confirm.",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+            {
+                "text": "Мы используем API и SDK для команды.",
+                "exact": ["ru-RU"],
+            },
+            {
+                "text": "Мы изучаем backpropagation в этом курсе.",
+                "exact": ["ru-RU"],
+            },
+            {
+                "text": "Machine learning и статистика.",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+            {
+                "text": "Спасибо, bye!",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+            {
+                "text": "Hello, это тест.",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+            {
+                "text": "Проверь please the report.",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+            {
+                "text": "Это CPU и GPU для рендера.",
+                "exact": ["ru-RU"],
+            },
+            {
+                "text": "Он сказал «The system is stable» и ушёл.",
+                "must_contain": ["ru-RU", "en-US"],
+            },
+        ]
+
+        for case in cases:
+            with self.subTest(text=case["text"]):
+                segs = self.det.detect_segments(case["text"])
+                langs = [segment["language"] for segment in segs]
+
+                if "exact" in case:
+                    self.assertEqual(langs, case["exact"])
+
+                for expected_lang in case.get("must_contain", []):
+                    self.assertIn(expected_lang, langs)
+
+                self.assertFalse(
+                    any(
+                        segment["language"] == "ru-RU"
+                        and segment["text"].strip() in {".", ",", "!", "?", ";", ":", "…"}
+                        for segment in segs
+                    )
+                )

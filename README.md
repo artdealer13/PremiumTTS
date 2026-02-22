@@ -3,7 +3,9 @@
 **Professional AI Voice Synthesis for Russian & English**
 *Powered by Maksim Novihin*
 
-A premium text-to-speech application for **Russian and English** (one language per request or optional mixed RU+EN), with Yandex SpeechKit and a modern web interface.
+A premium text-to-speech application for **Russian and English** (one language per request or optional mixed RU+EN), with Yandex SpeechKit or Sber SaluteSpeech and a modern web interface.
+
+> **🚀 Быстрый старт:** см. **[QUICKSTART.md](QUICKSTART.md)** — как правильно запустить приложение и решить типичные проблемы.
 
 > **Для курсовой:** см. **[КУРСОВАЯ.md](КУРСОВАЯ.md)** — полная документация: архитектура, API, установка, тестирование, ограничения, что описать в отчёте.
 
@@ -14,6 +16,7 @@ A premium text-to-speech application for **Russian and English** (one language p
 ### 🌟 Core Features
 - **🇷🇺 Russian / 🇺🇸 English**: синтез в одном языке (ru-RU или en-US) — основной и самый простой режим
 - **⭐ Premium Quality**: голоса и синтез через Yandex SpeechKit
+- **🔁 Provider Choice**: переключение TTS-провайдера (`yandex` / `sber`) через `.env`
 - **🎵 Formats**: MP3, OGG Opus, LPCM
 - **🎚️ Voice Controls**: 
   - **Speed** (0.1x - 3.0x): регулировка скорости речи — от медленной (обучение) до ускоренной (аудиокниги)
@@ -159,17 +162,21 @@ cd PremiumTTS
 
 1. **Build macOS Application**:
    ```bash
-   python3 setup_macos.py
+   ./scripts/create_macos_app.sh
    ```
 
-2. **Install Additional Requirements**:
+2. **Launch from Applications**:
+   - Open Finder → Applications
+   - Double-click **MAgNOlia TTS**
+   - Or drag to Dock for quick access
+
+3. **If icon launches old version**:
    ```bash
-   pip install py2app>=0.28.6
+   ./scripts/refresh_macos_app.sh
    ```
 
-3. **The build will create**:
-   - `dist/Premium TTS Studio.app` - Standalone macOS application
-   - Optional DMG installer for distribution
+📚 **Full documentation**: [README_MACOS_APP.md](README_MACOS_APP.md)  
+🔧 **Quick troubleshooting**: [MACOS_APP_QUICKFIX.md](MACOS_APP_QUICKFIX.md)
 
 ## 🎭 Voice Options
 
@@ -326,6 +333,74 @@ python3 setup_macos.py
    - Enable CORS for cross-origin requests
 
 ## 🚀 Development
+
+### 🛡️ Anti-Break Workflow (рекомендуется)
+
+Если не хочешь проверять код вручную перед каждым push, используй встроенные guard-скрипты:
+
+```bash
+# Установить защиту один раз (pre-push hook, режим safe)
+./scripts/install_git_guards.sh safe
+
+# Установить строгий pre-push (critical scope + red tests)
+./scripts/install_git_guards.sh strict
+
+# Быстрая проверка перед работой/пушем
+./scripts/safe_check.sh
+
+# Строгий режим для критичных модулей (scope + red tests)
+./scripts/strict_check.sh
+
+# Полная проверка (включая весь тестовый набор)
+./scripts/full_check.sh
+```
+
+Что они проверяют:
+- `ruff check` (ошибки в коде)
+- `ruff format --check` (формат)
+- критичные регрессии mixed TTS
+- API health тесты
+
+`strict_check.sh` дополнительно валидирует узкий scope, если изменены `app/language_detector.py` или `app/synthesis.py`.
+По умолчанию scope проверяется по `staged` файлам (практично для грязного workspace); для проверки всего дерева используй `STRICT_ENFORCE_UNSTAGED=1 ./scripts/strict_check.sh`.
+
+После установки `install_git_guards.sh` команда `git push` автоматически запускает `safe_check.sh`.
+
+### 🤖 Strict-режим для AI-агента (без «шага вправо/влево»)
+
+В проект добавлены специальные файлы, чтобы агент работал строго по сценарию:
+
+- [.github/copilot-instructions.md](.github/copilot-instructions.md) — жёсткие правила для Copilot
+- [AGENTS.md](AGENTS.md) — общий регламент для любых AI-агентов
+- [prompts/STRICT_AGENT_TASK_TEMPLATE.md](prompts/STRICT_AGENT_TASK_TEMPLATE.md) — шаблон запроса к агенту
+
+Практика использования:
+1. Перед задачей заполни шаблон `prompts/STRICT_AGENT_TASK_TEMPLATE.md`.
+2. Явно укажи список файлов, которые можно менять.
+3. Требуй в критериях готовности `./scripts/safe_check.sh`.
+4. Не принимай результат, если агент вышел за scope.
+
+### ⚙️ CI/CD без ручной боли
+
+Проект уже настроен так, чтобы ломкие правки ловились автоматически:
+
+- PR в `main` → запускается **Guard CI** (lint + критичные тесты mixed/API)
+- Push в `main` → запускается **Guard CI + полный регресс**
+- Ночью (cron) → полный регресс на всякий случай
+
+Что сделать на GitHub один раз:
+
+1. Открой `Settings → Branches → Add branch protection rule`
+2. Выбери ветку `main`
+3. Включи:
+   - **Require a pull request before merging**
+   - **Require status checks to pass before merging**
+   - В статусах выбери минимум: `Guard (lint + critical tests)`
+   - (желательно) `Full regression (all tests)`
+   - **Require branches to be up to date before merging**
+4. Сохрани правило
+
+После этого “случайно сломать и залить” будет намного сложнее.
 
 ### Project Structure:
 ```
