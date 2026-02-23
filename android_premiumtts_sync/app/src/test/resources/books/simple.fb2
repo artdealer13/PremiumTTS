@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <genre>sf_fantasy</genre>
+      <author>
+        <first-name>Иван</first-name>
+        <last-name>Тестовый</last-name>
+      </author>
+      <book-title>Простая тестовая книга</book-title>
+      <lang>ru</lang>
+    </title-info>
+  </description>
+  <body>
+    <section>
+      <title>
+        <p>Глава 1</p>
+      </title>
+      <p>Это первый параграф тестовой книги. В ней несколько предложений.</p>
+      <p>Второй параграф содержит больше текста. Можно проверить правильность парсинга.</p>
+      <p>Третий параграф для полноты картины.</p>
+    </section>
+    <section>
+      <title>
+        <p>Глава 2</p>
+      </title>
+      <p>Вторая глава книги. Здесь другой текст.</p>
+      <p>Финальный параграф этой небольшой книги.</p>
+    </section>
+  </body>
+</FictionBook>

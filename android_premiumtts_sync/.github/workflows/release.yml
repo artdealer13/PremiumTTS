@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  build-release:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Create local.properties with secrets
+        env:
+          YANDEX_SERVICE_ACCOUNT_ID: ${{ secrets.YANDEX_SERVICE_ACCOUNT_ID }}
+          YANDEX_SERVICE_ACCOUNT_ID_FULL: ${{ secrets.YANDEX_SERVICE_ACCOUNT_ID_FULL }}
+          YANDEX_PRIVATE_KEY: ${{ secrets.YANDEX_PRIVATE_KEY }}
+          YANDEX_FOLDER_ID: ${{ secrets.YANDEX_FOLDER_ID }}
+        run: |
+          python - << 'PY'
+          import os
+
+          def esc(value: str) -> str:
+              return value.replace("\\", "\\\\").replace("\n", "\\n")
+
+          lines = [
+              f"sdk.dir={os.environ.get('ANDROID_SDK_ROOT', '')}",
+              f"yandex.service.account.id={esc(os.environ.get('YANDEX_SERVICE_ACCOUNT_ID', ''))}",
+              f"yandex.service.account.service.account.id={esc(os.environ.get('YANDEX_SERVICE_ACCOUNT_ID_FULL', ''))}",
+              f"yandex.service.account.private.key={esc(os.environ.get('YANDEX_PRIVATE_KEY', ''))}",
+              f"yandex.folder.id={esc(os.environ.get('YANDEX_FOLDER_ID', ''))}",
+          ]
+
+          with open("local.properties", "w", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Sign APK
+        uses: r0adkll/sign-android-release@v1
+        id: sign_app
+        with:
+          releaseDirectory: app/build/outputs/apk/release
+          signingKeyBase64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          alias: ${{ secrets.SIGNING_KEY_ALIAS }}
+          keyStorePassword: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          keyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        env:
+          BUILD_TOOLS_VERSION: "34.0.0"
+
+      - name: Extract version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: PremiumTTS ${{ steps.version.outputs.VERSION }}
+          body: |
+            ## PremiumTTS ${{ steps.version.outputs.VERSION }}
+
+            ### Что нового
+            _Смотри историю коммитов_
+
+            ### Установка
+            Скачай APK ниже и установи на устройство (разреши установку из неизвестных источников).
+          files: ${{ steps.sign_app.outputs.signedReleaseFile }}
+          draft: false
+          prerelease: ${{ contains(github.ref, '-beta') || contains(github.ref, '-alpha') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
