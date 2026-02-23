@@ -1,66 +1,48 @@
-# 🎙️ MAgNOlia TTS v2.0.0
+# MAgNOlia TTS — Text-to-Speech Service
 
-**Professional AI Voice Synthesis for Russian & English**
-*Powered by Maksim Novihin*
+Professional text-to-speech application for Russian and English with Yandex SpeechKit or Sber SaluteSpeech integration.
 
-A premium text-to-speech application for **Russian and English** (one language per request or optional mixed RU+EN), with Yandex SpeechKit or Sber SaluteSpeech and a modern web interface.
+**Core features**: Single-language synthesis (ru-RU/en-US), optional mixed-language mode, interactive reader mode with word-level synchronization, web interface with history and statistics.
 
-> **🚀 Быстрый старт:** см. **[QUICKSTART.md](QUICKSTART.md)** — как правильно запустить приложение и решить типичные проблемы.
+**Quick links**:
+- [Quick Start](#quick-start) — Setup and run in 5 minutes
+- [КУРСОВАЯ.md](КУРСОВАЯ.md) — Full documentation for coursework
+- [БИЗНЕС_ЛОГИКА.md](БИЗНЕС_ЛОГИКА.md) — Architecture and business logic
 
-> **Для курсовой:** см. **[КУРСОВАЯ.md](КУРСОВАЯ.md)** — полная документация: архитектура, API, установка, тестирование, ограничения, что описать в отчёте.
+## Features
 
-> 🎓 **Для студентов 2 курса:** см. **[ДЛЯ_ВТОРОГО_КУРСА.md](ДЛЯ_ВТОРОГО_КУРСА.md)** — объективная оценка: этот проект **в 10 раз сложнее** типичного для вашего уровня (129 тестов, async архитектура, API интеграция). Для 2 курса колледжа — это **выдающийся результат**! 🌟
+### Core
+- **Language support**: Russian and English synthesis (separate or mixed mode)
+- **Voice provider**: Yandex SpeechKit with fallback to Sber SaluteSpeech
+- **Voice control**: Speed adjustment (0.1x to 3.0x), emotional tone (neutral/positive/negative)
+- **Audio formats**: MP3, OGG Opus, LPCM at configurable sample rates (8/16/48 kHz)
+- **Web interface**: Dark theme, file history, session statistics
 
-## ✨ Features
+### Reader Mode
+Synchronized text highlighting during playback — word-by-word synchronization with audio.
 
-### 🌟 Core Features
-- **🇷🇺 Russian / 🇺🇸 English**: синтез в одном языке (ru-RU или en-US) — основной и самый простой режим
-- **⭐ Premium Quality**: голоса и синтез через Yandex SpeechKit
-- **🔁 Provider Choice**: переключение TTS-провайдера (`yandex` / `sber`) через `.env`
-- **🎵 Formats**: MP3, OGG Opus, LPCM
-- **🎚️ Voice Controls**: 
-  - **Speed** (0.1x - 3.0x): регулировка скорости речи — от медленной (обучение) до ускоренной (аудиокниги)
-  - **Emotion** (neutral/good/evil): эмоциональная окраска голоса — нейтральная, добрая или строгая интонация
-- **📱 Modern UI**: тёмная тема, история файлов, статистика по сессии (БД)
-- **📊 History & Stats**: история синтезов и статистика по сессии (cookie), хранятся в SQLite
+Key capabilities:
+- **Live preview** — instant language detection (Russian/English terms highlighted)
+- **Audio sync** — each word highlights at exact playback time
+- **Interactive** — click word to jump to that moment, keyboard controls (Space/arrows)
+- **Auto-scroll** — text scrolls to current playback position
+- **Statistics** — word count, language distribution, processing time
 
-### 🎯 KILLER FEATURE: Режим чтения
-**Синхронная подсветка слов при озвучке — как в Яндекс.Книгах!**
+Use cases: audiobooks, language learning, bilingual content review.
 
-- **🖍 Toggle кнопка** на главной странице рядом с "Synthesize Speech"
-- **Фаза 1 (мгновенная)**: Smart-превью текста
-  - RU слова — обычным цветом
-  - EN термины — синим (сразу видны)
-  - Live update при редактировании текста
-- **Фаза 2 (после синтеза)**: Full audio-sync подсветка
-  - **Word-level highlighting** — каждое слово подсвечивается точно по времени
-  - **Кликни слово** → аудио перемотается к этому моменту
-  - **Auto-scroll** к текущему слову
-  - **Статистика**: количество слов, EN-терминов, время обработки
+### Additional
+- **Mixed mode** (optional) — Russian and English in one text with automatic language detection
+- **Text handling** — automatic chunking for long texts, configurable limits
+- **File management** — auto-generated filenames, duplicate handling, cleanup
+- **Keyboard shortcuts** — Ctrl/Cmd+Enter to synthesize, Escape to cancel
 
-> 💡 **Для билингвов и обучения**: мгновенно видно где английский, где русский — ещё до озвучки.  
-> 🎵 **Для аудиокниг**: слушай и следи за текстом — идеальная синхронизация!
+## Installation
 
-**Технические детали:**
-- Endpoint `/synthesize_v2` возвращает JSON с тайм-метками сегментов
-- `HighlightPlayer` в режиме `wordLevel: true`
-- Пропорциональное распределение времени внутри каждого сегмента
-- Click-to-seek и интерактивный прогресс-бар
+### Ubuntu / Linux (Recommended)
 
-### Дополнительно
-- **Mixed RU+EN** (опционально): один текст с русским и английским — два голоса, детекция по словам. Для курсовой и обычного использования **достаточно одного языка**; mixed можно не использовать (см. **DOCS.md**).
-- Разбивка длинного текста, воспроизведение и скачивание, автоимена файлов, очистка старых файлов
-- Горячие клавиши: Ctrl/Cmd+Enter — синтез, Escape — отмена
+**Setup time: 5 minutes, single automated command**
 
-> 📖 **Подробно о параметрах voice:** см. [VOICE_PARAMETERS.md](VOICE_PARAMETERS.md) — использование speed/emotion, рекомендации, примеры
-
-## 🛠️ Installation
-
-### 🚀 Ubuntu Quick Start (Recommended)
-
-**Для Ubuntu/Linux: до 5 минут, одна команда для постоянной установки**
-
-#### Step 1: На Mac (один раз) — экспортируй конфигурацию
+**Step 1: Export configuration from source system**
 
 ```bash
 cd PremiumTTS
@@ -68,145 +50,138 @@ chmod +x scripts/make_env.sh
 ./scripts/make_env.sh
 ```
 
-Скрипт создаст `.env` файл из `yandex_api_env.sh`. Скопируй его на Ubuntu:
+This creates `.env` file from `yandex_api_env.sh`. Copy to target system:
 
 ```bash
-# Вариант A: через SCP (если есть SSH)
-scp .env username@ubuntu-ip:~/PremiumTTS/.env
+# Option A: Via SCP (recommended if SSH available)
+scp .env username@hostname:~/PremiumTTS/.env
 
-# Вариант B: через USB, облако, Telegram — файл маленький (~1KB)
+# Option B: USB, cloud storage, messenger — file is ~1KB
 ```
 
-#### Step 2: На Ubuntu (один раз) — настройка
+**Step 2: Automated setup on target system**
 
 ```bash
-# Скопируй проект (если еще нет)
-git clone <твой-репо> PremiumTTS
+git clone <your-repo> PremiumTTS
 cd PremiumTTS
 
-# Прекопируй .env (если через SCP не получилось — вручную добавь файл)
-# или отредактируй существующий файл
-
-# Полная автоматизированная установка
+# Copy .env if not already present
+# Then run automated setup
 chmod +x scripts/setup_ubuntu.sh
 ./scripts/setup_ubuntu.sh
 ```
 
-**Что `setup_ubuntu.sh` делает автоматически:**
-- ✅ Устанавливает системные пакеты (Python 3, ffmpeg, build-essential)
-- ✅ Создаёт virtual environment
-- ✅ Устанавливает все Python зависимости
-- ✅ Настраивает `.env` (с умной миграцией из старых форматов)
-- ✅ Инициализирует БД
-- ✅ Проверяет конфигурацию Yandex
+**What setup_ubuntu.sh does:**
+- Installs system packages (Python 3, ffmpeg, build-essential)
+- Creates Python virtual environment
+- Installs dependencies
+- Configures .env with smart migration from old formats
+- Initializes database
+- Validates Yandex configuration
 
-#### Step 3: Каждый следующий раз — быстрый старт
+**Step 3: Subsequent runs**
 
 ```bash
 cd PremiumTTS
 ./start_premium.sh
 ```
 
-**Время запуска:** 1-2 сек (вместо 30-60 сек на старой версии), потому что `pip install` не повторяется, если `requirements.txt` не изменился.
+**Startup time**: 1-2 seconds (pip install skipped if requirements.txt unchanged).
 
-📱 Браузер: **http://127.0.0.1:8084**
+**Access**: http://127.0.0.1:8084
 
 ---
 
-### Ubuntu Linux (Alternative: Manual)
+### macOS / Linux (Manual)
 
-См. **[UBUNTU_SETUP.md](UBUNTU_SETUP.md)** — пошаговая инструкция: системные пакеты, ключ, запуск.
+**Option 1: Quick setup with script**
 
-### Method 1: Quick Start (macOS / Linux)
+```bash
+cd PremiumTTS
+chmod +x start_premium.sh
+./start_premium.sh
+```
 
-1. **Clone and Setup**:
-   ```bash
-   cd PremiumTTS
-   chmod +x start_premium.sh
-   # Для Ubuntu (рекомендуется один раз):
-   chmod +x scripts/setup_ubuntu.sh && ./scripts/setup_ubuntu.sh
-   ./start_premium.sh
-   ```
+The script will:
+- Create virtual environment if needed
+- Install dependencies
+- Copy service account key to working directory
+- Start application
+- Open browser at http://127.0.0.1:8084
 
-2. **The script will automatically**:
-   - Create virtual environment
-   - Install dependencies
-   - Copy service account key
-   - Start the application
-   - Open browser at http://127.0.0.1:8084
+**Option 2: Manual installation**
 
-### Method 2: Manual Installation
+```bash
+# Create and activate virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
 
-1. **Create Virtual Environment**:
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate  # On macOS/Linux
-   ```
+# Install dependencies
+pip install -r config/requirements.txt
 
-2. **Install Dependencies**:
-   ```bash
-   pip install -r config/requirements.txt
-   ```
+# Run application
+python3 run_app.py
+```
 
-3. **Ключ Yandex** (опционально для запуска):
-   - Без ключа приложение **запустится** — интерфейс откроется, синтез покажет понятную ошибку.
-   - **Вариант A:** `service_account_key.json` — скопируй промпт из **YANDEX_KEY_PROMPT.md** в Yandex GPT / ChatGPT → создай ключ → положи файл в папку проекта.
-   - **Вариант B (API-ключ):** создай `yandex_api_env.sh` из шаблона `yandex_api_env.example.sh`, вставь свой API-ключ и folder_id. `start_premium.sh` загрузит их автоматически.
+### Yandex Configuration
 
-4. **Run Application**:
-   ```bash
-   python3 run_app.py
-   ```
+Three ways to provide Yandex credentials:
 
-### Method 3: macOS App Bundle
+**Option A: Service account (recommended for production)**
 
-1. **Build macOS Application**:
-   ```bash
-   ./scripts/create_macos_app.sh
-   ```
+1. Follow instructions in [YANDEX_KEY_PROMPT.md](YANDEX_KEY_PROMPT.md)
+2. Save JSON key as `service_account_key.json` in project root
+3. Application loads it automatically
 
-2. **Launch from Applications**:
-   - Open Finder → Applications
-   - Double-click **MAgNOlia TTS**
-   - Or drag to Dock for quick access
+**Option B: API key (for development)**
 
-3. **If icon launches old version**:
-   ```bash
-   ./scripts/refresh_macos_app.sh
-   ```
+1. Copy `yandex_api_env.example.sh` to `yandex_api_env.sh`
+2. Add your API key and folder ID
+3. `start_premium.sh` loads it automatically
 
-📚 **Full documentation**: [README_MACOS_APP.md](README_MACOS_APP.md)  
-🔧 **Quick troubleshooting**: [MACOS_APP_QUICKFIX.md](MACOS_APP_QUICKFIX.md)
+**Option C: Environment variables**
 
-## 🎭 Voice Options
+```bash
+export YANDEX_API_KEY=your-key
+export YANDEX_FOLDER_ID=your-folder-id
+python3 run_app.py
+```
 
-### 🇷🇺 Russian Voices
+**Running without credentials** — application starts normally, synthesis shows clear error message requesting configuration.
 
-#### Standard Voices:
-- **👩 Алена** - Pleasant female voice
-- **👨 Филипп** - Medium-tone male voice  
-- **👩 Джейн** - Energetic female voice
-- **👨 Омаж** - Deep male voice
-- **👨 Захар** - Calm male voice
+### macOS App Bundle
 
-#### ⭐ Premium Voices:
-- **👩 Оксана** - High-quality premium female voice
+Build standalone macOS application:
 
-### 🇺🇸 English Voices
+```bash
+./scripts/create_macos_app.sh
+```
 
-#### Standard Voices:
-- **👨 John** - American male voice
-- **👩 Lea** - Professional female voice
-- **👩 Amira** - American female voice
-- **👨 Madirus** - Expressive male voice
+Then launch from Applications folder or Dock. See [README_MACOS_APP.md](README_MACOS_APP.md) for details.
 
-## 🌐 Языки и режим Mixed (опционально)
+## Voice Options
 
-**Основной сценарий:** выберите язык «Русский» или «English» и один голос — синтез стабилен и предсказуем.
+### Russian Voices
+- **Alena** — Female voice
+- **Philip** — Male voice
+- **Jane** — Female voice
+- **Omazh** — Male voice
+- **Zakhar** — Male voice
+- **Oksana** — Premium female voice
 
-**Mixed (RU+EN в одном тексте)** — опционально. Нужен только если в одном тексте чередуются русские и английские фразы и важно разное произношение. Включите переключатель «Mixed Language», выберите голос для RU и для EN. Детекция по словам, лимит 100 сегментов. **Для курсовой и простоты можно не использовать mixed** — см. **DOCS.md**.
+### English Voices
+- **John** — Male voice (American)
+- **Lea** — Female voice
+- **Amira** — Female voice
+- **Madirus** — Male voice
 
-## 🎵 Audio Formats
+## Languages and Mixed Mode
+
+**Recommended**: Select Russian or English and one voice — stable, predictable results.
+
+**Mixed mode** (optional): Enable for single text with both Russian and English phrases. System automatically detects language segments and synthesizes with appropriate voices. Limited to 100 segments. For coursework and standard use, single-language mode is sufficient. See [DOCS.md](DOCS.md) for details.
+
+## Audio Formats
 
 ### MP3 (Recommended)
 - **Use case**: General purpose, wide compatibility
@@ -223,58 +198,43 @@ cd PremiumTTS
 - **Quality**: Lossless, studio quality
 - **File size**: Large
 
-## ⚙️ Configuration
+### Sample Rates
+- **48 kHz** — High quality (recommended)
+- **16 kHz** — Standard quality, smaller files
+- **8 kHz** — Basic quality, minimal file size
 
-### Sample Rates:
-- **48 kHz**: High quality (recommended)
-- **16 kHz**: Standard quality (smaller files)
-- **8 kHz**: Basic quality (minimum file size)
+### File Naming
+- **Auto-generated**: `[LANG]_[VOICE]_[TIMESTAMP].[EXT]`
+  - Example: `RU_oksana_20250224_143022.mp3`
+- **Mixed mode**: Files prefixed with `MIXED_`
+- **Duplicates**: Automatically suffixed with `_1`, `_2`, etc.
 
-### File Naming:
-- **Auto-generated**: `[LANG]_[VOICE]_[TIMESTAMP].[EXT]` (e.g. `RU_oksana_20250124_123456.mp3`)
-- **Mixed language**: Files are prefixed with `MIXED_`
-- Duplicate names get `_1`, `_2` suffixes automatically.
+## Reader Mode
 
-## � Using Reader Mode (Режим чтения)
+Interactive text synchronization with audio playback — word-by-word highlighting, click-to-seek, auto-scroll.
 
-**Reader Mode** — это режим синхронной подсветки текста при озвучке. Идеально для обучения, книг и билингвального контента.
+### How to use:
 
-### Как использовать:
+1. **Enable** "Reader Mode" toggle on main page
+2. **Type or edit** text — instant language detection and highlighting
+3. **Click Synthesize** as usual
+4. **Player opens** with synchronized word highlighting
+   - Click any word to jump to that moment
+   - Press Space for play/pause, arrow keys for seeking
+   - Text auto-scrolls to current playback position
+5. **Statistics** show word count and language distribution
 
-1. **Включи Toggle кнопку** "📖 Режим чтения" на главной странице (рядом с "Synthesize Speech")
+### Use cases:
+- **Audiobooks** — follow along perfectly synchronized
+- **Language learning** — see language segments color-coded
+- **Content review** — listen while checking text quality
+- **Accessibility** — combined audio and visual presentation
 
-2. **Фаза 1 — Мгновенный превью** (появляется сразу):
-   - Вводи или редактируй текст в поле ввода
-   - Превью обновляется автоматически в реальном времени
-   - Русские слова → обычным цветом
-   - English terms → **синим** (сразу видно где английский)
-   - **Статистика**: количество слов, EN-терминов
-
-3. **Фаза 2 — Синхронизированный плеер** (после синтеза):
-   - Нажми "Synthesize Speech" как обычно
-   - После синтеза появится интерактивный плеер с текстом
-   - **▶ Play/Pause** — запуск/пауза озвучки
-   - **Подсветка слов** — каждое слово подсвечивается точно по времени звучания
-   - **Click-to-seek** — кликни на любое слово → аудио перемотается к этому моменту
-   - **Auto-scroll** — текст автоматически прокручивается к текущему слову
-   - **Progress bar** — интерактивная полоса прогресса, можно кликнуть для перемотки
-
-### Когда использовать:
-
-- **📚 Аудиокниги**: слушай и следи глазами — полное погружение
-- **🎓 Обучение**: видно где какой язык, легко возвращаться к нужным фразам
-- **🌐 Билингвальный контент**: RU и EN термины визуально различаются
-- **✍️ Проверка текста**: слушай озвучку и одновременно проверяй текст
-
-### Технические особенности:
-
-- **Word-level timing**: время распределяется пропорционально между словами внутри каждого сегмента
-- **Live preview**: обновление превью в реальном времени без задержек
-- **Smart detection**: автоматическое определение RU/EN по соотношению кириллицы/латиницы
-- **Keyboard shortcuts**: Space = Play/Pause, стрелки влево/вправо = перемотка
-- **Responsive**: работает на всех размерах экрана
-
-> 💡 **Pro tip**: Используй Reader Mode для длинных текстов с терминами — мгновенно видно структуру текста!
+### Technical details:
+- Word-level timing with proportional time distribution
+- Live preview updates in real-time
+- Responsive design for all screen sizes
+- Keyboard accessible (Space, arrow keys)
 
 ## �🔧 Troubleshooting
 
@@ -317,115 +277,100 @@ python3 setup_macos.py
 
 ### Performance Tips:
 
-1. **For Long Texts**:
-   - Use 16 kHz sample rate for faster processing
-   - Consider MP3 format for balance of quality/speed
-   - Break very long texts into paragraphs
+## Troubleshooting
 
-2. **For Best Quality**:
-   - Use 48 kHz sample rate
-   - Choose premium voices when available
-   - Use LPCM format for studio-quality output
+### Common Issues
 
-3. **For Web Deployment**:
-   - Use MP3 format for browser compatibility
-   - Consider 16 kHz for faster streaming
-   - Enable CORS for cross-origin requests
+**Port already in use (8084)**
+```bash
+# Kill process using port 8084
+lsof -ti:8084 | xargs kill -9
+```
 
-## 🚀 Development
+**Missing dependencies**
+```bash
+pip install --upgrade -r config/requirements.txt
+```
 
-### 🛡️ Anti-Break Workflow (рекомендуется)
+**Yandex authentication errors (401)**
+- Verify `service_account_key.json` exists in project root
+- Check that service account has TTS role in Yandex Cloud
+- Or provide `yandex_api_env.sh` with API key and folder ID
+- Run diagnostic: `python diagnose_yandex_401.py`
 
-Если не хочешь проверять код вручную перед каждым push, используй встроенные guard-скрипты:
+**Audio processing errors**
+- Ensure FFmpeg is installed: `brew install ffmpeg` (macOS)
+- Try different audio format if one fails
+- Check available disk space
+
+**macOS App issues**
+```bash
+pip install py2app>=0.28.6
+python3 setup_macos.py
+```
+
+### Performance Tips
+
+**For long texts:**
+- Use 16 kHz sample rate
+- Choose MP3 format
+- Break into paragraphs
+
+**For best quality:**
+- Use 48 kHz sample rate
+- Choose Oksana voice (premium)
+- Use LPCM format
+
+**For web use:**
+- MP3 format for browser compatibility
+- 16 kHz for faster streaming
+
+## Development
+
+### Code Quality
+
+The project uses automated checks to prevent breaking changes:
 
 ```bash
-# Установить защиту один раз (pre-push hook, режим safe)
-./scripts/install_git_guards.sh safe
-
-# Установить строгий pre-push (critical scope + red tests)
-./scripts/install_git_guards.sh strict
-
-# Быстрая проверка перед работой/пушем
+# Quick check before work/commit
 ./scripts/safe_check.sh
 
-# Строгий режим для критичных модулей (scope + red tests)
-./scripts/strict_check.sh
-
-# Полная проверка (включая весь тестовый набор)
+# Full regression test suite
 ./scripts/full_check.sh
 ```
 
-Что они проверяют:
-- `ruff check` (ошибки в коде)
-- `ruff format --check` (формат)
-- критичные регрессии mixed TTS
-- API health тесты
-
-`strict_check.sh` дополнительно валидирует узкий scope, если изменены `app/language_detector.py` или `app/synthesis.py`.
-По умолчанию scope проверяется по `staged` файлам (практично для грязного workspace); для проверки всего дерева используй `STRICT_ENFORCE_UNSTAGED=1 ./scripts/strict_check.sh`.
-
-После установки `install_git_guards.sh` команда `git push` автоматически запускает `safe_check.sh`.
-
-### 🤖 Strict-режим для AI-агента (без «шага вправо/влево»)
-
-В проект добавлены специальные файлы, чтобы агент работал строго по сценарию:
-
-- [.github/copilot-instructions.md](.github/copilot-instructions.md) — жёсткие правила для Copilot
-- [AGENTS.md](AGENTS.md) — общий регламент для любых AI-агентов
-- [prompts/STRICT_AGENT_TASK_TEMPLATE.md](prompts/STRICT_AGENT_TASK_TEMPLATE.md) — шаблон запроса к агенту
-
-Практика использования:
-1. Перед задачей заполни шаблон `prompts/STRICT_AGENT_TASK_TEMPLATE.md`.
-2. Явно укажи список файлов, которые можно менять.
-3. Требуй в критериях готовности `./scripts/safe_check.sh`.
-4. Не принимай результат, если агент вышел за scope.
-
-### ⚙️ CI/CD без ручной боли
-
-Проект уже настроен так, чтобы ломкие правки ловились автоматически:
-
-- PR в `main` → запускается **Guard CI** (lint + критичные тесты mixed/API)
-- Push в `main` → запускается **Guard CI + полный регресс**
-- Ночью (cron) → полный регресс на всякий случай
-
-Что сделать на GitHub один раз:
-
-1. Открой `Settings → Branches → Add branch protection rule`
-2. Выбери ветку `main`
-3. Включи:
-   - **Require a pull request before merging**
-   - **Require status checks to pass before merging**
-   - В статусах выбери минимум: `Guard (lint + critical tests)`
-   - (желательно) `Full regression (all tests)`
-   - **Require branches to be up to date before merging**
-4. Сохрани правило
-
-После этого “случайно сломать и залить” будет намного сложнее.
+Checks include:
+- Code linting (ruff)
+- Format validation
+- Critical regression tests (mixed language, API)
+- Unit test coverage for core modules
 
 ### Project Structure:
 ```
 PremiumTTS/
 ├── app/
-│   ├── tts_service.py            # HTTP-слой: маршруты, вызов конвейера
-│   ├── synthesis.py               # Конвейер синтеза (чистая логика)
-│   ├── exceptions.py              # Типизированные исключения
-│   ├── constants.py               # Лимиты, допустимые значения
-│   ├── config.py                  # Конфигурация
-│   ├── database.py                # SQLite: история, статистика
-│   ├── language_detector.py       # Детекция языков (mixed)
-│   ├── voice_manager.py           # Голоса
-│   ├── yandex_client.py           # Yandex API
-│   ├── audio_processor.py         # Склейка аудио
-│   └── text_processor.py          # Разбивка текста
+│   ├── tts_service.py            # HTTP layer: routes, request handling
+│   ├── synthesis.py               # Core synthesis pipeline
+│   ├── language_detector.py       # Language detection (mixed mode)
+│   ├── yandex_client.py           # Yandex SpeechKit API
+│   ├── sber_client.py             # Sber SaluteSpeech API (fallback)
+│   ├── audio_processor.py         # Audio merging and processing
+│   ├── database.py                # SQLite history and stats
+│   ├── voice_manager.py           # Voice configuration
+│   ├── text_processor.py          # Text chunking and normalization
+│   ├── exceptions.py              # Custom exceptions
+│   ├── constants.py               # Configuration constants
+│   └── config.py                  # App configuration
+├── tests/                         # Unit tests (129 total)
 ├── templates/
 │   └── premium_index.html         # Web interface
-├── static/js/
-│   └── premium-app.js             # Frontend
-├── config/requirements.txt        # Dependencies
-├── audio_files/                   # Generated audio
-├── tts_database.db                # SQLite (created on first run)
-├── start_premium.sh               # Quick start
-└── README.md
+├── static/
+│   └── js/premium-app.js          # Frontend logic
+├── scripts/                       # Automation scripts
+├── config/requirements.txt        # Python dependencies
+├── audio_files/                   # Generated audio (cache)
+├── tts_database.db                # SQLite database
+└── start_premium.sh               # Quick start script
 ```
 
 ### API Endpoints:
