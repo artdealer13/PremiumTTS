@@ -4,6 +4,8 @@
 
 **Start here:**
 - [README.md](../README.md) - Project overview, quick start, features
+- [КУРСОВАЯ.md](../КУРСОВАЯ.md) - Coursework docs index (current navigation point)
+- [РАЗДЕЛ_2_ПРАКТИЧЕСКАЯ_ЧАСТЬ.md](../РАЗДЕЛ_2_ПРАКТИЧЕСКАЯ_ЧАСТЬ.md) - Practical section (DB, architecture, algorithms, testing, deployment)
 - [YANDEX_SETUP.md](../YANDEX_SETUP.md) - Yandex Cloud API configuration
 - [UBUNTU_SETUP.md](../UBUNTU_SETUP.md) - Ubuntu setup and launch guide
 
