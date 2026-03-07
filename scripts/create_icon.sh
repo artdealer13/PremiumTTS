@@ -4,15 +4,20 @@
 ICON_FILE="app_icon.png"
 ICONSET_DIR="AppIcon.iconset"
 ICNS_FILE="AppIcon.icns"
+GENERATED_TEMP_ICON=0
 
 echo "🎨 Создание иконки для MAgNOlia TTS..."
 
 # Создаем временную директорию для iconset
 mkdir -p "$ICONSET_DIR"
 
-# Создаем простую PNG иконку с помощью Python
-echo "   Используем Python для создания иконки..."
-python << 'PYTHON_SCRIPT'
+# Если пользователь уже положил app_icon.png, используем его как источник.
+if [ -f "$ICON_FILE" ]; then
+    echo "   Найден пользовательский $ICON_FILE — используем его"
+else
+    # Создаем простую PNG иконку с помощью Python
+    echo "   Используем Python для создания иконки..."
+    python << 'PYTHON_SCRIPT'
 try:
     from PIL import Image, ImageDraw, ImageFont
     
@@ -73,6 +78,11 @@ except ImportError:
     print("✓ Создана базовая иконка")
 PYTHON_SCRIPT
 
+    if [ -f "$ICON_FILE" ]; then
+        GENERATED_TEMP_ICON=1
+    fi
+fi
+
 if [ ! -f "$ICON_FILE" ]; then
     echo "   Создание fallback иконки..."
     # Используем системную иконку как основу
@@ -103,7 +113,9 @@ iconutil -c icns "$ICONSET_DIR" -o "$ICNS_FILE"
 if [ -f "$ICNS_FILE" ]; then
     echo "✅ Иконка создана: $ICNS_FILE"
     rm -rf "$ICONSET_DIR"
-    rm -f "$ICON_FILE"
+    if [ "$GENERATED_TEMP_ICON" -eq 1 ]; then
+        rm -f "$ICON_FILE"
+    fi
 else
     echo "❌ Ошибка при создании .icns файла"
     exit 1

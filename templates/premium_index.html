@@ -29,7 +29,7 @@
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
     <!-- Theme Toggle Button -->
     <div class="theme-toggle">
-        <button class="theme-toggle-btn" onclick="toggleTheme()" aria-label="Toggle theme" title="Switch theme">
+        <button class="theme-toggle-btn" onclick="toggleTheme()" aria-label="Переключить тему" title="Переключить тему">
             <i class="fas fa-sun"></i>
             <i class="fas fa-moon"></i>
         </button>
@@ -54,14 +54,14 @@
             <div class="form-section">
                 <div class="section-title">
                     <i class="fas fa-globe"></i>
-                    Language Selection
+                    Выбор языка
                 </div>
                 <div class="flex gap-4 items-center">
-                    <div class="language-toggle flex-1" role="group" aria-label="Language selection">
-                        <button type="button" class="language-option active" data-lang="ru-RU" aria-label="Select Russian language" aria-pressed="true">
+                    <div class="language-toggle flex-1" role="group" aria-label="Выбор языка">
+                        <button type="button" class="language-option active" data-lang="ru-RU" aria-label="Выбрать русский язык" aria-pressed="true">
                             🇷🇺 Русский
                         </button>
-                        <button type="button" class="language-option" data-lang="en-US" aria-label="Select English language" aria-pressed="false">
+                        <button type="button" class="language-option" data-lang="en-US" aria-label="Выбрать английский язык" aria-pressed="false">
                             🇺🇸 English
                         </button>
                     </div>
@@ -75,7 +75,7 @@
                         <div class="toggle-knob"></div>
                     </div>
                     <label for="mixToggle" class="cursor-pointer">
-                        <strong>Mixed Language Mode</strong> - Автоматическое определение языка в тексте
+                        <strong>Смешанный режим</strong> — автоматическое определение языка в тексте
                     </label>
                 </div>
                 <p class="text-sm text-slate-300 m-0">
@@ -89,12 +89,12 @@
             <div class="form-section">
                 <div class="section-title">
                     <i class="fas fa-edit"></i>
-                    Text to Synthesize
+                    Текст для синтеза
                     <div class="file-upload-section">
-                        <input type="file" id="textFile" accept=".txt,.md,.docx" class="hidden" aria-label="Upload text file">
-                        <button type="button" id="uploadBtn" class="upload-btn" aria-label="Upload text file" aria-controls="text">
+                        <input type="file" id="textFile" accept=".txt,.md,.docx" class="hidden" aria-label="Загрузить текстовый файл">
+                        <button type="button" id="uploadBtn" class="upload-btn" aria-label="Загрузить текстовый файл" aria-controls="text">
                             <i class="fas fa-upload"></i>
-                            Upload File
+                            Загрузить файл
                         </button>
                     </div>
                 </div>
@@ -103,8 +103,8 @@
                         id="text" 
                         name="text" 
                         class="text-area" 
-                        placeholder="Введите текст для синтеза речи... You can also mix English and Russian text! Or upload a .txt/.md file for large documents."
-                        aria-label="Text input for speech synthesis"
+                        placeholder="Введите текст для синтеза речи... Можно смешивать русский и английский. Для больших материалов загрузите файл .txt/.md/.docx."
+                        aria-label="Поле ввода текста для синтеза"
                         aria-describedby="charCount"
                         role="textbox"
                         aria-multiline="true"
@@ -132,19 +132,19 @@
                 <div id="progressSection" class="progress-section hidden">
                     <div class="progress-title">
                         <i class="fas fa-cogs"></i>
-                        Processing Large Text
+                        Обработка большого текста
                     </div>
                     <div class="progress-container">
                         <div class="progress-bar">
                             <div class="progress-fill" id="progressFill"></div>
                         </div>
                         <div class="progress-info">
-                            <span id="progressText">Preparing chunks...</span>
+                            <span id="progressText">Подготовка фрагментов...</span>
                             <span id="progressPercent">0%</span>
                         </div>
                         <div class="progress-details">
-                            <span>Chunk <span id="currentChunk">0</span> of <span id="totalChunks">0</span></span>
-                            <span id="estimatedTime">Estimating time...</span>
+                            <span>Фрагмент <span id="currentChunk">0</span> из <span id="totalChunks">0</span></span>
+                            <span id="estimatedTime">Оценка времени...</span>
                         </div>
                     </div>
                 </div>
@@ -165,10 +165,10 @@
             <div class="form-section hidden" id="dualVoiceSection">
                 <div class="section-title">
                     <i class="fas fa-globe-americas"></i>
-                    Mixed Language — два голоса (нативные акценты)
+                    Смешанный режим — два голоса (естественные акценты)
                 </div>
                 <div class="mb-6 p-4 rounded-lg text-sm border-2 border-indigo-300/40 bg-gradient-to-r from-indigo-300/20 to-sky-300/20">
-                    <strong>🇷🇺🇺🇸 Профессиональный режим:</strong> выберите отдельно голос для русского и для английского.
+                    <strong>🇷🇺🇺🇸 Профессиональный режим:</strong> выберите отдельно голос для русского и английского.
                     Русские фрагменты озвучиваются русским голосом, английские — английским. Итог: естественные акценты без компромиссов.
                 </div>
                 <div class="section-subtitle mb-2 text-sm text-violet-300">Голос для русского</div>
@@ -185,15 +185,15 @@
             <div class="form-section">
                 <div class="section-title">
                     <i class="fas fa-cogs"></i>
-                    Audio Settings
+                    Настройки аудио
                 </div>
                 
                 <!-- Advanced Settings Accordion -->
                 <div class="accordion-header" onclick="toggleAdvancedSettings()">
                     <div class="accordion-title">
                         <i class="fas fa-sliders-h"></i>
-                        <span>Advanced Settings</span>
-                        <span class="tooltip" data-tip="Format, Sample Rate, Speed, Emotion">ℹ️</span>
+                        <span>Расширенные настройки</span>
+                        <span class="tooltip" data-tip="Формат, частота дискретизации, скорость, эмоция">ℹ️</span>
                     </div>
                     <i class="fas fa-chevron-down accordion-icon" id="advancedIcon"></i>
                 </div>
@@ -202,24 +202,24 @@
                     <div class="settings-row">
                         <div class="setting-group">
                             <label class="setting-label">
-                                Format
-                                <span class="tooltip" data-tip="MP3 = best compatibility, OGG = smallest size, LPCM = best quality">ℹ️</span>
+                                Формат
+                                <span class="tooltip" data-tip="MP3 = лучшая совместимость, OGG = минимальный размер, LPCM = максимальное качество">ℹ️</span>
                             </label>
                             <select id="format" name="format" class="setting-select">
-                                <option value="mp3">MP3 (Recommended)</option>
-                                <option value="oggopus">OGG Opus (High Compression)</option>
-                                <option value="lpcm">LPCM (Lossless)</option>
+                                <option value="mp3">MP3 (Рекомендуется)</option>
+                                <option value="oggopus">OGG Opus (Высокое сжатие)</option>
+                                <option value="lpcm">LPCM (Без потерь)</option>
                             </select>
                         </div>
                         <div class="setting-group">
                             <label class="setting-label">
-                                Sample Rate
-                                <span class="tooltip" data-tip="Higher = better quality, larger file">ℹ️</span>
+                                Частота дискретизации
+                                <span class="tooltip" data-tip="Выше = лучше качество, больше размер файла">ℹ️</span>
                             </label>
                             <select id="sampleRate" name="sampleRate" class="setting-select">
-                                <option value="48000">48 kHz (High Quality)</option>
-                                <option value="16000">16 kHz (Standard)</option>
-                                <option value="8000">8 kHz (Basic)</option>
+                                <option value="48000">48 kHz (Высокое качество)</option>
+                                <option value="16000">16 kHz (Стандарт)</option>
+                                <option value="8000">8 kHz (Базовый режим)</option>
                             </select>
                         </div>
                     </div>
@@ -228,27 +228,27 @@
                     <div class="settings-row mt-4">
                         <div class="setting-group">
                             <label class="setting-label">
-                                Speech Speed
+                                Скорость речи
                                 <span class="ml-2 text-xs text-slate-400">(<span id="speedValue">1.0</span>x)</span>
-                                <span class="tooltip" data-tip="0.7x = learning, 1.0x = normal, 1.5x = audiobooks">ℹ️</span>
+                                <span class="tooltip" data-tip="0.7x = обучение, 1.0x = обычная, 1.5x = быстрый темп">ℹ️</span>
                             </label>
                             <input type="range" id="speed" name="speed" min="0.1" max="3.0" step="0.1" value="1.0" class="setting-slider" 
                                    oninput="document.getElementById('speedValue').textContent = this.value">
                             <div class="mt-1 flex justify-between text-[0.7rem] text-slate-400">
-                                <span>Slow</span>
-                                <span>Normal</span>
-                                <span>Fast</span>
+                                <span>Медленно</span>
+                                <span>Нормально</span>
+                                <span>Быстро</span>
                             </div>
                         </div>
                         <div class="setting-group">
                             <label class="setting-label">
-                                Emotion
-                                <span class="tooltip" data-tip="Neutral = news, Good = stories, Evil = warnings">ℹ️</span>
+                                Эмоция
+                                <span class="tooltip" data-tip="Neutral = нейтрально, Good = дружелюбно, Evil = строго">ℹ️</span>
                             </label>
                             <select id="emotion" name="emotion" class="setting-select">
-                                <option value="neutral">Neutral (Default)</option>
-                                <option value="good">Good (Friendly)</option>
-                                <option value="evil">Evil (Strict)</option>
+                                <option value="neutral">Neutral (по умолчанию)</option>
+                                <option value="good">Good (дружелюбно)</option>
+                                <option value="evil">Evil (строго)</option>
                             </select>
                             <div class="mt-1 text-[0.7rem] text-slate-400">
                                 Голосовая окраска (для поддерживаемых голосов)
@@ -303,10 +303,10 @@
             <div class="synthesis-section flex gap-3 items-center flex-wrap justify-center">
                 <button type="submit" id="synthesisBtn" 
                         class="synthesis-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 font-semibold shadow-lg shadow-indigo-500/50 hover:shadow-indigo-500/70 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200" 
-                        aria-label="Start speech synthesis" 
+                        aria-label="Запустить синтез речи" 
                         aria-describedby="statusMessage">
                     <i class="fas fa-play" aria-hidden="true"></i>
-                    Synthesize Speech
+                    Синтезировать речь
                 </button>
                 <button type="button" id="processTextBtn" onclick="window.app?.processPlainTextToReader?.()"
                         class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-sky-400/40 bg-sky-500/15 text-sky-200 text-sm font-semibold hover:bg-sky-500/25 hover:border-sky-400/60 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
@@ -325,7 +325,7 @@
         <div id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20">
             <h3 class="mb-4 flex items-center gap-2">
                 <i class="fas fa-volume-up text-indigo-400"></i>
-                <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Generated Audio</span>
+                <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Готовое аудио</span>
             </h3>
             <audio id="audioPlayer" class="audio-player" controls></audio>
             <div class="audio-download-row">
@@ -350,7 +350,7 @@
                 </div>
                 <div class="reader-stats" id="readerStats"></div>
             </div>
-            <div class="text-[0.78rem] text-slate-400 mb-3">Plain Text workflow: вставь текст → нажми «Обработать текст» → изучай подсветку; синтез нужен только для аудио.</div>
+            <div class="text-[0.78rem] text-slate-400 mb-3">Режим plain text: вставьте текст → нажмите «Обработать текст» → изучайте подсветку; синтез нужен только для аудио.</div>
             <!-- Preview: language-colored text shown immediately after toggle (before synthesis) -->
             <div id="readerPreview" class="reader-preview"></div>
             <!-- Player: replaces preview after synthesis -->
@@ -434,13 +434,13 @@
         // Enhanced error messages
         function getErrorMessage(error) {
             const errorMap = {
-                'Network request failed': '🌐 Network error: Check your internet connection',
-                'Failed to fetch': '🌐 Cannot connect to server',
-                '401': '🔑 Authorization error: Check your Yandex API key',
-                '403': '🚫 Access denied: Invalid API credentials',
-                '429': '⏱️ Rate limit: Too many requests, please wait',
-                '500': '⚠️ Server error: Please try again later',
-                '503': '🔧 Service unavailable: Server maintenance'
+                'Network request failed': '🌐 Ошибка сети: проверьте подключение к интернету',
+                'Failed to fetch': '🌐 Не удаётся подключиться к серверу',
+                '401': '🔑 Ошибка авторизации: проверьте ключи Yandex',
+                '403': '🚫 Доступ запрещён: некорректные API-учётные данные',
+                '429': '⏱️ Слишком много запросов: попробуйте чуть позже',
+                '500': '⚠️ Ошибка сервера: повторите попытку позже',
+                '503': '🔧 Сервис временно недоступен: идут технические работы'
             };
             
             for (const [key, message] of Object.entries(errorMap)) {
@@ -453,11 +453,11 @@
         }
 
         // Keyboard shortcuts hint
-        console.log('%c⌨️ Keyboard Shortcuts:', 'font-weight: bold; font-size: 14px; color: #667eea');
-        console.log('Ctrl/Cmd + Enter - Synthesize speech');
-        console.log('Escape - Cancel synthesis');
-        console.log('Tab - Navigate form elements');
-        console.log('? - Show shortcuts guide');
+        console.log('%c⌨️ Горячие клавиши:', 'font-weight: bold; font-size: 14px; color: #667eea');
+        console.log('Ctrl/Cmd + Enter — запустить синтез');
+        console.log('Escape — отменить синтез');
+        console.log('Tab — переход по элементам формы');
+        console.log('? — открыть подсказку');
 
         // Keyboard Shortcuts Modal
         function showShortcutsModal() {
@@ -502,24 +502,24 @@
             <div class="shortcuts-header">
                 <h2 class="shortcuts-title">
                     <i class="fas fa-keyboard" aria-hidden="true"></i>
-                    Keyboard Shortcuts
+                    Горячие клавиши
                 </h2>
-                <button class="close-modal" onclick="hideShortcutsModal()" aria-label="Close modal">
+                <button class="close-modal" onclick="hideShortcutsModal()" aria-label="Закрыть окно">
                     <i class="fas fa-times" aria-hidden="true"></i>
                 </button>
             </div>
 
             <div class="shortcut-section">
-                <div class="shortcut-section-title">Synthesis</div>
+                <div class="shortcut-section-title">Синтез</div>
                 <div class="shortcut-item">
-                    <span class="shortcut-description">Start speech synthesis</span>
+                    <span class="shortcut-description">Запустить синтез речи</span>
                     <div class="shortcut-keys">
                         <span class="key">Ctrl</span>
                         <span class="key">Enter</span>
                     </div>
                 </div>
                 <div class="shortcut-item">
-                    <span class="shortcut-description">Cancel synthesis</span>
+                    <span class="shortcut-description">Отменить синтез</span>
                     <div class="shortcut-keys">
                         <span class="key">Esc</span>
                     </div>
@@ -527,15 +527,15 @@
             </div>
 
             <div class="shortcut-section">
-                <div class="shortcut-section-title">Navigation</div>
+                <div class="shortcut-section-title">Навигация</div>
                 <div class="shortcut-item">
-                    <span class="shortcut-description">Navigate form elements</span>
+                    <span class="shortcut-description">Переход по элементам формы</span>
                     <div class="shortcut-keys">
                         <span class="key">Tab</span>
                     </div>
                 </div>
                 <div class="shortcut-item">
-                    <span class="shortcut-description">Open file upload</span>
+                    <span class="shortcut-description">Открыть загрузку файла</span>
                     <div class="shortcut-keys">
                         <span class="key">Ctrl</span>
                         <span class="key">O</span>
@@ -544,15 +544,15 @@
             </div>
 
             <div class="shortcut-section">
-                <div class="shortcut-section-title">Help</div>
+                <div class="shortcut-section-title">Справка</div>
                 <div class="shortcut-item">
-                    <span class="shortcut-description">Show this help</span>
+                    <span class="shortcut-description">Показать это окно</span>
                     <div class="shortcut-keys">
                         <span class="key">?</span>
                     </div>
                 </div>
                 <div class="shortcut-item">
-                    <span class="shortcut-description">Close modal</span>
+                    <span class="shortcut-description">Закрыть окно</span>
                     <div class="shortcut-keys">
                         <span class="key">Esc</span>
                     </div>
@@ -560,13 +560,13 @@
             </div>
 
             <div class="mt-6 border-t border-slate-700 pt-4 text-center text-xs text-slate-400">
-                💡 Tip: Press <span class="key inline-block mx-1">?</span> anytime to see shortcuts
+                💡 Подсказка: нажмите <span class="key inline-block mx-1">?</span>, чтобы открыть горячие клавиши
             </div>
         </div>
     </div>
 
     <!-- Help Button (Floating) -->
-    <button class="help-button" onclick="showShortcutsModal()" aria-label="Show keyboard shortcuts" title="Keyboard Shortcuts (?)">
+    <button class="help-button" onclick="showShortcutsModal()" aria-label="Показать горячие клавиши" title="Горячие клавиши (?)">
         ?
     </button>
 

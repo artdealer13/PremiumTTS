@@ -109,12 +109,7 @@ cd /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS
 ./scripts/refresh_macos_app.sh
 ```
 
-💡 **Важно**: После обновления кода всегда используйте `refresh_macos_app.sh` чтобы macOS увидел изменения!
-./scripts/create_icon.sh
-
-# Пересоздать .app bundle:
-./scripts/create_macos_app.sh
-```
+💡 **Важно**: После обновления кода всегда используйте `refresh_macos_app.sh`, чтобы macOS увидел изменения.
 
 Приложение будет пересоздано в `~/Applications/MAgNOlia TTS.app`
 
