@@ -4,6 +4,7 @@ import asyncio
 import re
 import os
 import time
+import uuid
 import jwt
 from typing import Dict, Any
 import httpx
@@ -65,6 +66,7 @@ class YandexClient:
 
     IAM_URL = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
     TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
+    TTS_URL_V3 = "https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis"
 
     _ALLOWED_API_KEY_AUTH_TYPES = {"Bearer", "Api-Key"}
     _EMOTION_UNSUPPORTED_MARKERS = (
@@ -258,6 +260,103 @@ class YandexClient:
 
         return ""
 
+    @staticmethod
+    def _build_v3_audio_spec(format: str, sample_rate: str) -> Dict[str, Any]:
+        if format == "lpcm":
+            return {
+                "rawAudio": {
+                    "audioEncoding": "LINEAR16_PCM",
+                    "sampleRateHertz": int(sample_rate),
+                }
+            }
+
+        container_type = {"mp3": "MP3", "oggopus": "OGG_OPUS"}.get(format, "MP3")
+        return {"containerAudio": {"containerAudioType": container_type}}
+
+    def _should_use_v3(self, normalized_voice: str, effective_role: str) -> bool:
+        # Keep API key flow on v1 for now to avoid changing auth contract.
+        if settings.yandex_api_key:
+            return False
+        if not effective_role:
+            return False
+        return normalized_voice in self._VOICE_ROLE_CAPABILITIES
+
+    async def _synthesize_v3(
+        self,
+        text: str,
+        voice: str,
+        format: str,
+        sample_rate: str,
+        iam_token: str,
+        folder_id: str,
+        speed: str,
+        role: str,
+        use_ssml: bool,
+    ) -> bytes:
+        hints = [{"voice": voice}, {"speed": float(speed)}]
+        if role:
+            hints.append({"role": role})
+
+        body: Dict[str, Any] = {
+            "outputAudioSpec": self._build_v3_audio_spec(format, sample_rate),
+            "hints": hints,
+            "loudnessNormalizationType": "MAX_PEAK",
+        }
+        if use_ssml:
+            body["ssml"] = self._build_ssml(text)
+        else:
+            body["text"] = text
+
+        headers = {
+            "Authorization": f"Bearer {iam_token}",
+            "Content-Type": "application/json",
+            "x-client-request-id": str(uuid.uuid4()),
+        }
+        if folder_id:
+            headers["x-folder-id"] = folder_id
+
+        response = await self.client.post(
+            self.TTS_URL_V3,
+            headers=headers,
+            json=body,
+            timeout=60.0,
+        )
+
+        error_text = self._response_text(response)
+        if (
+            response.status_code == 400
+            and role
+            and any(marker in error_text.lower() for marker in self._ROLE_UNSUPPORTED_MARKERS)
+        ):
+            body_without_role = dict(body)
+            body_without_role["hints"] = [h for h in hints if "role" not in h]
+            logger.warning("TTS v3 rejected role '{}', retrying once without role", role)
+            response = await self.client.post(
+                self.TTS_URL_V3,
+                headers=headers,
+                json=body_without_role,
+                timeout=60.0,
+            )
+
+        if response.status_code != 200:
+            error_msg = self._response_text(response, max_len=200) or "Unknown error"
+            if response.status_code == 401:
+                raise YandexAuthError()
+            if response.status_code == 403:
+                if "quota" in error_msg.lower():
+                    raise YandexQuotaExceededError()
+                raise YandexAuthError("Отказано в доступе. Проверьте права сервисного аккаунта.")
+            if response.status_code == 429:
+                raise YandexRateLimitError()
+            if 500 <= response.status_code < 600:
+                raise YandexServerError(response.status_code, error_msg)
+            raise YandexAPIError(f"TTS v3 API error: {response.status_code} - {error_msg}")
+
+        if not response.content:
+            raise YandexAPIError("Empty response from TTS v3 API")
+
+        return response.content
+
     async def synthesize_with_retry(
         self,
         text: str,
@@ -381,6 +480,8 @@ class YandexClient:
         elif style and style != "default":
             effective_role = style
 
+        use_v3 = self._should_use_v3(normalized_voice, effective_role)
+
         # Build common data dict
         data = {
             "lang": language,
@@ -421,6 +522,40 @@ class YandexClient:
             logger.debug("Using IAM auth, no folderId in request body")
 
         try:
+            if use_v3:
+                try:
+                    v3_audio = await self._synthesize_v3(
+                        text=text,
+                        voice=voice,
+                        format=format,
+                        sample_rate=sample_rate,
+                        iam_token=iam_token,
+                        folder_id=folder_id,
+                        speed=speed,
+                        role=effective_role,
+                        use_ssml=use_ssml,
+                    )
+                    self._breaker.record_success()
+                    return v3_audio
+                except YandexServerError as v3_server_error:
+                    if v3_server_error.user_message and any(
+                        marker in (v3_server_error.user_message or "") for marker in ("404", "503")
+                    ):
+                        logger.warning(
+                            "TTS v3 unavailable ({}), fallback to v1",
+                            v3_server_error.user_message,
+                        )
+                    elif "404" in str(v3_server_error) or "503" in str(v3_server_error):
+                        logger.warning("TTS v3 unavailable, fallback to v1")
+                    else:
+                        raise
+                except YandexAPIError as v3_error:
+                    v3_err_text = str(v3_error).lower()
+                    if "404" in v3_err_text or "503" in v3_err_text:
+                        logger.warning("TTS v3 unavailable, fallback to v1")
+                    else:
+                        raise
+
             response = await self.client.post(
                 self.TTS_URL,
                 headers=headers,

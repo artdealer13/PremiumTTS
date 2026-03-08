@@ -405,6 +405,126 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_premium_role_uses_v3_endpoint_with_iam_mode(self):
+        """Role-capable premium voices should use v3 endpoint in IAM mode."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="cheerful",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 1)
+            call = mock_post.call_args
+            self.assertEqual(call.args[0], self.client.TTS_URL_V3)
+            self.assertIn("json", call.kwargs)
+            hints = call.kwargs["json"].get("hints", [])
+            self.assertTrue(any("role" in hint and hint["role"] == "cheerful" for hint in hints))
+
+        asyncio.run(run())
+
+    def test_v3_fallback_to_v1_when_v3_unavailable(self):
+        """v3 503 should gracefully fallback to v1 path."""
+
+        async def run():
+            v3_bad = Mock()
+            v3_bad.status_code = 503
+            v3_bad.content = b""
+            v3_bad.text = "Service unavailable"
+
+            v1_ok = Mock()
+            v1_ok.status_code = 200
+            v1_ok.content = b"audio_data"
+            v1_ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[v3_bad, v1_ok],
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="cheerful",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 2)
+            self.assertEqual(mock_post.call_args_list[0].args[0], self.client.TTS_URL_V3)
+            self.assertEqual(mock_post.call_args_list[1].args[0], self.client.TTS_URL)
+
+        asyncio.run(run())
+
+    def test_v3_retries_once_without_role_when_unsupported(self):
+        """v3 should retry once without role if role is unsupported."""
+
+        async def run():
+            v3_bad_role = Mock()
+            v3_bad_role.status_code = 400
+            v3_bad_role.content = b""
+            v3_bad_role.text = "Unsupported style is requested"
+
+            v3_ok = Mock()
+            v3_ok.status_code = 200
+            v3_ok.content = b"audio_data"
+            v3_ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[v3_bad_role, v3_ok],
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="whisper",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 2)
+            first_json = mock_post.call_args_list[0].kwargs["json"]
+            second_json = mock_post.call_args_list[1].kwargs["json"]
+            self.assertTrue(any("role" in hint for hint in first_json.get("hints", [])))
+            self.assertFalse(any("role" in hint for hint in second_json.get("hints", [])))
+
+        asyncio.run(run())
+
     def test_premium_voice_maps_good_emotion_to_role_and_neutral_emotion(self):
         """Premium voice should convert non-neutral emotion to supported role."""
 
