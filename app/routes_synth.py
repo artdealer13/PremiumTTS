@@ -1,4 +1,6 @@
+import asyncio
 import time
+from collections import defaultdict, deque
 from typing import Any, Optional
 
 import httpx
@@ -11,9 +13,87 @@ from .exceptions import TTSAppError, ValidationError
 from .http_presenters import build_error_detail, build_synthesize_v2_response
 from .http_session import prepare_synthesis_request_context, set_session_cookie
 from .http_validation import ensure_preview_language
+from .settings import settings
+
+
+_VOICE_ROLE_CAPABILITIES = {
+    "alena": {"neutral", "good"},
+    "marina": {"neutral", "whisper", "friendly"},
+    "dasha": {"neutral", "cheerful", "friendly"},
+    "kirill": {"neutral", "strict", "cheerful"},
+    "alexander": {"neutral", "cheerful"},
+    "masha": {"cheerful", "strict", "friendly"},
+    "lera": {"neutral", "friendly"},
+}
 
 
 def register_synth_routes(app, service: Any) -> None:
+    rate_limit_lock = asyncio.Lock()
+    rate_limit_hits = defaultdict(deque)
+
+    def _rate_limit_key(request: Request) -> str:
+        forwarded_for = request.headers.get("x-forwarded-for", "").strip()
+        client_ip = forwarded_for.split(",")[0].strip() if forwarded_for else ""
+        if not client_ip:
+            client_ip = request.client.host if request.client else "unknown"
+        return f"{request.url.path}:{client_ip}"
+
+    async def _enforce_rate_limit(request: Request) -> None:
+        if not settings.rate_limit_enabled:
+            return
+
+        now = time.monotonic()
+        window_seconds = max(1, int(settings.rate_limit_window))
+        max_requests = max(1, int(settings.rate_limit_requests))
+        key = _rate_limit_key(request)
+
+        async with rate_limit_lock:
+            hits = rate_limit_hits[key]
+            while hits and now - hits[0] > window_seconds:
+                hits.popleft()
+
+            if len(hits) >= max_requests:
+                retry_after = max(1, int(window_seconds - (now - hits[0])))
+                raise HTTPException(
+                    status_code=429,
+                    detail=build_error_detail(
+                        429,
+                        "Слишком много запросов на синтез. Подождите несколько секунд и повторите попытку.",
+                    ),
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+            hits.append(now)
+
+    def _augment_tts_user_message(message: str, voice: str, style: str) -> str:
+        if not message:
+            return message
+
+        message_lower = message.lower()
+        if "unsupported" in message_lower and "emotion" in message_lower:
+            return (
+                f"{message} Для premium-голосов используйте role/style вместо emotion: "
+                "emotion поддерживается только ограниченным набором v1-голосов."
+            )
+
+        role_markers = (
+            "unsupported role",
+            "unsupported style",
+            "style is requested",
+            "role is requested",
+        )
+        if any(marker in message_lower for marker in role_markers):
+            normalized_voice = (voice or "").strip().lower()
+            supported_roles = sorted(_VOICE_ROLE_CAPABILITIES.get(normalized_voice, []))
+            if supported_roles and style and style != "default" and style not in supported_roles:
+                roles_text = ", ".join(supported_roles)
+                return (
+                    f"{message} Голос '{voice}' не поддерживает role='{style}'. "
+                    f"Доступные role: {roles_text}."
+                )
+
+        return message
+
     async def _run_pipeline(
         text: str,
         voice: str,
@@ -22,6 +102,8 @@ def register_synth_routes(app, service: Any) -> None:
         language: str,
         speed: str,
         emotion: str,
+        style: str,
+        use_ssml: bool,
         voice_ru: str,
         voice_en: str,
     ):
@@ -35,6 +117,8 @@ def register_synth_routes(app, service: Any) -> None:
             language=language,
             speed=speed,
             emotion=emotion,
+            style=style,
+            use_ssml=use_ssml,
         )
 
     def _schedule_success_tasks(
@@ -69,8 +153,10 @@ def register_synth_routes(app, service: Any) -> None:
         )
 
     def _media_type_for_format(format_name: str) -> str:
-        return "audio/mpeg" if format_name == "mp3" else (
-            "audio/wav" if format_name == "lpcm" else "audio/ogg"
+        return (
+            "audio/mpeg"
+            if format_name == "mp3"
+            else ("audio/wav" if format_name == "lpcm" else "audio/ogg")
         )
 
     @app.post("/synthesize_premium")
@@ -89,7 +175,10 @@ def register_synth_routes(app, service: Any) -> None:
         voiceEn: Optional[str] = Form(None),
         speed: str = Form("1.0"),
         emotion: str = Form("neutral"),
+        style: str = Form("default"),
+        useSsml: bool = Form(False),
     ):
+        await _enforce_rate_limit(request)
         request_ctx = await prepare_synthesis_request_context(
             request=request,
             voice=voice,
@@ -106,7 +195,7 @@ def register_synth_routes(app, service: Any) -> None:
         voice_en = request_ctx["voice_en"]
         output_type = request_ctx["output_type"]
         logger.info(
-            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, output_type={output_type}"
+            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={useSsml}, output_type={output_type}"
         )
 
         try:
@@ -118,6 +207,8 @@ def register_synth_routes(app, service: Any) -> None:
                 language=language,
                 speed=speed,
                 emotion=emotion,
+                style=style,
+                use_ssml=useSsml,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
             )
@@ -149,7 +240,8 @@ def register_synth_routes(app, service: Any) -> None:
             raise HTTPException(status_code=400, detail=build_error_detail(400, e.user_message))
 
         except TTSAppError as e:
-            user_error_message = getattr(e, "user_message", str(e))
+            raw_user_error_message = getattr(e, "user_message", str(e))
+            user_error_message = _augment_tts_user_message(raw_user_error_message, voice, style)
             await service._log_synthesis_error(
                 user_id=user_id,
                 text=text,
@@ -158,7 +250,7 @@ def register_synth_routes(app, service: Any) -> None:
             )
             raise HTTPException(
                 status_code=e.http_status,
-                detail=build_error_detail(e.http_status, e.user_message),
+                detail=build_error_detail(e.http_status, user_error_message),
             )
 
         except httpx.TimeoutException:
@@ -243,7 +335,10 @@ def register_synth_routes(app, service: Any) -> None:
         voiceEn: Optional[str] = Form(None),
         speed: str = Form("1.0"),
         emotion: str = Form("neutral"),
+        style: str = Form("default"),
+        useSsml: bool = Form(False),
     ):
+        await _enforce_rate_limit(request)
         request_ctx = await prepare_synthesis_request_context(
             request=request,
             voice=voice,
@@ -269,6 +364,8 @@ def register_synth_routes(app, service: Any) -> None:
                 language=language,
                 speed=speed,
                 emotion=emotion,
+                style=style,
+                use_ssml=useSsml,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
             )
@@ -304,15 +401,16 @@ def register_synth_routes(app, service: Any) -> None:
             raise HTTPException(status_code=400, detail=build_error_detail(400, e.user_message))
 
         except TTSAppError as e:
+            user_error_message = _augment_tts_user_message(e.user_message, voice, style)
             await service._log_synthesis_error(
                 user_id=user_id,
                 text=text,
                 start_time=start_time,
-                error_message=e.user_message,
+                error_message=user_error_message,
             )
             raise HTTPException(
                 status_code=e.http_status,
-                detail=build_error_detail(e.http_status, e.user_message),
+                detail=build_error_detail(e.http_status, user_error_message),
             )
 
         except (ValueError, RuntimeError, OSError) as e:
@@ -369,7 +467,9 @@ def register_synth_routes(app, service: Any) -> None:
             raise HTTPException(status_code=e.http_status, detail=e.user_message)
         except (OSError, IOError) as e:
             logger.error(f"Filesystem error in voice preview {voice_id}: {e}")
-            raise HTTPException(status_code=500, detail="Ошибка файловой системы при генерации превью.")
+            raise HTTPException(
+                status_code=500, detail="Ошибка файловой системы при генерации превью."
+            )
         except (ValueError, RuntimeError) as e:
             logger.error(f"Unexpected voice preview error for {voice_id}: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail="Не удалось создать превью голоса.")

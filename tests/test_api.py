@@ -11,6 +11,7 @@ from unittest.mock import patch, MagicMock, AsyncMock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.language_detector import LINGUA_AVAILABLE
+from app.exceptions import YandexAPIError
 
 
 # Fake service account for Config mock
@@ -126,6 +127,107 @@ class TestAPI(unittest.TestCase):
             ct = r.headers.get("content-type", "")
             self.assertTrue("audio" in (ct or "").lower(), f"Expected audio content-type, got {ct}")
             self.assertGreater(len(r.content), 0)
+
+        _run(_test())
+
+    def test_post_synthesize_accepts_style_and_ssml_flags(self):
+        """synthesize_premium should accept style/useSsml form fields without 4xx."""
+
+        async def _test():
+            r = await self.client.post(
+                "/synthesize_premium",
+                data={
+                    "text": "<speak>Привет</speak>",
+                    "voice": "jane",
+                    "format": "mp3",
+                    "sampleRate": "48000",
+                    "language": "ru-RU",
+                    "style": "friendly",
+                    "useSsml": "true",
+                },
+            )
+            self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")
+
+        _run(_test())
+
+    def test_post_synthesize_rate_limit_returns_429_when_enabled(self):
+        """Route-level synth rate limit should return 429 when threshold is exceeded."""
+
+        async def _test():
+            from app.routes_synth import settings as synth_settings
+
+            prev_enabled = synth_settings.rate_limit_enabled
+            prev_requests = synth_settings.rate_limit_requests
+            prev_window = synth_settings.rate_limit_window
+
+            synth_settings.rate_limit_enabled = True
+            synth_settings.rate_limit_requests = 1
+            synth_settings.rate_limit_window = 60
+
+            try:
+                first = await self.client.post(
+                    "/synthesize_premium",
+                    data={
+                        "text": "Первая попытка",
+                        "voice": "oksana",
+                        "format": "mp3",
+                        "sampleRate": "48000",
+                        "language": "ru-RU",
+                    },
+                )
+                self.assertEqual(first.status_code, 200, first.text[:500] if first.text else "")
+
+                second = await self.client.post(
+                    "/synthesize_premium",
+                    data={
+                        "text": "Вторая попытка",
+                        "voice": "oksana",
+                        "format": "mp3",
+                        "sampleRate": "48000",
+                        "language": "ru-RU",
+                    },
+                )
+                self.assertEqual(second.status_code, 429, second.text[:500] if second.text else "")
+                detail = (second.json() or {}).get("detail", {})
+                self.assertEqual(detail.get("code"), "YANDEX_RATE_LIMIT")
+                self.assertIn("Слишком много запросов", detail.get("message", ""))
+            finally:
+                synth_settings.rate_limit_enabled = prev_enabled
+                synth_settings.rate_limit_requests = prev_requests
+                synth_settings.rate_limit_window = prev_window
+
+        _run(_test())
+
+    def test_post_synthesize_actionable_role_hint_on_unsupported_style(self):
+        """Unsupported style errors should include available role hints for selected voice."""
+
+        async def _test():
+            from app.tts_service import service
+
+            original_run = service.pipeline.run
+            service.pipeline.run = AsyncMock(
+                side_effect=YandexAPIError("Unsupported style is requested")
+            )
+
+            try:
+                r = await self.client.post(
+                    "/synthesize_premium",
+                    data={
+                        "text": "Тест",
+                        "voice": "alexander",
+                        "format": "mp3",
+                        "sampleRate": "48000",
+                        "language": "ru-RU",
+                        "style": "whisper",
+                    },
+                )
+                self.assertEqual(r.status_code, 502, r.text[:500] if r.text else "")
+                detail = (r.json() or {}).get("detail", {})
+                self.assertEqual(detail.get("code"), "YANDEX_UPSTREAM")
+                self.assertIn("Доступные role", detail.get("message", ""))
+                self.assertIn("alexander", detail.get("message", ""))
+            finally:
+                service.pipeline.run = original_run
 
         _run(_test())
 
@@ -466,6 +568,70 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(data.get("files"), [])
 
         _run(_test())
+
+        def test_get_api_history_filters_missing_files_and_adds_file_url(self):
+            async def _test():
+                from app.tts_service import service
+
+                audio_dir = service.config.audio_dir
+                audio_dir.mkdir(parents=True, exist_ok=True)
+                existing_name = "history_existing_test.mp3"
+                existing_path = audio_dir / existing_name
+                existing_path.write_bytes(b"ID3" + b"\x00" * 64)
+
+                fake_rows = [
+                    {
+                        "id": 1,
+                        "user_id": 1,
+                        "filename": existing_name,
+                        "text_preview": "ok",
+                        "voice": "jane",
+                        "language": "ru-RU",
+                        "format": "mp3",
+                        "file_size": 67,
+                        "duration_ms": None,
+                        "created_at": "2026-03-07 10:00:00",
+                        "output_type": "combined",
+                    },
+                    {
+                        "id": 2,
+                        "user_id": 1,
+                        "filename": "history_missing_test.mp3",
+                        "text_preview": "missing",
+                        "voice": "jane",
+                        "language": "ru-RU",
+                        "format": "mp3",
+                        "file_size": 67,
+                        "duration_ms": None,
+                        "created_at": "2026-03-07 10:00:01",
+                        "output_type": "combined",
+                    },
+                ]
+
+                try:
+                    with (
+                        patch(
+                            "app.routes_static.async_get_or_create_user", AsyncMock(return_value=1)
+                        ),
+                        patch(
+                            "app.routes_static.async_get_user_files",
+                            AsyncMock(return_value=fake_rows),
+                        ),
+                    ):
+                        r = await self.client.get(
+                            "/api/history", cookies={"session_id": "session-test"}
+                        )
+
+                    self.assertEqual(r.status_code, 200)
+                    files = (r.json() or {}).get("files", [])
+                    self.assertEqual(len(files), 1)
+                    self.assertEqual(files[0]["filename"], existing_name)
+                    self.assertEqual(files[0]["file_url"], f"/audio/{existing_name}")
+                finally:
+                    if existing_path.exists():
+                        existing_path.unlink()
+
+            _run(_test())
 
     def test_get_api_stats_without_cookie(self):
         """Без cookie — пустая статистика."""
