@@ -324,6 +324,43 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.assertEqual(ctx.exception.http_status, 400)
         self.assertIn("эмоц", ctx.exception.user_message.lower())
 
+    def test_run_invalid_style_raises_validation_error(self):
+        """Unknown style/role should fail validation with 400."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                    style="cinematic",
+                )
+            )
+        self.assertEqual(ctx.exception.http_status, 400)
+
+    def test_run_forwards_style_and_ssml_to_client(self):
+        """Pipeline should pass style and SSML flags down to Yandex client call."""
+        self._run(
+            self.pipeline.run(
+                text="<speak>Привет</speak>",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+                style="friendly",
+                use_ssml=True,
+            )
+        )
+
+        args = self.pipeline.yandex_client.synthesize_with_retry.call_args[0]
+        self.assertEqual(args[9], "friendly")
+        self.assertTrue(args[10])
+
     def test_run_non_mixed_normalizes_voice_by_language(self):
         """Для non-mixed режимов голос нормализуется VoiceManager-ом."""
         self._run(
@@ -371,6 +408,32 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.assertEqual(first_filename, second_filename)
         self.assertEqual(first_segments, second_segments)
         self.assertEqual(self.pipeline.yandex_client.synthesize_with_retry.call_count, first_calls)
+
+    def test_inflight_dedup_skips_duplicate_parallel_synthesis(self):
+        """Concurrent requests with same hash should trigger single provider call."""
+
+        async def delayed_synthesis(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            return b"\xff\xfb\x90\x00" + b"\x00" * 200
+
+        self.pipeline.yandex_client.synthesize_with_retry = AsyncMock(side_effect=delayed_synthesis)
+
+        async def run_parallel():
+            params = dict(
+                text="Параллельный запрос",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+            )
+            return await asyncio.gather(self.pipeline.run(**params), self.pipeline.run(**params))
+
+        results = self._run(run_parallel())
+
+        self.assertEqual(self.pipeline.yandex_client.synthesize_with_retry.call_count, 1)
+        self.assertEqual(results[0][1], results[1][1])
 
     def test_rebuild_mixed_timed_segments_is_deterministic(self):
         """Rebuilt mixed timings should keep deterministic monotonic windows."""
@@ -523,6 +586,23 @@ class TestSynthesisPipeline(unittest.TestCase):
         )
 
         self.pipeline._map_errors_to_exception.assert_not_called()
+
+    def test_run_propagates_auth_error_from_segment_failures(self):
+        """Auth failure inside gather() must be surfaced as YandexAuthError (401), not 500."""
+        self.pipeline.yandex_client.synthesize_with_retry = AsyncMock(side_effect=YandexAuthError())
+
+        with self.assertRaises(YandexAuthError):
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                )
+            )
 
     def test_resolve_provider_context_uses_api_key_without_iam_fetch(self):
         """With API key configured, pipeline should skip IAM token retrieval."""

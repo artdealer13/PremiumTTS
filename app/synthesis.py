@@ -30,6 +30,18 @@ from .settings import settings
 # EN segments in mixed mode are synthesized slightly slower for clarity.
 _ADAPTIVE_SPEED_EN_FACTOR = 0.85
 _MIXED_SEGMENTATION_CACHE_VERSION = "lingua-v3"
+_DEFAULT_PROVIDER_CONCURRENCY = 4
+_VALID_STYLES = {
+    "default",
+    "neutral",
+    "good",
+    "evil",
+    "friendly",
+    "strict",
+    "whisper",
+    "modern",
+    "classic",
+}
 
 
 class SynthesisPipeline:
@@ -55,6 +67,12 @@ class SynthesisPipeline:
         self._folder_id = folder_id
         self.text_sanitizer = TextSanitizer()  # Input validation and sanitization
         self._min_mixed_en_segment_chars = max(1, settings.mixed_min_en_segment_chars)
+        max_provider_concurrency = int(
+            getattr(settings, "tts_provider_max_concurrency", _DEFAULT_PROVIDER_CONCURRENCY)
+        )
+        self._provider_semaphore = asyncio.Semaphore(max(1, max_provider_concurrency))
+        self._inflight_lock = asyncio.Lock()
+        self._inflight_requests: Dict[str, asyncio.Future] = {}
 
     @staticmethod
     def _merge_adjacent_segments(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -136,6 +154,8 @@ class SynthesisPipeline:
         sample_rate: str,
         speed: str,
         emotion: str,
+        style: str,
+        use_ssml: bool,
         voice: str,
         voice_ru: str,
         voice_en: str,
@@ -147,6 +167,8 @@ class SynthesisPipeline:
             "sample_rate": self._normalize_for_hash(sample_rate),
             "speed": self._normalize_for_hash(speed),
             "emotion": self._normalize_for_hash(emotion),
+            "style": self._normalize_for_hash(style),
+            "use_ssml": bool(use_ssml),
             "voice": self._normalize_for_hash(voice),
             "voice_ru": self._normalize_for_hash(voice_ru),
             "voice_en": self._normalize_for_hash(voice_en),
@@ -268,6 +290,8 @@ class SynthesisPipeline:
         language: str,
         speed: str,
         emotion: str,
+        style: str,
+        use_ssml: bool,
     ) -> str:
         """Валидация и санитизация входных данных. Returns sanitized text."""
         if language not in ("ru-RU", "en-US", "mixed"):
@@ -293,6 +317,18 @@ class SynthesisPipeline:
         allowed_emotions = {"neutral", "good", "evil"}
         if not emotion or str(emotion).strip().lower() not in allowed_emotions:
             raise ValidationError("Неподдерживаемая эмоция. Используйте: neutral, good или evil")
+
+        if not style:
+            style = "default"
+        style_normalized = str(style).strip().lower()
+        if style_normalized not in _VALID_STYLES:
+            raise ValidationError(
+                "Неподдерживаемый стиль (role). Используйте: default, neutral, good, evil, "
+                "friendly, strict, whisper, modern или classic"
+            )
+
+        if not isinstance(use_ssml, bool):
+            raise ValidationError("Параметр SSML должен быть булевым значением")
 
         # Validate voice parameters
         if language == "mixed":
@@ -343,6 +379,8 @@ class SynthesisPipeline:
         folder_id: str,
         speed: str,
         emotion: str,
+        style: str,
+        use_ssml: bool,
     ) -> Tuple[List[bytes], List[str], List[Dict[str, Any]]]:
         """Синтез сегментов батчами. Returns (audio_chunks, errors, timed_segments)."""
         batch_size = SYNTHESIS_BATCH_SIZE if len(segments) > 10 else len(segments)
@@ -351,6 +389,27 @@ class SynthesisPipeline:
         timed_segments: List[Dict[str, Any]] = []
         current_time_ms = 0
         pause_ms = 100 if len(segments) > 10 else 50
+
+        async def _call_provider(
+            text: str,
+            seg_voice: str,
+            seg_language: str,
+            seg_speed: str,
+        ):
+            async with self._provider_semaphore:
+                return await self.yandex_client.synthesize_with_retry(
+                    text,
+                    seg_voice,
+                    seg_language,
+                    format if format != "oggopus" else "oggopus",
+                    sample_rate,
+                    folder_id,
+                    iam_token,
+                    seg_speed,
+                    emotion,
+                    style,
+                    use_ssml,
+                )
 
         for start in range(0, len(segments), batch_size):
             batch = segments[start : start + batch_size]
@@ -369,23 +428,12 @@ class SynthesisPipeline:
                     seg_speed = str(round(float(speed) * _ADAPTIVE_SPEED_EN_FACTOR, 2))
                 else:
                     seg_speed = speed
-                tasks.append(
-                    self.yandex_client.synthesize_with_retry(
-                        seg["text"],
-                        seg_voice,
-                        seg["language"],
-                        format if format != "oggopus" else "oggopus",
-                        sample_rate,
-                        folder_id,
-                        iam_token,
-                        seg_speed,
-                        emotion,
-                    )
-                )
+                tasks.append(_call_provider(seg["text"], seg_voice, seg["language"], seg_speed))
             results = await asyncio.gather(*tasks, return_exceptions=True)
             for i, res in enumerate(results):
                 if isinstance(res, Exception):
-                    msg = str(res)
+                    # Typed app errors may have empty Exception args; keep user_message for mapping.
+                    msg = getattr(res, "user_message", "") or str(res) or res.__class__.__name__
                     logger.error(
                         f"Synthesis failed for segment '{batch[i]['text'][:50]}...': {msg}"
                     )
@@ -466,6 +514,8 @@ class SynthesisPipeline:
         language: str,
         speed: str = "1.0",
         emotion: str = "neutral",
+        style: str = "default",
+        use_ssml: bool = False,
     ) -> Tuple[Path, str, List[Dict[str, Any]]]:
         """
         Выполнить синтез. Возвращает (путь_к_файлу, имя_файла, сегменты_с_таймингами).
@@ -481,6 +531,8 @@ class SynthesisPipeline:
             language: Language mode ('ru-RU', 'en-US', 'mixed')
             speed: Speech speed (0.1 to 3.0, default 1.0)
             emotion: Voice emotion ('neutral', 'good', 'evil')
+            style: Speech role/style hint for supported voices
+            use_ssml: If True, pass input as SSML markup
 
         Returns:
             Tuple of (file_path, file_name, segments_with_timing)
@@ -488,10 +540,20 @@ class SynthesisPipeline:
         """
         # Validate and sanitize input
         sanitized_text = self._validate(
-            text, voice, voice_ru, voice_en, format, sample_rate, language, speed, emotion
+            text,
+            voice,
+            voice_ru,
+            voice_en,
+            format,
+            sample_rate,
+            language,
+            speed,
+            emotion,
+            style,
+            use_ssml,
         )
         logger.info(
-            f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}"
+            f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}, style={style}, use_ssml={use_ssml}"
         )
 
         if language in ("ru-RU", "en-US"):
@@ -514,6 +576,8 @@ class SynthesisPipeline:
             sample_rate=sample_rate,
             speed=speed,
             emotion=emotion,
+            style=style,
+            use_ssml=use_ssml,
             voice=voice,
             voice_ru=voice_ru,
             voice_en=voice_en,
@@ -532,55 +596,85 @@ class SynthesisPipeline:
 
             return cached_path, cached_filename, cached_segments
 
-        iam_token, folder_id = await self._resolve_provider_context()
-
-        segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
-        logger.debug(f"Prepared {len(segments)} segments for synthesis")
-
-        audio_chunks, errors, timed_segments = await self._synthesize_segments(
-            segments,
-            voice,
-            voice_ru,
-            voice_en,
-            format,
-            sample_rate,
-            language,
-            iam_token,
-            folder_id,
-            speed,
-            emotion,
-        )
-
-        if not audio_chunks:
-            logger.error(f"No audio chunks generated. Errors: {errors}")
-            self._map_errors_to_exception(errors)
-
-        self._handle_partial_synthesis_errors(
-            errors=errors,
-            total_segments=len(segments),
-            successful_segments=len(audio_chunks),
-        )
-
-        if len(audio_chunks) == 1:
-            final_audio = audio_chunks[0]
-            logger.debug(f"Single chunk synthesis: {len(final_audio)} bytes")
-        else:
-            try:
-                final_audio = await self.audio_processor.combine_chunks(
-                    audio_chunks, format, len(segments)
+        # Deduplicate concurrent identical synthesis requests.
+        current_loop = asyncio.get_running_loop()
+        async with self._inflight_lock:
+            inflight_future = self._inflight_requests.get(cache_hash)
+            if inflight_future is None:
+                inflight_future = current_loop.create_future()
+                inflight_future.add_done_callback(
+                    lambda fut: fut.exception() if fut.done() and not fut.cancelled() else None
                 )
-                logger.debug(f"Combined {len(audio_chunks)} chunks → {len(final_audio)} bytes")
-            except (CouldntDecodeError, OSError, ValueError, RuntimeError) as e:
-                logger.error(f"Audio combination failed: {e}")
-                raise SynthesisError(f"Failed to combine audio chunks: {e}") from e
+                self._inflight_requests[cache_hash] = inflight_future
+                is_owner = True
+            else:
+                is_owner = False
 
-        path, filename = self._resolve_cached_audio_path(cache_hash, format)
+        if not is_owner:
+            logger.info(f"In-flight dedup hit: CACHE_{cache_hash[:16]}")
+            result = await inflight_future
+            return result
 
-        # Atomic write: write to .tmp then rename so partial writes never pollute cache.
-        self._write_audio_atomically(path, final_audio)
-        self._save_cached_timed_segments(path, timed_segments)
-        logger.info(f"✅ Synthesis complete: {filename} ({len(final_audio):,} bytes)")
-        logger.info(
-            f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB, {len(timed_segments)} segments)"
-        )
-        return path, filename, timed_segments
+        try:
+            iam_token, folder_id = await self._resolve_provider_context()
+
+            segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
+            logger.debug(f"Prepared {len(segments)} segments for synthesis")
+
+            audio_chunks, errors, timed_segments = await self._synthesize_segments(
+                segments,
+                voice,
+                voice_ru,
+                voice_en,
+                format,
+                sample_rate,
+                language,
+                iam_token,
+                folder_id,
+                speed,
+                emotion,
+                style,
+                use_ssml,
+            )
+
+            if not audio_chunks:
+                logger.error(f"No audio chunks generated. Errors: {errors}")
+                self._map_errors_to_exception(errors)
+
+            self._handle_partial_synthesis_errors(
+                errors=errors,
+                total_segments=len(segments),
+                successful_segments=len(audio_chunks),
+            )
+
+            if len(audio_chunks) == 1:
+                final_audio = audio_chunks[0]
+                logger.debug(f"Single chunk synthesis: {len(final_audio)} bytes")
+            else:
+                try:
+                    final_audio = await self.audio_processor.combine_chunks(
+                        audio_chunks, format, len(segments)
+                    )
+                    logger.debug(f"Combined {len(audio_chunks)} chunks → {len(final_audio)} bytes")
+                except (CouldntDecodeError, OSError, ValueError, RuntimeError) as e:
+                    logger.error(f"Audio combination failed: {e}")
+                    raise SynthesisError(f"Failed to combine audio chunks: {e}") from e
+
+            path, filename = self._resolve_cached_audio_path(cache_hash, format)
+
+            # Atomic write: write to .tmp then rename so partial writes never pollute cache.
+            self._write_audio_atomically(path, final_audio)
+            self._save_cached_timed_segments(path, timed_segments)
+            logger.info(f"✅ Synthesis complete: {filename} ({len(final_audio):,} bytes)")
+            logger.info(
+                f"Saved {filename} ({len(final_audio) / 1024 / 1024:.1f} MB, {len(timed_segments)} segments)"
+            )
+            result = (path, filename, timed_segments)
+            inflight_future.set_result(result)
+            return result
+        except Exception as exc:
+            inflight_future.set_exception(exc)
+            raise
+        finally:
+            async with self._inflight_lock:
+                self._inflight_requests.pop(cache_hash, None)
