@@ -106,6 +106,7 @@ def register_synth_routes(app, service: Any) -> None:
         emotion: str,
         style: str,
         use_ssml: bool,
+        pitch_shift: int,
         voice_ru: str,
         voice_en: str,
     ):
@@ -121,6 +122,7 @@ def register_synth_routes(app, service: Any) -> None:
             emotion=emotion,
             style=style,
             use_ssml=use_ssml,
+            pitch_shift=pitch_shift,
         )
 
     def _schedule_success_tasks(
@@ -179,6 +181,7 @@ def register_synth_routes(app, service: Any) -> None:
         emotion: str = Form("neutral"),
         style: str = Form("default"),
         useSsml: bool = Form(False),
+        pitchShift: int = Form(0),
     ):
         await _enforce_rate_limit(request)
         request_ctx = await prepare_synthesis_request_context(
@@ -197,7 +200,7 @@ def register_synth_routes(app, service: Any) -> None:
         voice_en = request_ctx["voice_en"]
         output_type = request_ctx["output_type"]
         logger.info(
-            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={useSsml}, output_type={output_type}"
+            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={useSsml}, pitch_shift={pitchShift}, output_type={output_type}"
         )
 
         try:
@@ -211,6 +214,7 @@ def register_synth_routes(app, service: Any) -> None:
                 emotion=emotion,
                 style=style,
                 use_ssml=useSsml,
+                pitch_shift=pitchShift,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
             )
@@ -339,6 +343,7 @@ def register_synth_routes(app, service: Any) -> None:
         emotion: str = Form("neutral"),
         style: str = Form("default"),
         useSsml: bool = Form(False),
+        pitchShift: int = Form(0),
     ):
         await _enforce_rate_limit(request)
         request_ctx = await prepare_synthesis_request_context(
@@ -368,6 +373,7 @@ def register_synth_routes(app, service: Any) -> None:
                 emotion=emotion,
                 style=style,
                 use_ssml=useSsml,
+                pitch_shift=pitchShift,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
             )

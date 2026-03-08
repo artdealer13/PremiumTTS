@@ -153,6 +153,7 @@ class SynthesisPipeline:
         format: str,
         sample_rate: str,
         speed: str,
+        pitch_shift: int,
         emotion: str,
         style: str,
         use_ssml: bool,
@@ -166,6 +167,7 @@ class SynthesisPipeline:
             "format": self._normalize_for_hash(format),
             "sample_rate": self._normalize_for_hash(sample_rate),
             "speed": self._normalize_for_hash(speed),
+            "pitch_shift": int(pitch_shift),
             "emotion": self._normalize_for_hash(emotion),
             "style": self._normalize_for_hash(style),
             "use_ssml": bool(use_ssml),
@@ -289,6 +291,7 @@ class SynthesisPipeline:
         sample_rate: str,
         language: str,
         speed: str,
+        pitch_shift: int,
         emotion: str,
         style: str,
         use_ssml: bool,
@@ -313,6 +316,14 @@ class SynthesisPipeline:
 
         if not 0.1 <= speed_value <= 3.0:
             raise ValidationError("Неподдерживаемая скорость речи. Допустимо: от 0.1 до 3.0")
+
+        try:
+            pitch_value = int(pitch_shift)
+        except (TypeError, ValueError):
+            raise ValidationError("Неподдерживаемый pitch_shift. Допустимо: от -1000 до 1000")
+
+        if not -1000 <= pitch_value <= 1000:
+            raise ValidationError("Неподдерживаемый pitch_shift. Допустимо: от -1000 до 1000")
 
         allowed_emotions = {"neutral", "good", "evil"}
         if not emotion or str(emotion).strip().lower() not in allowed_emotions:
@@ -381,6 +392,7 @@ class SynthesisPipeline:
         emotion: str,
         style: str,
         use_ssml: bool,
+        pitch_shift: int,
     ) -> Tuple[List[bytes], List[str], List[Dict[str, Any]]]:
         """Синтез сегментов батчами. Returns (audio_chunks, errors, timed_segments)."""
         batch_size = SYNTHESIS_BATCH_SIZE if len(segments) > 10 else len(segments)
@@ -409,6 +421,7 @@ class SynthesisPipeline:
                     emotion,
                     style,
                     use_ssml,
+                    pitch_shift,
                 )
 
         for start in range(0, len(segments), batch_size):
@@ -516,6 +529,7 @@ class SynthesisPipeline:
         emotion: str = "neutral",
         style: str = "default",
         use_ssml: bool = False,
+        pitch_shift: int = 0,
     ) -> Tuple[Path, str, List[Dict[str, Any]]]:
         """
         Выполнить синтез. Возвращает (путь_к_файлу, имя_файла, сегменты_с_таймингами).
@@ -530,6 +544,7 @@ class SynthesisPipeline:
             sample_rate: Sample rate
             language: Language mode ('ru-RU', 'en-US', 'mixed')
             speed: Speech speed (0.1 to 3.0, default 1.0)
+            pitch_shift: Pitch shift in Hz (-1000 to 1000, default 0)
             emotion: Voice emotion ('neutral', 'good', 'evil')
             style: Speech role/style hint for supported voices
             use_ssml: If True, pass input as SSML markup
@@ -548,12 +563,13 @@ class SynthesisPipeline:
             sample_rate,
             language,
             speed,
+            pitch_shift,
             emotion,
             style,
             use_ssml,
         )
         logger.info(
-            f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, emotion={emotion}, style={style}, use_ssml={use_ssml}"
+            f"Starting synthesis: {len(sanitized_text)} chars, language={language}, format={format}, speed={speed}, pitch_shift={pitch_shift}, emotion={emotion}, style={style}, use_ssml={use_ssml}"
         )
 
         if language in ("ru-RU", "en-US"):
@@ -575,6 +591,7 @@ class SynthesisPipeline:
             format=format,
             sample_rate=sample_rate,
             speed=speed,
+            pitch_shift=pitch_shift,
             emotion=emotion,
             style=style,
             use_ssml=use_ssml,
@@ -635,6 +652,7 @@ class SynthesisPipeline:
                 emotion,
                 style,
                 use_ssml,
+                pitch_shift,
             )
 
             if not audio_chunks:

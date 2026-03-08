@@ -361,6 +361,42 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.assertEqual(args[9], "friendly")
         self.assertTrue(args[10])
 
+    def test_run_forwards_pitch_shift_to_client(self):
+        """Pipeline should pass pitch_shift value down to Yandex client call."""
+        self._run(
+            self.pipeline.run(
+                text="Привет",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+                pitch_shift=150,
+            )
+        )
+
+        args = self.pipeline.yandex_client.synthesize_with_retry.call_args[0]
+        self.assertEqual(args[11], 150)
+
+    def test_run_invalid_pitch_shift_raises_validation_error(self):
+        """Out-of-range pitch_shift should fail validation with 400."""
+        with self.assertRaises(ValidationError) as ctx:
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                    pitch_shift=1501,
+                )
+            )
+        self.assertEqual(ctx.exception.http_status, 400)
+        self.assertIn("pitch_shift", ctx.exception.user_message)
+
     def test_run_non_mixed_normalizes_voice_by_language(self):
         """Для non-mixed режимов голос нормализуется VoiceManager-ом."""
         self._run(

@@ -131,7 +131,7 @@ class TestAPI(unittest.TestCase):
         _run(_test())
 
     def test_post_synthesize_accepts_style_and_ssml_flags(self):
-        """synthesize_premium should accept style/useSsml form fields without 4xx."""
+        """synthesize_premium should accept style/useSsml/pitchShift form fields without 4xx."""
 
         async def _test():
             r = await self.client.post(
@@ -144,6 +144,7 @@ class TestAPI(unittest.TestCase):
                     "language": "ru-RU",
                     "style": "friendly",
                     "useSsml": "true",
+                    "pitchShift": "120",
                 },
             )
             self.assertEqual(r.status_code, 200, r.text[:500] if r.text else "")

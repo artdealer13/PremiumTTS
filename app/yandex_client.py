@@ -292,10 +292,13 @@ class YandexClient:
         speed: str,
         role: str,
         use_ssml: bool,
+        pitch_shift: int,
     ) -> bytes:
         hints = [{"voice": voice}, {"speed": float(speed)}]
         if role:
             hints.append({"role": role})
+        if pitch_shift != 0:
+            hints.append({"pitchShift": int(pitch_shift)})
 
         body: Dict[str, Any] = {
             "outputAudioSpec": self._build_v3_audio_spec(format, sample_rate),
@@ -370,6 +373,7 @@ class YandexClient:
         emotion: str = "neutral",
         style: str = "default",
         use_ssml: bool = False,
+        pitch_shift: int = 0,
         max_retries: int = 3,
     ) -> bytes:
         """Synthesize text to speech with automatic retry.
@@ -432,6 +436,7 @@ class YandexClient:
                     emotion=emotion,
                     style=style,
                     use_ssml=use_ssml,
+                    pitch_shift=pitch_shift,
                 )
 
         raise YandexAPIError("Synthesis failed after retries")
@@ -449,6 +454,7 @@ class YandexClient:
         emotion: str = "neutral",
         style: str = "default",
         use_ssml: bool = False,
+        pitch_shift: int = 0,
     ) -> bytes:
         """Synthesize text to speech - FULLY ASYNC.
 
@@ -534,6 +540,7 @@ class YandexClient:
                         speed=speed,
                         role=effective_role,
                         use_ssml=use_ssml,
+                        pitch_shift=pitch_shift,
                     )
                     self._breaker.record_success()
                     return v3_audio

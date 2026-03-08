@@ -443,6 +443,43 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_v3_payload_includes_pitch_shift_hint_when_set(self):
+        """Non-zero pitch_shift should be forwarded into v3 hints."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="cheerful",
+                        pitch_shift=120,
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            hints = mock_post.call_args.kwargs["json"].get("hints", [])
+            self.assertTrue(
+                any("pitchShift" in hint and hint["pitchShift"] == 120 for hint in hints)
+            )
+
+        asyncio.run(run())
+
     def test_v3_fallback_to_v1_when_v3_unavailable(self):
         """v3 503 should gracefully fallback to v1 path."""
 
@@ -553,9 +590,15 @@ class TestYandexClient(unittest.TestCase):
                 )
 
             self.assertEqual(out, b"audio_data")
-            data = mock_post.call_args.kwargs["data"]
-            self.assertEqual(data["emotion"], "neutral")
-            self.assertEqual(data.get("role"), "good")
+            payload_json = mock_post.call_args.kwargs.get("json")
+            if payload_json is not None:
+                hints = payload_json.get("hints", [])
+                self.assertFalse(any("emotion" in hint for hint in hints))
+                self.assertTrue(any("role" in hint and hint["role"] == "good" for hint in hints))
+            else:
+                data = mock_post.call_args.kwargs["data"]
+                self.assertEqual(data["emotion"], "neutral")
+                self.assertEqual(data.get("role"), "good")
 
         asyncio.run(run())
 
@@ -587,9 +630,15 @@ class TestYandexClient(unittest.TestCase):
                 )
 
             self.assertEqual(out, b"audio_data")
-            data = mock_post.call_args.kwargs["data"]
-            self.assertEqual(data["emotion"], "neutral")
-            self.assertEqual(data.get("role"), "strict")
+            payload_json = mock_post.call_args.kwargs.get("json")
+            if payload_json is not None:
+                hints = payload_json.get("hints", [])
+                self.assertFalse(any("emotion" in hint for hint in hints))
+                self.assertTrue(any("role" in hint and hint["role"] == "strict" for hint in hints))
+            else:
+                data = mock_post.call_args.kwargs["data"]
+                self.assertEqual(data["emotion"], "neutral")
+                self.assertEqual(data.get("role"), "strict")
 
         asyncio.run(run())
 
@@ -621,9 +670,17 @@ class TestYandexClient(unittest.TestCase):
                 )
 
             self.assertEqual(out, b"audio_data")
-            data = mock_post.call_args.kwargs["data"]
-            self.assertEqual(data["emotion"], "neutral")
-            self.assertEqual(data.get("role"), "friendly")
+            payload_json = mock_post.call_args.kwargs.get("json")
+            if payload_json is not None:
+                hints = payload_json.get("hints", [])
+                self.assertFalse(any("emotion" in hint for hint in hints))
+                self.assertTrue(
+                    any("role" in hint and hint["role"] == "friendly" for hint in hints)
+                )
+            else:
+                data = mock_post.call_args.kwargs["data"]
+                self.assertEqual(data["emotion"], "neutral")
+                self.assertEqual(data.get("role"), "friendly")
 
         asyncio.run(run())
 
