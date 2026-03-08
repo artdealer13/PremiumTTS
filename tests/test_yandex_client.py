@@ -1,4 +1,5 @@
 """Tests for Yandex client - httpx async version"""
+
 import unittest
 import sys
 import time
@@ -82,7 +83,9 @@ class TestYandexClient(unittest.TestCase):
             mr.content = b"audio_data"
             mr.text = ""
 
-            with patch.object(self.client.client, "post", new_callable=AsyncMock, return_value=mr) as mock_post:
+            with patch.object(
+                self.client.client, "post", new_callable=AsyncMock, return_value=mr
+            ) as mock_post:
                 with patch("app.yandex_client.settings") as mock_settings:
                     with patch.dict(
                         "os.environ",
@@ -106,11 +109,62 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_api_key_auth_header_401_retries_with_alternate_header(self):
+        """If API key auth type is wrong, client retries once with alternate header."""
+
+        async def run():
+            unauthorized = Mock()
+            unauthorized.status_code = 401
+            unauthorized.text = "Unauthorized"
+            unauthorized.content = b""
+
+            success = Mock()
+            success.status_code = 200
+            success.text = ""
+            success.content = b"audio_data"
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[unauthorized, success],
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    with patch.dict(
+                        "os.environ",
+                        {"YANDEX_API_KEY_HEADER": "Bearer"},
+                        clear=False,
+                    ):
+                        mock_settings.yandex_api_key = "api_key_value"
+                        out = await self.client.synthesize(
+                            text="test",
+                            voice="oksana",
+                            language="ru-RU",
+                            format="mp3",
+                            sample_rate="48000",
+                            folder_id="test_folder",
+                            iam_token="ignored",
+                        )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 2)
+
+            first_headers = mock_post.call_args_list[0].kwargs["headers"]
+            second_headers = mock_post.call_args_list[1].kwargs["headers"]
+            self.assertEqual(first_headers["Authorization"], "Bearer api_key_value")
+            self.assertEqual(second_headers["Authorization"], "Api-Key api_key_value")
+
+        asyncio.run(run())
+
     def test_synthesize_timeout_handling(self):
         """Sync wrapper: synthesize raises on timeout"""
+
         async def run():
             with patch.object(
-                self.client.client, "post", new_callable=AsyncMock, side_effect=httpx.TimeoutException("Timeout")
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=httpx.TimeoutException("Timeout"),
             ):
                 with self.assertRaises(YandexTimeoutError):
                     await self.client.synthesize(
@@ -127,6 +181,7 @@ class TestYandexClient(unittest.TestCase):
 
     def test_synthesize_empty_response(self):
         """Sync wrapper: synthesize raises on empty body"""
+
         async def run():
             mr = Mock()
             mr.status_code = 200
@@ -149,6 +204,7 @@ class TestYandexClient(unittest.TestCase):
 
     def test_synthesize_error_status(self):
         """Sync wrapper: synthesize raises on 5xx"""
+
         async def run():
             mr = Mock()
             mr.status_code = 500
@@ -171,6 +227,7 @@ class TestYandexClient(unittest.TestCase):
 
     def test_synthesize_ok_returns_bytes(self):
         """Sync wrapper: synthesize returns bytes on success"""
+
         async def run():
             mr = Mock()
             mr.status_code = 200
@@ -190,14 +247,275 @@ class TestYandexClient(unittest.TestCase):
             self.assertGreater(len(out), 0)
 
         asyncio.run(run())
-    
+
+    def test_emotion_fallback_to_neutral_on_unsupported_emotion(self):
+        """If non-neutral emotion is unsupported, client retries once with neutral."""
+
+        async def run():
+            bad_emotion = Mock()
+            bad_emotion.status_code = 400
+            bad_emotion.text = "Unsupported emotion is requested"
+            bad_emotion.content = b""
+
+            ok = Mock()
+            ok.status_code = 200
+            ok.text = ""
+            ok.content = b"audio_data"
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[bad_emotion, ok],
+            ) as mock_post:
+                out = await self.client.synthesize(
+                    text="test",
+                    voice="jane",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="test",
+                    iam_token="token",
+                    emotion="good",
+                )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 2)
+            first_data = mock_post.call_args_list[0].kwargs["data"]
+            second_data = mock_post.call_args_list[1].kwargs["data"]
+            self.assertEqual(first_data["emotion"], "good")
+            self.assertEqual(second_data["emotion"], "neutral")
+
+        asyncio.run(run())
+
+    def test_emotion_fallback_not_triggered_for_neutral(self):
+        """Neutral emotion should not trigger additional retry path."""
+
+        async def run():
+            bad = Mock()
+            bad.status_code = 400
+            bad.text = "Unsupported emotion is requested"
+            bad.content = b""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=bad,
+            ) as mock_post:
+                with self.assertRaises(YandexAPIError):
+                    await self.client.synthesize(
+                        text="test",
+                        voice="jane",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="test",
+                        iam_token="token",
+                        emotion="neutral",
+                    )
+
+            self.assertEqual(mock_post.call_count, 1)
+
+        asyncio.run(run())
+
+    def test_synthesize_uses_ssml_payload_when_enabled(self):
+        """SSML mode should send 'ssml' field and omit plain 'text'."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client, "post", new_callable=AsyncMock, return_value=ok
+            ) as mock_post:
+                out = await self.client.synthesize(
+                    text="<speak>Hello</speak>",
+                    voice="jane",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="test",
+                    iam_token="token",
+                    use_ssml=True,
+                )
+
+            self.assertEqual(out, b"audio_data")
+            data = mock_post.call_args.kwargs["data"]
+            self.assertIn("ssml", data)
+            self.assertNotIn("text", data)
+            self.assertEqual(data["ssml"], "<speak>Hello</speak>")
+
+        asyncio.run(run())
+
+    def test_build_ssml_wraps_plain_text_with_breaks(self):
+        """Plain text should be wrapped into SSML and include pause tags."""
+        built = self.client._build_ssml("Привет, мир. Как дела?\n\nНовый абзац")
+
+        self.assertTrue(built.startswith("<speak>"))
+        self.assertTrue(built.endswith("</speak>"))
+        self.assertIn('<break time="180ms"/>', built)
+        self.assertIn('<break time="400ms"/>', built)
+        self.assertIn('<break time="700ms"/>', built)
+
+    def test_build_ssml_keeps_existing_speak_document(self):
+        """Existing SSML document should not be wrapped a second time."""
+        source = '<speak><break time="500ms"/>Hello</speak>'
+        self.assertEqual(self.client._build_ssml(source), source)
+
+    def test_style_fallback_drops_role_on_unsupported_style(self):
+        """Unsupported role/style should retry once without role."""
+
+        async def run():
+            bad_role = Mock()
+            bad_role.status_code = 400
+            bad_role.text = "Unsupported style is requested"
+            bad_role.content = b""
+
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[bad_role, ok],
+            ) as mock_post:
+                out = await self.client.synthesize(
+                    text="test",
+                    voice="jane",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="test",
+                    iam_token="token",
+                    style="friendly",
+                )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 2)
+            first_data = mock_post.call_args_list[0].kwargs["data"]
+            second_data = mock_post.call_args_list[1].kwargs["data"]
+            self.assertEqual(first_data.get("role"), "friendly")
+            self.assertNotIn("role", second_data)
+
+        asyncio.run(run())
+
+    def test_premium_voice_maps_good_emotion_to_role_and_neutral_emotion(self):
+        """Premium voice should convert non-neutral emotion to supported role."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                out = await self.client.synthesize(
+                    text="test",
+                    voice="alena",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="test",
+                    iam_token="token",
+                    emotion="good",
+                    style="default",
+                )
+
+            self.assertEqual(out, b"audio_data")
+            data = mock_post.call_args.kwargs["data"]
+            self.assertEqual(data["emotion"], "neutral")
+            self.assertEqual(data.get("role"), "good")
+
+        asyncio.run(run())
+
+    def test_premium_voice_maps_evil_emotion_to_strict_role(self):
+        """Evil emotion should map to strict role when voice supports it."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                out = await self.client.synthesize(
+                    text="test",
+                    voice="kirill",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="test",
+                    iam_token="token",
+                    emotion="evil",
+                    style="default",
+                )
+
+            self.assertEqual(out, b"audio_data")
+            data = mock_post.call_args.kwargs["data"]
+            self.assertEqual(data["emotion"], "neutral")
+            self.assertEqual(data.get("role"), "strict")
+
+        asyncio.run(run())
+
+    def test_explicit_style_has_priority_over_emotion_mapping(self):
+        """User-selected style must override auto emotion-to-role mapping."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                out = await self.client.synthesize(
+                    text="test",
+                    voice="dasha",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="test",
+                    iam_token="token",
+                    emotion="good",
+                    style="friendly",
+                )
+
+            self.assertEqual(out, b"audio_data")
+            data = mock_post.call_args.kwargs["data"]
+            self.assertEqual(data["emotion"], "neutral")
+            self.assertEqual(data.get("role"), "friendly")
+
+        asyncio.run(run())
+
     def test_retry_on_timeout(self):
         """Retry should work on timeout errors"""
+
         async def run():
             client = YandexClient(self.mock_sa)
-            
+
             # Mock httpx.AsyncClient.post to fail twice with timeout, then succeed
             call_count = 0
+
             async def mock_post(*args, **kwargs):
                 nonlocal call_count
                 call_count += 1
@@ -208,8 +526,8 @@ class TestYandexClient(unittest.TestCase):
                 mock_response.status_code = 200
                 mock_response.content = b"audio_data"
                 return mock_response
-            
-            with patch.object(client.client, 'post', new=mock_post):
+
+            with patch.object(client.client, "post", new=mock_post):
                 result = await client.synthesize_with_retry(
                     text="test",
                     voice="alena",
@@ -218,20 +536,22 @@ class TestYandexClient(unittest.TestCase):
                     sample_rate="48000",
                     folder_id="test_folder",
                     iam_token="test_token",
-                    max_retries=3
+                    max_retries=3,
                 )
-                
+
                 self.assertEqual(call_count, 3)  # 2 failures + 1 success
                 self.assertEqual(result, b"audio_data")
-        
+
         asyncio.run(run())
-    
+
     def test_retry_on_server_error(self):
         """Retry should work on 5xx server errors"""
+
         async def run():
             client = YandexClient(self.mock_sa)
-            
+
             call_count = 0
+
             async def mock_post(*args, **kwargs):
                 nonlocal call_count
                 call_count += 1
@@ -245,8 +565,8 @@ class TestYandexClient(unittest.TestCase):
                 mock_response.status_code = 200
                 mock_response.content = b"audio_data"
                 return mock_response
-            
-            with patch.object(client.client, 'post', new=mock_post):
+
+            with patch.object(client.client, "post", new=mock_post):
                 result = await client.synthesize_with_retry(
                     text="test",
                     voice="alena",
@@ -255,20 +575,22 @@ class TestYandexClient(unittest.TestCase):
                     sample_rate="48000",
                     folder_id="test_folder",
                     iam_token="test_token",
-                    max_retries=3
+                    max_retries=3,
                 )
-                
+
                 self.assertEqual(call_count, 2)  # 1 failure + 1 success
                 self.assertEqual(result, b"audio_data")
-        
+
         asyncio.run(run())
-    
+
     def test_no_retry_on_auth_error(self):
         """Should NOT retry on authentication errors (permanent)"""
+
         async def run():
             client = YandexClient(self.mock_sa)
-            
+
             call_count = 0
+
             async def mock_post(*args, **kwargs):
                 nonlocal call_count
                 call_count += 1
@@ -276,8 +598,8 @@ class TestYandexClient(unittest.TestCase):
                 mock_response.status_code = 401  # Auth error
                 mock_response.text = "Unauthorized"
                 return mock_response
-            
-            with patch.object(client.client, 'post', new=mock_post):
+
+            with patch.object(client.client, "post", new=mock_post):
                 with self.assertRaises(YandexAuthError):
                     await client.synthesize_with_retry(
                         text="test",
@@ -287,27 +609,29 @@ class TestYandexClient(unittest.TestCase):
                         sample_rate="48000",
                         folder_id="test_folder",
                         iam_token="test_token",
-                        max_retries=3
+                        max_retries=3,
                     )
-                
+
                 # Should fail immediately, no retries
                 self.assertEqual(call_count, 1)
-        
+
         asyncio.run(run())
-    
+
     def test_retry_exhausted(self):
         """Should raise after max retries exhausted"""
+
         async def run():
             client = YandexClient(self.mock_sa)
-            
+
             call_count = 0
+
             async def mock_post(*args, **kwargs):
                 nonlocal call_count
                 call_count += 1
                 # Always timeout
                 raise httpx.TimeoutException("Persistent timeout")
-            
-            with patch.object(client.client, 'post', new=mock_post):
+
+            with patch.object(client.client, "post", new=mock_post):
                 with self.assertRaises(YandexTimeoutError):
                     await client.synthesize_with_retry(
                         text="test",
@@ -317,12 +641,12 @@ class TestYandexClient(unittest.TestCase):
                         sample_rate="48000",
                         folder_id="test_folder",
                         iam_token="test_token",
-                        max_retries=3
+                        max_retries=3,
                     )
-                
+
                 # Should try 3 times
                 self.assertEqual(call_count, 3)
-        
+
         asyncio.run(run())
 
 

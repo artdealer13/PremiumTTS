@@ -1,6 +1,7 @@
 """Yandex SpeechKit API client - FULLY ASYNC with httpx"""
 
 import asyncio
+import re
 import os
 import time
 import jwt
@@ -213,6 +214,25 @@ class YandexClient:
             raw_text = str(raw_text)
         return raw_text[:max_len]
 
+    @staticmethod
+    def _build_ssml(text: str) -> str:
+        """Convert plain text to simple SSML with natural pauses.
+
+        If input already looks like a full <speak>...</speak> document,
+        return it unchanged.
+        """
+        source = (text or "").strip()
+        if re.match(r"^\s*<speak[\s>].*</speak>\s*$", source, flags=re.IGNORECASE | re.DOTALL):
+            return source
+
+        import html
+
+        safe = html.escape(source)
+        safe = re.sub(r"\n\s*\n", ' <break time="700ms"/> ', safe)
+        safe = re.sub(r"([.!?])\s+", r'\1 <break time="400ms"/> ', safe)
+        safe = re.sub(r"([,;:])\s+", r'\1 <break time="180ms"/> ', safe)
+        return f"<speak>{safe}</speak>"
+
     @classmethod
     def _pick_role_from_emotion(cls, voice: str, emotion: str) -> str:
         voice_norm = (voice or "").strip().lower()
@@ -371,7 +391,7 @@ class YandexClient:
             "emotion": effective_emotion,
         }
         if use_ssml:
-            data["ssml"] = text
+            data["ssml"] = self._build_ssml(text)
         else:
             data["text"] = text
         if effective_role:
