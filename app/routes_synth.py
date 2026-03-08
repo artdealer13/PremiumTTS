@@ -14,17 +14,7 @@ from .http_presenters import build_error_detail, build_synthesize_v2_response
 from .http_session import prepare_synthesis_request_context, set_session_cookie
 from .http_validation import ensure_preview_language
 from .settings import settings
-
-
-_VOICE_ROLE_CAPABILITIES = {
-    "alena": {"neutral", "good"},
-    "marina": {"neutral", "whisper", "friendly"},
-    "dasha": {"neutral", "cheerful", "friendly"},
-    "kirill": {"neutral", "strict", "cheerful"},
-    "alexander": {"neutral", "cheerful"},
-    "masha": {"cheerful", "strict", "friendly"},
-    "lera": {"neutral", "friendly"},
-}
+from .voice_roles import get_supported_roles
 
 
 def register_synth_routes(app, service: Any) -> None:
@@ -54,6 +44,12 @@ def register_synth_routes(app, service: Any) -> None:
 
             if len(hits) >= max_requests:
                 retry_after = max(1, int(window_seconds - (now - hits[0])))
+                logger.warning(
+                    "Synthesis rate limit triggered: key={}, requests={}, window={}s",
+                    key,
+                    max_requests,
+                    window_seconds,
+                )
                 raise HTTPException(
                     status_code=429,
                     detail=build_error_detail(
@@ -84,9 +80,15 @@ def register_synth_routes(app, service: Any) -> None:
         )
         if any(marker in message_lower for marker in role_markers):
             normalized_voice = (voice or "").strip().lower()
-            supported_roles = sorted(_VOICE_ROLE_CAPABILITIES.get(normalized_voice, []))
+            supported_roles = sorted(get_supported_roles(normalized_voice))
             if supported_roles and style and style != "default" and style not in supported_roles:
                 roles_text = ", ".join(supported_roles)
+                logger.info(
+                    "Actionable role hint: voice={}, requested_style={}, supported_roles={}",
+                    normalized_voice,
+                    style,
+                    roles_text,
+                )
                 return (
                     f"{message} Голос '{voice}' не поддерживает role='{style}'. "
                     f"Доступные role: {roles_text}."

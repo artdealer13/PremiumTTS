@@ -27,6 +27,7 @@ from .exceptions import (
 )
 from .circuit_breaker import CircuitBreaker
 from .settings import settings
+from .voice_roles import VOICE_ROLE_CAPABILITIES
 
 NO_KEY_MESSAGE = (
     "Нет ключа Yandex. Добавьте service_account_key.json в папку проекта. "
@@ -65,6 +66,30 @@ class YandexClient:
     TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 
     _ALLOWED_API_KEY_AUTH_TYPES = {"Bearer", "Api-Key"}
+    _EMOTION_UNSUPPORTED_MARKERS = (
+        "unsupported emotion",
+        "emotion is requested",
+        "эмоц",
+        "амплуа",
+        "style",
+        "role",
+    )
+    _ROLE_UNSUPPORTED_MARKERS = (
+        "unsupported role",
+        "unsupported style",
+        "role is requested",
+        "style is requested",
+        "амплуа",
+        "style",
+        "role",
+    )
+    _V1_EMOTION_SUPPORTED_VOICES = {"jane", "omazh"}
+    _VOICE_ROLE_CAPABILITIES = VOICE_ROLE_CAPABILITIES
+
+    @classmethod
+    def _alternate_api_key_auth_type(cls, auth_type: str) -> str:
+        """Return alternate API key auth type for one-shot 401 fallback."""
+        return "Api-Key" if auth_type == "Bearer" else "Bearer"
 
     def __init__(
         self,
@@ -178,10 +203,40 @@ class YandexClient:
         if auth_type in cls._ALLOWED_API_KEY_AUTH_TYPES:
             return auth_type
 
-        logger.warning(
-            f"Unsupported YANDEX_API_KEY_HEADER='{auth_type}', fallback to 'Bearer'"
-        )
+        logger.warning(f"Unsupported YANDEX_API_KEY_HEADER='{auth_type}', fallback to 'Bearer'")
         return "Bearer"
+
+    @staticmethod
+    def _response_text(response: httpx.Response, max_len: int = 500) -> str:
+        raw_text = getattr(response, "text", "")
+        if not isinstance(raw_text, str):
+            raw_text = str(raw_text)
+        return raw_text[:max_len]
+
+    @classmethod
+    def _pick_role_from_emotion(cls, voice: str, emotion: str) -> str:
+        voice_norm = (voice or "").strip().lower()
+        emotion_norm = (emotion or "neutral").strip().lower()
+        available_roles = cls._VOICE_ROLE_CAPABILITIES.get(voice_norm)
+        if not available_roles:
+            return ""
+
+        if emotion_norm == "neutral":
+            return "neutral" if "neutral" in available_roles else ""
+
+        if emotion_norm == "good":
+            for candidate in ("friendly", "cheerful", "good"):
+                if candidate in available_roles:
+                    return candidate
+            return "neutral" if "neutral" in available_roles else ""
+
+        if emotion_norm == "evil":
+            for candidate in ("strict", "cheerful"):
+                if candidate in available_roles:
+                    return candidate
+            return "neutral" if "neutral" in available_roles else ""
+
+        return ""
 
     async def synthesize_with_retry(
         self,
@@ -194,6 +249,8 @@ class YandexClient:
         iam_token: str,
         speed: str = "1.0",
         emotion: str = "neutral",
+        style: str = "default",
+        use_ssml: bool = False,
         max_retries: int = 3,
     ) -> bytes:
         """Synthesize text to speech with automatic retry.
@@ -254,6 +311,8 @@ class YandexClient:
                     iam_token=iam_token,
                     speed=speed,
                     emotion=emotion,
+                    style=style,
+                    use_ssml=use_ssml,
                 )
 
         raise YandexAPIError("Synthesis failed after retries")
@@ -269,6 +328,8 @@ class YandexClient:
         iam_token: str,
         speed: str = "1.0",
         emotion: str = "neutral",
+        style: str = "default",
+        use_ssml: bool = False,
     ) -> bytes:
         """Synthesize text to speech - FULLY ASYNC.
 
@@ -281,24 +342,49 @@ class YandexClient:
         )
         logger.debug(f"IAM token: {iam_token[:20] if iam_token else 'None'}...")
 
+        effective_emotion = (emotion or "neutral").strip().lower()
+        effective_role = ""
+        normalized_voice = (voice or "").strip().lower()
+        if normalized_voice not in self._V1_EMOTION_SUPPORTED_VOICES:
+            if style and style != "default":
+                effective_role = style
+            else:
+                effective_role = self._pick_role_from_emotion(voice, effective_emotion)
+            if effective_emotion != "neutral":
+                logger.info(
+                    "Voice '{}' does not support v1 emotion='{}'; using role='{}' and neutral emotion",
+                    voice,
+                    effective_emotion,
+                    effective_role or "default",
+                )
+            effective_emotion = "neutral"
+        elif style and style != "default":
+            effective_role = style
+
         # Build common data dict
         data = {
-            "text": text,
             "lang": language,
             "voice": voice,
             "format": format,
             "sampleRateHertz": sample_rate,
             "speed": speed,
-            "emotion": emotion,
+            "emotion": effective_emotion,
         }
+        if use_ssml:
+            data["ssml"] = text
+        else:
+            data["text"] = text
+        if effective_role:
+            data["role"] = effective_role
 
         api_key = settings.yandex_api_key
+        api_key_auth_type = None
         if api_key:
             # API key auth mode
-            auth_type = self._resolve_api_key_auth_type(
+            api_key_auth_type = self._resolve_api_key_auth_type(
                 os.environ.get("YANDEX_API_KEY_HEADER", "Bearer")
             )
-            auth_val = f"{auth_type} {api_key}"
+            auth_val = f"{api_key_auth_type} {api_key}"
             headers = {
                 "Authorization": auth_val,
                 "Content-Type": "application/x-www-form-urlencoded",
@@ -322,9 +408,83 @@ class YandexClient:
                 timeout=60.0,  # Longer timeout for synthesis
             )
 
+            # One-shot fallback for API key auth header type mismatch.
+            if response.status_code == 401 and api_key and api_key_auth_type:
+                alt_auth_type = self._alternate_api_key_auth_type(api_key_auth_type)
+                alt_headers = dict(headers)
+                alt_headers["Authorization"] = f"{alt_auth_type} {api_key}"
+                logger.warning(
+                    "TTS API 401 with API key auth type '{}', retrying once with '{}'",
+                    api_key_auth_type,
+                    alt_auth_type,
+                )
+                retry_response = await self.client.post(
+                    self.TTS_URL,
+                    headers=alt_headers,
+                    data=data,
+                    timeout=60.0,
+                )
+                if retry_response.status_code == 200 and retry_response.content:
+                    logger.info("TTS API auth header fallback succeeded with '{}'", alt_auth_type)
+                    self._breaker.record_success()
+                    return retry_response.content
+                response = retry_response
+
+            # One-shot fallback for unsupported non-neutral emotion.
+            error_text = self._response_text(response)
+            if (
+                response.status_code == 400
+                and emotion != "neutral"
+                and any(
+                    marker in error_text.lower() for marker in self._EMOTION_UNSUPPORTED_MARKERS
+                )
+            ):
+                neutral_data = dict(data)
+                neutral_data["emotion"] = "neutral"
+                logger.warning(
+                    "TTS API rejected emotion '{}', retrying once with neutral emotion",
+                    emotion,
+                )
+                neutral_response = await self.client.post(
+                    self.TTS_URL,
+                    headers=headers,
+                    data=neutral_data,
+                    timeout=60.0,
+                )
+                if neutral_response.status_code == 200 and neutral_response.content:
+                    logger.info("TTS emotion fallback succeeded with neutral")
+                    self._breaker.record_success()
+                    return neutral_response.content
+                response = neutral_response
+
+            # One-shot fallback for unsupported role/style.
+            error_text = self._response_text(response)
+            if (
+                response.status_code == 400
+                and data.get("role")
+                and any(marker in error_text.lower() for marker in self._ROLE_UNSUPPORTED_MARKERS)
+            ):
+                role_data = dict(data)
+                dropped_role = role_data.pop("role", None)
+                logger.warning(
+                    "TTS API rejected role/style '{}', retrying once without role",
+                    dropped_role,
+                )
+                role_response = await self.client.post(
+                    self.TTS_URL,
+                    headers=headers,
+                    data=role_data,
+                    timeout=60.0,
+                )
+                if role_response.status_code == 200 and role_response.content:
+                    logger.info("TTS role/style fallback succeeded without role")
+                    self._breaker.record_success()
+                    return role_response.content
+                response = role_response
+
             # Handle HTTP errors with specific exceptions
             if response.status_code != 200:
-                error_msg = response.text[:200] if response.text else "Unknown error"
+                error_msg = self._response_text(response, max_len=200) or "Unknown error"
                 logger.error(f"TTS API error {response.status_code}: {error_msg}")
 
                 if response.status_code == 401:
