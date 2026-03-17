@@ -10,21 +10,9 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: ['class', '[data-theme="dark"]'],
-            theme: {
-                extend: {
-                    boxShadow: {
-                        premium: '0 20px 60px rgba(15, 23, 42, 0.45)'
-                    }
-                }
-            }
-        };
-    </script>
-    <link rel="stylesheet" href="/static/css/highlight-player.css?v=20260219-polish1">
-    <link rel="stylesheet" href="/static/css/premium-main.css?v=20260219-polish1">
+    <link rel="stylesheet" href="/static/css/tailwind.min.css?v={{ css_tw }}">
+    <link rel="stylesheet" href="/static/css/highlight-player.css?v={{ css_v2 }}">
+    <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
     <!-- Theme Toggle Button -->
@@ -155,6 +143,10 @@
                 <div class="section-title">
                     <i class="fas fa-microphone-alt"></i>
                     Выбор голоса
+                    <span id="activeLangBadge"
+                          class="ml-auto text-xs font-normal px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">
+                        🇷🇺 Русский
+                    </span>
                 </div>
                 <div class="voice-grid" id="voiceGrid">
                     <!-- Voices populated by JavaScript -->
@@ -176,6 +168,10 @@
                     <!-- RU voices -->
                 </div>
                 <div class="section-subtitle mb-2 text-sm text-sky-300">Голос для английского</div>
+                <div id="enVoiceNotice" class="hidden mb-2 rounded-lg border border-sky-400/20 bg-sky-500/10 px-3 py-2 text-xs text-sky-300/80">
+                  ℹ️ Yandex SpeechKit предоставляет один EN-голос (<strong>John</strong>).
+                  Для женского EN-голоса используйте смешанный режим.
+                </div>
                 <div class="voice-grid !grid-cols-1 sm:!grid-cols-2 lg:!grid-cols-3" id="voiceGridEn">
                     <!-- EN voices -->
                 </div>
@@ -199,6 +195,25 @@
                 </div>
                 
                 <div class="accordion-content" id="advancedContent">
+                    <div class="settings-row">
+                        <div class="setting-group">
+                            <label class="setting-label">
+                                Пресет качества
+                                <span class="tooltip" data-tip="Быстрый подбор speed/emotion/style/SSML под сценарий">ℹ️</span>
+                            </label>
+                            <select id="qualityPreset" class="setting-select">
+                                <option value="custom">Custom (ручная настройка)</option>
+                                <option value="lecture">Lecture (чётко и нейтрально)</option>
+                                <option value="story">Story (живо и мягко)</option>
+                                <option value="podcast">Podcast (динамично и современно)</option>
+                                <option value="whisper">Whisper mode (тихо и близко)</option>
+                            </select>
+                            <div class="mt-1 text-[0.7rem] text-slate-400">
+                                Меняет скорость, эмоцию, style и SSML режим. Вы можете донастроить вручную.
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="settings-row">
                         <div class="setting-group">
                             <label class="setting-label">
@@ -252,6 +267,36 @@
                             </select>
                             <div class="mt-1 text-[0.7rem] text-slate-400">
                                 Голосовая окраска (для поддерживаемых голосов)
+                            </div>
+                        </div>
+                        <div class="setting-group">
+                            <label class="setting-label">
+                                Роль (Style)
+                                <span class="tooltip" data-tip="Дополнительный стиль для v3-голосов: friendly, strict, whisper и др.">ℹ️</span>
+                            </label>
+                            <select id="style" name="style" class="setting-select">
+                                <option value="default">Default (авто)</option>
+                                <option value="friendly">Friendly</option>
+                                <option value="strict">Strict</option>
+                                <option value="whisper">Whisper</option>
+                                <option value="modern">Modern</option>
+                                <option value="classic">Classic</option>
+                            </select>
+                            <div class="mt-1 text-[0.7rem] text-slate-400">
+                                Если голос не поддерживает роль, система откатится на default
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-row mt-3">
+                        <div class="setting-group">
+                            <label class="setting-label flex items-center gap-2">
+                                <input type="checkbox" id="useSsml" name="useSsml" class="h-4 w-4 rounded border-slate-500 bg-slate-800">
+                                <span>SSML режим</span>
+                                <span class="tooltip" data-tip="Если включено, текст отправляется как SSML-разметка SpeechKit">ℹ️</span>
+                            </label>
+                            <div class="mt-1 text-[0.7rem] text-slate-400">
+                                Включайте только если вводите корректный SSML
                             </div>
                         </div>
                         <div class="setting-group hidden">
@@ -427,9 +472,17 @@
         function toggleAdvancedSettings() {
             const content = document.getElementById('advancedContent');
             const icon = document.getElementById('advancedIcon');
-            content.classList.toggle('open');
+            const isNowOpen = content.classList.toggle('open');
             icon.classList.toggle('open');
+            localStorage.setItem("advancedOpen", isNowOpen ? "1" : "0");
         }
+
+        (function restoreAccordion() {
+            if (localStorage.getItem("advancedOpen") === "1") {
+                document.getElementById("advancedContent")?.classList.add("open");
+                document.getElementById("advancedIcon")?.classList.add("open");
+            }
+        })();
 
         // Enhanced error messages
         function getErrorMessage(error) {
@@ -571,6 +624,6 @@
     </button>
 
     <script src="/static/js/highlight-player.js?v=20260219-polish1"></script>
-    <script src="/static/js/premium-app.js?v=20260219-polish1"></script>
+    <script type="module" src="/static/js/app.js?v=20260314-modules3"></script>
 </body>
 </html> 

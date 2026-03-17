@@ -1,0 +1,19 @@
+{
+  "name": "premium-tts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "css:build": "npx tailwindcss -i ./static/css/input.css -o ./static/css/tailwind.min.css --minify",
+    "css:watch": "npx tailwindcss -i ./static/css/input.css -o ./static/css/tailwind.min.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.2.1",
+    "@testing-library/dom": "^10.0.0",
+    "@testing-library/jest-dom": "^6.0.0",
+    "jsdom": "^24.0.0",
+    "tailwindcss": "^4.2.1",
+    "vitest": "^2.0.0"
+  }
+}

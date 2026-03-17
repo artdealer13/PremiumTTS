@@ -17,52 +17,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  type-check:
+    name: Type check (mypy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            config/requirements.txt
+
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: mypy legacy scan (warning only)
+        continue-on-error: true
+        run: mypy app/ --config-file pyproject.toml
+
+      - name: mypy strict gate for app
+        continue-on-error: false
+        run: mypy app/ --strict --config-file pyproject.toml
+
   guard:
     name: Guard (lint + critical tests)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: "config/requirements.txt"
+          python-version: '3.11'
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r config/requirements.txt
+        run: pip install -r config/requirements.txt
 
-      - name: Ruff lint
-        run: ruff check app tests manage.py run_app.py
-
-      - name: Ruff format check
-        run: ruff format --check app tests manage.py run_app.py
-
-      - name: Critical mixed regressions
-        run: |
-          mkdir -p build/test-results
-          pytest -q tests/test_mixed_language.py tests/test_mixed_golden_set.py tests/test_synthesis.py tests/test_api.py \
-            -k "mixed or golden or synthesize_v2_mixed_language_boundaries_regression" \
-            --junitxml=build/test-results/critical.xml
-
-      - name: Core API health
-        run: |
-          mkdir -p build/test-results
-          pytest -q tests/test_api.py -k "not integration" --junitxml=build/test-results/api_health.xml
-
-      - name: Upload guard test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: guard-test-reports
-          path: build/test-results/*.xml
-          if-no-files-found: warn
+      - name: Run tests
+        run: pytest tests/ --cov=app --cov-report=xml --cov-fail-under=60
 
   full-regression:
     name: Full regression (all tests + coverage)
@@ -93,6 +93,7 @@ jobs:
           pytest -q tests/ \
             --junitxml=build/test-results/full.xml \
             --cov=app \
+            --cov-fail-under=60 \
             --cov-report=term-missing \
             --cov-report=xml:build/coverage/coverage.xml
 

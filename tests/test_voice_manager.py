@@ -1,4 +1,5 @@
 """Tests for voice manager"""
+
 import unittest
 import sys
 from pathlib import Path
@@ -7,41 +8,54 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.voice_manager import VoiceManager
 
+
 class TestVoiceManager(unittest.TestCase):
     """Test voice management"""
-    
+
     def setUp(self):
         self.manager = VoiceManager()
-    
+
     def test_get_russian_voice(self):
         """Test getting Russian voice"""
-        voice = self.manager.get_voice_for_language('oksana', 'ru-RU')
-        self.assertEqual(voice, 'oksana')
-    
+        voice = self.manager.get_voice_for_language("oksana", "ru-RU")
+        self.assertEqual(voice, "oksana")
+
     def test_get_english_voice(self):
         """Test getting English voice"""
-        voice = self.manager.get_voice_for_language('john', 'en-US')
-        self.assertEqual(voice, 'john')
-    
+        voice = self.manager.get_voice_for_language("john", "en-US")
+        self.assertEqual(voice, "john")
+
     def test_default_voice_russian(self):
         """Test default voice for Russian"""
-        voice = self.manager.get_voice_for_language('unknown', 'ru-RU')
-        self.assertEqual(voice, 'oksana')  # Default
-    
+        voice = self.manager.get_voice_for_language("unknown", "ru-RU")
+        self.assertEqual(voice, "jane")  # Default
+
     def test_default_voice_english(self):
         """Test default voice for English"""
-        voice = self.manager.get_voice_for_language('unknown', 'en-US')
-        self.assertEqual(voice, 'john')  # Default
-    
+        voice = self.manager.get_voice_for_language("unknown", "en-US")
+        self.assertEqual(voice, "john")  # Default
+
     def test_voice_definitions(self):
         """Test voice definitions structure"""
         definitions = self.manager.get_voice_definitions()
-        self.assertIn('ru-RU', definitions)
-        self.assertIn('en-US', definitions)
-        self.assertIn('voices', definitions['ru-RU'])
-        self.assertIn('voices', definitions['en-US'])
-        self.assertGreater(len(definitions['ru-RU']['voices']), 0)
-        self.assertGreater(len(definitions['en-US']['voices']), 0)
+        self.assertIn("ru-RU", definitions)
+        self.assertIn("en-US", definitions)
+        self.assertIn("voices", definitions["ru-RU"])
+        self.assertIn("voices", definitions["en-US"])
+        self.assertGreater(len(definitions["ru-RU"]["voices"]), 0)
+        self.assertGreater(len(definitions["en-US"]["voices"]), 0)
 
-if __name__ == '__main__':
+    def test_voice_definitions_include_extended_ru_catalog(self):
+        """Curated RU catalog should expose modern high-quality voices in API/UI."""
+        definitions = self.manager.get_voice_definitions()
+        ru_voice_ids = {voice["id"] for voice in definitions["ru-RU"]["voices"]}
+
+        self.assertIn("ermil", ru_voice_ids)
+        self.assertIn("filipp", ru_voice_ids)
+        self.assertIn("jane", ru_voice_ids)
+        self.assertNotIn("oksana", ru_voice_ids)
+        self.assertNotIn("alena", ru_voice_ids)
+
+
+if __name__ == "__main__":
     unittest.main()

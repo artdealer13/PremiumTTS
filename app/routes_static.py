@@ -1,8 +1,10 @@
+import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import HTTPException, Query, Request
+from fastapi import Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from loguru import logger
 
@@ -10,13 +12,40 @@ from .database import async_get_or_create_user, async_get_user_files, async_get_
 from .http_presenters import build_cleanup_response
 
 
+def css_version(path: str) -> str:
+    """Return first 8 chars of file md5 hash, or 'dev' on error."""
+    try:
+        data = Path(path).read_bytes()
+        return hashlib.md5(data).hexdigest()[:8]
+    except OSError:
+        return "dev"
+
+
 def register_static_routes(app, service: Any) -> None:
+    frontend_diag = {
+        "error_count": 0,
+        "fatal_count": 0,
+        "broken": False,
+        "last_error": None,
+    }
+
     @app.get("/", response_class=HTMLResponse)
     async def root():
         try:
-            with open(service.config.templates_dir / "premium_index.html", "r", encoding="utf-8") as f:
+            css_v = css_version(str(service.config.base_dir / "static/css/premium-main.css"))
+            css_v2 = css_version(str(service.config.base_dir / "static/css/highlight-player.css"))
+            css_tw = css_version(str(service.config.base_dir / "static/css/tailwind.min.css"))
+            with open(
+                service.config.templates_dir / "premium_index.html", "r", encoding="utf-8"
+            ) as f:
+                rendered = (
+                    f.read()
+                    .replace("{{ css_v }}", css_v)
+                    .replace("{{ css_v2 }}", css_v2)
+                    .replace("{{ css_tw }}", css_tw)
+                )
                 return HTMLResponse(
-                    content=f.read(),
+                    content=rendered,
                     headers={
                         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
                         "Pragma": "no-cache",
@@ -65,7 +94,9 @@ def register_static_routes(app, service: Any) -> None:
     async def highlight_demo():
         """Demo page for highlight player (killer feature)"""
         try:
-            with open(service.config.templates_dir / "highlight_demo.html", "r", encoding="utf-8") as f:
+            with open(
+                service.config.templates_dir / "highlight_demo.html", "r", encoding="utf-8"
+            ) as f:
                 return HTMLResponse(content=f.read())
         except (FileNotFoundError, OSError) as e:
             logger.error(f"Error loading highlight demo template: {e}")
@@ -151,7 +182,23 @@ def register_static_routes(app, service: Any) -> None:
             return {"files": []}
         user_id = await async_get_or_create_user(session_id)
         files = await async_get_user_files(user_id)
-        return {"files": files}
+        audio_dir = service.config.audio_dir.resolve()
+        visible_files = []
+
+        for row in files:
+            filename = (row or {}).get("filename")
+            if not filename:
+                continue
+
+            file_path = (audio_dir / filename).resolve()
+            if file_path.parent != audio_dir or not file_path.is_file():
+                continue
+
+            item = dict(row)
+            item["file_url"] = f"/audio/{quote(filename)}"
+            visible_files.append(item)
+
+        return {"files": visible_files}
 
     @app.get("/api/stats")
     async def get_stats(request: Request):
@@ -161,3 +208,45 @@ def register_static_routes(app, service: Any) -> None:
         user_id = await async_get_or_create_user(session_id)
         stats = await async_get_user_stats(user_id)
         return {"stats": stats}
+
+    @app.post("/api/frontend/log")
+    async def frontend_log(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        level = str(payload.get("level", "info")).lower()
+        event = str(payload.get("event", "event")).strip() or "event"
+        message = str(payload.get("message", "")).strip()
+        source_url = str(payload.get("url", "")).strip()
+        details = payload.get("details")
+
+        if level in {"error", "fatal"}:
+            frontend_diag["error_count"] += 1
+            frontend_diag["last_error"] = {
+                "event": event,
+                "message": message,
+                "url": source_url,
+                "ts": datetime.now().isoformat(),
+            }
+        if level == "fatal":
+            frontend_diag["fatal_count"] += 1
+            frontend_diag["broken"] = True
+
+        client_ip = request.client.host if request.client else "unknown"
+        log_line = (
+            f"[FRONTEND/{level.upper()}] event={event} ip={client_ip} "
+            f"url={source_url or '-'} message={message or '-'} details={details!r}"
+        )
+
+        if level in {"error", "fatal"}:
+            logger.error(log_line)
+        elif level == "warning":
+            logger.warning(log_line)
+        else:
+            logger.info(log_line)
+
+        return {"status": "ok"}
+
+    @app.get("/api/frontend/status")
+    async def frontend_status():
+        return {
+            "status": "ok",
+            "frontend": frontend_diag,
+        }

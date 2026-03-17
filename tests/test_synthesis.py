@@ -4,6 +4,7 @@ import asyncio
 import sys
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.synthesis import SynthesisPipeline
 from app.exceptions import ValidationError, YandexAuthError, SynthesisError
+from app.voice_manager import VoiceManager
+from app.services.audio_merger import SynthesisMergeError
 
 
 def _mock_yandex():
@@ -31,7 +34,9 @@ def _mock_audio_processor():
 
 def _mock_voice_manager():
     m = MagicMock()
-    m.get_voice_for_language = lambda v, lang: v if v in ("oksana", "john", "lea") else "john"
+    m.get_voice_for_language = (
+        lambda v, lang, strict_unknown=False: v if v in ("oksana", "john", "lea") else "john"
+    )
     return m
 
 
@@ -152,9 +157,10 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_run_mixed_too_many_segments_raises_validation_error(self):
         """Mixed с >100 сегментами → ValidationError."""
+        long_en_token = "engword_" + ("x" * 60)
         alternating_segments = [
             {
-                "text": f"рус{i}" if i % 2 == 0 else f"engword{i}",
+                "text": f"рус{i}" if i % 2 == 0 else f"{long_en_token}_{i}",
                 "language": "ru-RU" if i % 2 == 0 else "en-US",
             }
             for i in range(101)
@@ -175,6 +181,46 @@ class TestSynthesisPipeline(unittest.TestCase):
                 )
             )
         self.assertIn("100", ctx.exception.user_message)
+
+    def test_mixed_mode_unknown_voice_en_raises(self):
+        """Unknown mixed EN voice should raise ValidationError instead of fallback to john."""
+        self.pipeline.voice_manager = VoiceManager()
+
+        with self.assertRaises(ValidationError) as ctx:
+            self._run(
+                self.pipeline.run(
+                    text="Привет Hello",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="alice",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="mixed",
+                )
+            )
+
+        self.assertIn("Unknown voice alice for language en-US", ctx.exception.user_message)
+
+    def test_mixed_mode_valid_voice_en_passes_through(self):
+        """Valid mixed EN voice should pass through unchanged and not be rewritten to john."""
+        manager = VoiceManager()
+        manager.VOICE_MAP["en-US"]["alice"] = "alice"
+        self.pipeline.voice_manager = manager
+
+        self._run(
+            self.pipeline.run(
+                text="Привет Hello",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="alice",
+                format="mp3",
+                sample_rate="48000",
+                language="mixed",
+            )
+        )
+
+        used_voices = [call.args[1] for call in self.pipeline.yandex_client.synthesize_with_retry.call_args_list]
+        self.assertIn("alice", used_voices)
 
     def test_uses_synthesize_with_retry_not_synthesize(self):
         """Pipeline должен использовать synthesize_with_retry для надёжности."""
@@ -204,6 +250,34 @@ class TestSynthesisPipeline(unittest.TestCase):
 
         self.assertIsInstance(self.pipeline.text_sanitizer, TextSanitizer)
 
+    def test_run_delegates_validation_to_text_validator_service(self):
+        """Pipeline should delegate input validation to app.services.text_validator."""
+
+        @dataclass(frozen=True)
+        class _ValidationResultStub:
+            sanitized_text: str
+            contains_ssml: bool
+
+        with patch("app.synthesis.validate_and_sanitize_input") as mock_validate:
+            mock_validate.return_value = _ValidationResultStub(
+                sanitized_text="Привет",
+                contains_ssml=False,
+            )
+
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                )
+            )
+
+        mock_validate.assert_called_once()
+
     def test_sanitized_text_used_in_mixed_mode(self):
         """В mixed mode должен использоваться sanitized текст."""
         # Test with text that has extra spaces
@@ -226,6 +300,134 @@ class TestSynthesisPipeline(unittest.TestCase):
         # Sanitized text should not have multiple consecutive spaces
         self.assertNotIn("    ", called_text)
         self.assertTrue(path.exists())
+
+    def test_run_delegates_segmentation_to_text_splitter_service(self):
+        """Pipeline should call app.services.text_splitter.prepare_segments."""
+        with patch("app.synthesis.prepare_segments") as mock_prepare:
+            mock_prepare.return_value = [{"text": "Привет", "language": "ru-RU"}]
+
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                )
+            )
+
+        mock_prepare.assert_called_once()
+
+    def test_run_delegates_segment_synthesis_to_synthesis_engine_service(self):
+        """Pipeline should delegate provider batching to app.services.synthesis_engine."""
+        with patch("app.synthesis.engine_synthesize_segments") as mock_engine:
+            mock_engine.return_value = (
+                [b"\xff\xfb\x90\x00" + b"\x00" * 200],
+                [],
+                [{"text": "Привет", "language": "ru-RU", "start_ms": 0, "end_ms": 2000}],
+            )
+
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                )
+            )
+
+        mock_engine.assert_called_once()
+
+    def test_run_delegates_cache_hit_lookup_to_audio_cache_service(self):
+        """Pipeline should query app.services.audio_cache before provider calls."""
+        expected_path = self.tmp_dir / "CACHE_test.mp3"
+        expected_result = (expected_path, "CACHE_test.mp3", [])
+
+        with patch("app.synthesis.get_cached_audio_if_exists") as mock_cache_lookup:
+            mock_cache_lookup.return_value = expected_result
+
+            result = self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                )
+            )
+
+        mock_cache_lookup.assert_called_once()
+        self.assertEqual(result, expected_result)
+
+    def test_run_delegates_audio_merge_to_audio_merger_service(self):
+        """Pipeline should delegate chunk merge to app.services.audio_merger."""
+        self.pipeline.language_detector.detect_segments = MagicMock(
+            return_value=[
+                {"text": "Привет", "language": "ru-RU"},
+                {"text": "Hello", "language": "en-US"},
+            ]
+        )
+
+        with patch("app.synthesis.merge_audio_chunks") as mock_merge:
+            mock_merge.return_value = b"\xff\xfb\x90\x00" + b"\x00" * 400
+
+            self._run(
+                self.pipeline.run(
+                    text="Привет Hello",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="mixed",
+                )
+            )
+
+        mock_merge.assert_called_once()
+
+    def test_run_raises_on_ffmpeg_merge_failure_and_skips_cache_and_success_log(self):
+        """ffmpeg merge error must fail request, skip cache write, and avoid success log."""
+        self.pipeline.language_detector.detect_segments = MagicMock(
+            return_value=[
+                {"text": "Привет", "language": "ru-RU"},
+                {"text": "Hello", "language": "en-US"},
+            ]
+        )
+        self.pipeline.audio_processor.combine_chunks = AsyncMock(
+            side_effect=RuntimeError(
+                "Decoding failed. ffmpeg returned error code: 183\n"
+                "[mp3 @ 0x123] Failed to find two consecutive MPEG audio frames."
+            )
+        )
+
+        with patch("app.synthesis.logger.info") as mock_info:
+            with self.assertRaises(SynthesisMergeError):
+                self._run(
+                    self.pipeline.run(
+                        text="Привет Hello",
+                        voice="oksana",
+                        voice_ru="oksana",
+                        voice_en="john",
+                        format="mp3",
+                        sample_rate="48000",
+                        language="mixed",
+                    )
+                )
+
+        success_logs = [
+            call
+            for call in mock_info.call_args_list
+            if call.args and "Synthesis complete" in str(call.args[0])
+        ]
+        self.assertEqual(success_logs, [])
+        self.assertEqual(list(self.tmp_dir.glob("CACHE_*.mp3")), [])
 
     def test_audio_processor_combines_multiple_chunks(self):
         """Audio processor должен склеивать несколько chunks."""
@@ -585,6 +787,28 @@ class TestSynthesisPipeline(unittest.TestCase):
         )
 
         self.assertEqual([s["language"] for s in segments], ["en-US", "ru-RU", "en-US"])
+
+    def test_mixed_micro_segments_are_compacted_for_synthesis(self):
+        """Mixed micro-segments should be compacted into large synthesis segments (not word-level)."""
+        micro_segments = []
+        for i in range(102):
+            if i % 2 == 0:
+                micro_segments.append({"text": "рус", "language": "ru-RU"})
+            else:
+                micro_segments.append({"text": "api", "language": "en-US"})
+
+        self.pipeline.language_detector.detect_segments = MagicMock(return_value=micro_segments)
+
+        # Simulate log scenario: input around 1529 chars but detector returns 102 tiny spans.
+        source_text = ("рус api " * 220)[:1529]
+        segments = self.pipeline._prepare_segments(
+            text=source_text,
+            language="mixed",
+            voice_ru="oksana",
+            voice_en="john",
+        )
+
+        self.assertLessEqual(len(segments), 5)
 
     def test_handle_partial_synthesis_errors_raises_on_majority_failures(self):
         """If more than half segments fail, pipeline must escalate via mapped exception."""

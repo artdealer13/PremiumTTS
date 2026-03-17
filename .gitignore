@@ -47,6 +47,9 @@ yandex_api_env.sh
 htmlcov/
 .pytest_cache/
 
+# Demo scripts (not production code)
+demos/
+
 # Distribution
 dist/
 build/

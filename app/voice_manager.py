@@ -1,42 +1,80 @@
 """Voice management and mapping"""
+
 from typing import Dict, Any
+
+from loguru import logger
+
+from .exceptions import ValidationError
+
 
 class VoiceManager:
     """Manages voice selection and mapping"""
-    
+
     VOICE_MAP = {
-        'ru-RU': {'oksana': 'oksana', 'alena': 'alena', 'filipp': 'filipp', 'jane': 'jane'},
-        'en-US': {'john': 'john', 'lea': 'lea', 'brian': 'brian', 'linda': 'linda'}
+        "ru-RU": {
+            "jane": "jane",
+            "filipp": "filipp",
+            "ermil": "ermil",
+            "zahar": "zahar",
+            "oksana": "oksana",
+            "alena": "alena",
+        },
+        # Yandex SpeechKit v1 currently supports only john for en-US.
+        "en-US": {"john": "john"},
     }
-    
-    DEFAULT_VOICES = {
-        'ru-RU': 'oksana',
-        'en-US': 'john'
-    }
-    
-    def get_voice_for_language(self, voice: str, language: str) -> str:
+
+    DEFAULT_VOICES = {"ru-RU": "jane", "en-US": "john"}
+
+    def get_voice_for_language(
+        self,
+        voice: str,
+        language: str,
+        *,
+        strict_unknown: bool = False,
+    ) -> str:
         """Get appropriate voice for language"""
         if language in self.VOICE_MAP and voice in self.VOICE_MAP[language]:
             return self.VOICE_MAP[language][voice]
-        return self.DEFAULT_VOICES.get(language, 'alena' if language == 'ru-RU' else 'john')
-    
+
+        if strict_unknown:
+            logger.warning(f"Unknown voice '{voice}' for language '{language}'")
+            raise ValidationError(f"Unknown voice {voice} for language {language}")
+
+        return self.DEFAULT_VOICES.get(language, "jane" if language == "ru-RU" else "john")
+
     def get_voice_definitions(self) -> Dict[str, Any]:
-        """Get voice definitions for RU/EN (3–4 best voices per language)"""
+        """Get voice definitions for RU/EN with curated priorities."""
         return {
             "ru-RU": {
                 "voices": [
-                    {"id": "oksana", "name": "Оксана", "gender": "female", "description": "Женский голос высокого качества"},
-                    {"id": "alena", "name": "Алена", "gender": "female", "description": "Приятный женский голос"},
-                    {"id": "filipp", "name": "Филипп", "gender": "male", "description": "Мужской голос среднего тембра"},
-                    {"id": "jane", "name": "Джейн", "gender": "female", "description": "Энергичный женский голос"},
+                    {
+                        "id": "jane",
+                        "name": "Джейн",
+                        "gender": "female",
+                        "description": "Более живой и выразительный женский голос",
+                    },
+                    {
+                        "id": "filipp",
+                        "name": "Филипп",
+                        "gender": "male",
+                        "description": "Спокойный мужской голос для длинных текстов",
+                    },
+                    {
+                        "id": "ermil",
+                        "name": "Ермил",
+                        "gender": "male",
+                        "description": "Четкая мужская дикция для учебных и деловых текстов",
+                    },
                 ]
             },
             "en-US": {
                 "voices": [
-                    {"id": "john", "name": "John", "gender": "male", "description": "Classic American male voice"},
-                    {"id": "lea", "name": "Lea", "gender": "female", "description": "Professional female voice"},
-                    {"id": "brian", "name": "Brian", "gender": "male", "description": "Friendly American male voice"},
-                    {"id": "linda", "name": "Linda", "gender": "female", "description": "Warm female voice"},
+                    {
+                        "id": "john",
+                        "name": "John",
+                        "gender": "male",
+                        "description": "Classic American male voice",
+                    },
                 ]
             },
         }

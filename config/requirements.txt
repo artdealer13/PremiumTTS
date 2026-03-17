@@ -42,13 +42,15 @@ cachetools==5.5.0  # In-memory caching for API calls and voice preview
 
 # Retry Logic (Network resilience)
 tenacity==9.0.0  # Advanced retry/backoff for API calls (better than manual retry)
+slowapi==0.1.9  # Rate limiting middleware based on limits
+asgi-correlation-id==4.3.4
 
 # HTTP Utilities
 python-multipart==0.0.18  # Already present but good for file uploads
 
 # Testing
 pytest==8.3.4  # Latest stable version with better async support
-pytest-asyncio==0.25.2  # For testing async functions
+pytest-asyncio>=0.23,<0.25  # For testing async functions (CI-compatible range)
 pytest-cov==6.0.0  # Code coverage reports
 pytest-mock==3.14.0  # Mocking support for tests
 

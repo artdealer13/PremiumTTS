@@ -44,6 +44,8 @@ def build_synthesize_v2_response(
     timed_segments: List[Dict[str, Any]],
     alignment_map: List[Dict[str, Any]],
     processing_time_ms: int,
+    partial: bool = False,
+    partial_message: str = "",
 ) -> Dict[str, Any]:
     """Build stable JSON payload for /synthesize_v2."""
     return {
@@ -51,6 +53,8 @@ def build_synthesize_v2_response(
         "file_url": f"/audio/{file_name}",
         "file_name": file_name,
         "output_type": output_type,
+        "partial": partial,
+        "partial_message": partial_message,
         "segments": timed_segments,
         "alignment_map": alignment_map,
         "processing_time_ms": processing_time_ms,

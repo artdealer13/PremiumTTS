@@ -43,7 +43,25 @@ fi
 
 # ── Проверка зависимостей (только если requirements изменились) ───────────────
 MARKER=".venv/.deps_installed"
-REQ_HASH=$(md5sum config/requirements.txt 2>/dev/null | cut -d' ' -f1 || echo "none")
+
+calc_file_hash() {
+    local file_path="$1"
+    if command -v md5sum >/dev/null 2>&1; then
+        md5sum "$file_path" | cut -d' ' -f1
+        return
+    fi
+    if command -v md5 >/dev/null 2>&1; then
+        md5 -q "$file_path"
+        return
+    fi
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$file_path" | cut -d' ' -f1
+        return
+    fi
+    echo "none"
+}
+
+REQ_HASH=$(calc_file_hash config/requirements.txt)
 PREV_HASH=$(cat "$MARKER" 2>/dev/null || echo "")
 
 if [[ "$REQ_HASH" != "$PREV_HASH" ]]; then

@@ -9,7 +9,15 @@
       "Bash(chmod:*)",
       "Bash(bash -n /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/scripts/setup_ubuntu.sh)",
       "Bash(ls:*)",
-      "Bash(python:*)"
+      "Bash(python:*)",
+      "WebFetch(domain:cloud.yandex.com)",
+      "WebFetch(domain:yandex.cloud)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "WebFetch(domain:voximplant.com)",
+      "WebFetch(domain:tech.yandex.com)",
+      "WebFetch(domain:developers.sber.ru)"
     ]
   }
 }

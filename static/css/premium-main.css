@@ -55,15 +55,17 @@
         }
 
         /* Smooth transitions for theme change */
-        body *, 
         .main-card,
         .card-bg,
-        .hover-bg,
+        .hover-bg {
+            transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+        }
+
         button,
         select,
         input,
         textarea {
-            transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
         }
 
         /* Animated background */
@@ -388,6 +390,14 @@
             position: relative;
             overflow: hidden;
         }
+
+        /* === Voice skeleton === */
+        .voice-card.skeleton { pointer-events: none; opacity: 0.5; }
+        @keyframes pulse {
+            0%, 100% { opacity: 0.5; }
+            50%       { opacity: 1.0; }
+        }
+        .animate-pulse { animation: pulse 1.5s ease-in-out infinite; }
 
         .voice-card::before {
             content: '';

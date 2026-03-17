@@ -4,6 +4,8 @@
 ICON_FILE="app_icon.png"
 ICONSET_DIR="AppIcon.iconset"
 ICNS_FILE="AppIcon.icns"
+# iconutil requires output filename with .icns extension.
+TMP_ICNS_FILE="AppIcon.tmp.icns"
 GENERATED_TEMP_ICON=0
 
 echo "🎨 Создание иконки для MAgNOlia TTS..."
@@ -108,15 +110,16 @@ done
 
 # Создаем .icns файл
 echo "   Конвертация в .icns..."
-iconutil -c icns "$ICONSET_DIR" -o "$ICNS_FILE"
-
-if [ -f "$ICNS_FILE" ]; then
+if iconutil -c icns "$ICONSET_DIR" -o "$TMP_ICNS_FILE" &> /dev/null && [ -s "$TMP_ICNS_FILE" ]; then
+    mv -f "$TMP_ICNS_FILE" "$ICNS_FILE"
     echo "✅ Иконка создана: $ICNS_FILE"
     rm -rf "$ICONSET_DIR"
     if [ "$GENERATED_TEMP_ICON" -eq 1 ]; then
         rm -f "$ICON_FILE"
     fi
 else
+    rm -f "$TMP_ICNS_FILE"
+    rm -rf "$ICONSET_DIR"
     echo "❌ Ошибка при создании .icns файла"
     exit 1
 fi

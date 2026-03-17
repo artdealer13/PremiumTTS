@@ -43,5 +43,23 @@ class TestTextProcessor(unittest.TestCase):
         # Should have same words (ignoring spaces)
         self.assertEqual(len(text.replace(" ", "")), len(combined.replace(" ", "")))
 
+    def test_1529_chars_stays_compact(self):
+        """1529-char text should stay in a compact number of chunks (not micro-segmented)."""
+        text = ("абзац " * 255)[:1529]
+        chunks = split_text(text, max_length=4000)
+        self.assertLessEqual(len(chunks), 5)
+
+    def test_just_over_chunk_size_splits_into_two(self):
+        """Text slightly above CHUNK_SIZE should produce exactly 2 chunks."""
+        text = "x" * 4001
+        chunks = split_text(text, max_length=4000)
+        self.assertEqual(len(chunks), 2)
+
+    def test_far_below_chunk_size_stays_single_chunk(self):
+        """Text well below CHUNK_SIZE should produce exactly 1 chunk."""
+        text = "короткий текст " * 20
+        chunks = split_text(text, max_length=4000)
+        self.assertEqual(len(chunks), 1)
+
 if __name__ == '__main__':
     unittest.main()

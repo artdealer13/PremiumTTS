@@ -1,7 +1,6 @@
-import asyncio
 import time
-from collections import defaultdict, deque
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import BackgroundTasks, Form, HTTPException, Query, Request
@@ -13,54 +12,12 @@ from .exceptions import TTSAppError, ValidationError
 from .http_presenters import build_error_detail, build_synthesize_v2_response
 from .http_session import prepare_synthesis_request_context, set_session_cookie
 from .http_validation import ensure_preview_language
-from .settings import settings
 from .voice_roles import get_supported_roles
+from .middleware.rate_limit import limiter
+from .services.synthesis_engine import build_partial_synthesis_status
 
 
 def register_synth_routes(app, service: Any) -> None:
-    rate_limit_lock = asyncio.Lock()
-    rate_limit_hits = defaultdict(deque)
-
-    def _rate_limit_key(request: Request) -> str:
-        forwarded_for = request.headers.get("x-forwarded-for", "").strip()
-        client_ip = forwarded_for.split(",")[0].strip() if forwarded_for else ""
-        if not client_ip:
-            client_ip = request.client.host if request.client else "unknown"
-        return f"{request.url.path}:{client_ip}"
-
-    async def _enforce_rate_limit(request: Request) -> None:
-        if not settings.rate_limit_enabled:
-            return
-
-        now = time.monotonic()
-        window_seconds = max(1, int(settings.rate_limit_window))
-        max_requests = max(1, int(settings.rate_limit_requests))
-        key = _rate_limit_key(request)
-
-        async with rate_limit_lock:
-            hits = rate_limit_hits[key]
-            while hits and now - hits[0] > window_seconds:
-                hits.popleft()
-
-            if len(hits) >= max_requests:
-                retry_after = max(1, int(window_seconds - (now - hits[0])))
-                logger.warning(
-                    "Synthesis rate limit triggered: key={}, requests={}, window={}s",
-                    key,
-                    max_requests,
-                    window_seconds,
-                )
-                raise HTTPException(
-                    status_code=429,
-                    detail=build_error_detail(
-                        429,
-                        "Слишком много запросов на синтез. Подождите несколько секунд и повторите попытку.",
-                    ),
-                    headers={"Retry-After": str(retry_after)},
-                )
-
-            hits.append(now)
-
     def _augment_tts_user_message(message: str, voice: str, style: str) -> str:
         if not message:
             return message
@@ -164,6 +121,7 @@ def register_synth_routes(app, service: Any) -> None:
         )
 
     @app.post("/synthesize_premium")
+    @limiter.limit("10/minute")
     async def synthesize(
         background_tasks: BackgroundTasks,
         request: Request,
@@ -183,7 +141,6 @@ def register_synth_routes(app, service: Any) -> None:
         useSsml: bool = Form(False),
         pitchShift: int = Form(0),
     ):
-        await _enforce_rate_limit(request)
         request_ctx = await prepare_synthesis_request_context(
             request=request,
             voice=voice,
@@ -218,6 +175,13 @@ def register_synth_routes(app, service: Any) -> None:
                 voice_ru=voice_ru,
                 voice_en=voice_en,
             )
+            prepared_segments = service.pipeline._prepare_segments(
+                text, language, voice_ru, voice_en
+            )
+            partial_status = build_partial_synthesis_status(
+                total_segments=len(prepared_segments),
+                successful_segments=len(timed_segments),
+            )
 
             processing_time_ms = service._elapsed_ms(start_time)
             file_size = output_path.stat().st_size
@@ -235,10 +199,15 @@ def register_synth_routes(app, service: Any) -> None:
                 processing_time_ms=processing_time_ms,
             )
 
+            if language == "en-US":
+                logger.info(f"Synthesis EN-only: len(text)={len(text)}, voice={voice}")
+
             media_type = _media_type_for_format(format)
             resp = FileResponse(path=str(output_path), filename=filename, media_type=media_type)
             resp.headers["x-output-type"] = output_type
             resp.headers["x-saved-files-count"] = "1"
+            resp.headers["x-partial"] = "true" if partial_status["partial"] else "false"
+            resp.headers["x-partial-message"] = quote(partial_status["partial_message"], safe="")
             set_session_cookie(resp, session_id)
             return resp
 
@@ -329,6 +298,7 @@ def register_synth_routes(app, service: Any) -> None:
             )
 
     @app.post("/synthesize_v2")
+    @limiter.limit("10/minute")
     async def synthesize_v2(
         background_tasks: BackgroundTasks,
         request: Request,
@@ -345,7 +315,6 @@ def register_synth_routes(app, service: Any) -> None:
         useSsml: bool = Form(False),
         pitchShift: int = Form(0),
     ):
-        await _enforce_rate_limit(request)
         request_ctx = await prepare_synthesis_request_context(
             request=request,
             voice=voice,
@@ -377,6 +346,13 @@ def register_synth_routes(app, service: Any) -> None:
                 voice_ru=voice_ru,
                 voice_en=voice_en,
             )
+            prepared_segments = service.pipeline._prepare_segments(
+                text, language, voice_ru, voice_en
+            )
+            partial_status = build_partial_synthesis_status(
+                total_segments=len(prepared_segments),
+                successful_segments=len(timed_segments),
+            )
 
             processing_time_ms = service._elapsed_ms(start_time)
             file_size = output_path.stat().st_size
@@ -400,6 +376,8 @@ def register_synth_routes(app, service: Any) -> None:
                 timed_segments=timed_segments,
                 alignment_map=service.pipeline._compute_word_alignment(timed_segments),
                 processing_time_ms=processing_time_ms,
+                partial=partial_status["partial"],
+                partial_message=partial_status["partial_message"],
             )
             resp = JSONResponse(content=response)
             set_session_cookie(resp, session_id)
