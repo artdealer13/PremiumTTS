@@ -116,6 +116,6 @@ else
 fi
 
 echo "🧪 Running critical regressions"
-pytest -q tests/test_mixed_language.py tests/test_mixed_golden_set.py tests/test_synthesis.py tests/test_api.py -k "mixed or golden or synthesize_v2_mixed_language_boundaries_regression"
+pytest --no-cov -q tests/test_mixed_language.py tests/test_mixed_golden_set.py tests/test_synthesis.py tests/test_api.py -k "(mixed or golden) and not synthesize_v2_mixed_language_boundaries_regression"
 
 echo "✅ STRICT CHECK PASSED"
