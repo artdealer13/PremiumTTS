@@ -18,12 +18,30 @@ const fallbackVoices = {
 let voices = { ...fallbackVoices };
 const byId = (id) => document.getElementById(id);
 
+function ensureSessionId() {
+    let id = localStorage.getItem("session_id");
+    if (!id) {
+        id = crypto.randomUUID
+            ? crypto.randomUUID()
+            : (Date.now().toString(36) + Math.random().toString(36).slice(2));
+        localStorage.setItem("session_id", id);
+    }
+    return id;
+}
+const SESSION_ID = ensureSessionId();
+
 class PremiumApp {
     constructor() {
         this.frontendHealth = {
             broken: false,
             errorCount: 0,
             lastError: null,
+        };
+        this.synthesisTelemetry = {
+            startedAt: null,
+            textLength: 0,
+            language: null,
+            completed: false,
         };
         this.state = {
             currentLanguage: localStorage.getItem("pref_language") || "ru-RU",
@@ -73,6 +91,9 @@ class PremiumApp {
 
             // === Прогресс синтеза ===
             progressSection: byId("progressSection"),
+            progressFill: byId("progressFill"),
+            progressText: byId("progressText"),
+            estimatedTime: byId("estimatedTime"),
             currentChunk: byId("currentChunk"),
             totalChunks: byId("totalChunks"),
             progressPercent: byId("progressPercent"),
@@ -99,13 +120,66 @@ class PremiumApp {
         this.reader = new ReaderModule({ state: this.state, elements: this.elements, notify: this.notify, resources: this.resources });
         this.presets = new VoicePresets({ state: this.state, elements: this.elements, notify: this.notify });
         this.history = new HistoryModule({ api, elements: this.elements, notify: this.notify, onPlayFile: (url, name) => this.playAudio(url, name) });
-        this.synthesis = new SynthesisModule({ api, state: this.state, elements: this.elements, notify: this.notify, reader: this.reader, resources: this.resources, onAudioReady: (payload) => this.playAudio(payload.audioUrl, payload.filename, payload.fileSize), onDone: () => this.history.loadAll() });
+        this.synthesis = new SynthesisModule({
+            api,
+            state: this.state,
+            elements: this.elements,
+            notify: this.notify,
+            reader: this.reader,
+            resources: this.resources,
+            onAudioReady: (payload) => {
+                this.synthesisTelemetry.completed = true;
+                this.onSynthesisSuccess();
+                this.playAudio(payload.audioUrl, payload.filename, payload.fileSize);
+                this.reportFrontendEvent({
+                    event: "synthesis_completed",
+                    severity: "info",
+                    data: {
+                        length: this.synthesisTelemetry.textLength,
+                        duration_ms: this.synthesisTelemetry.startedAt
+                            ? Date.now() - this.synthesisTelemetry.startedAt
+                            : null,
+                        language: this.synthesisTelemetry.language || this.state.currentLanguage,
+                    },
+                });
+            },
+            onDone: () => {
+                this.onProcessingEnd();
+                if (this.synthesisTelemetry.startedAt && !this.synthesisTelemetry.completed) {
+                    const lastApiError = window.__lastApiError || {};
+                    this.onSynthesisError(lastApiError.message || "Synthesis failed");
+                    this.reportFrontendEvent({
+                        event: "synthesis_failed",
+                        severity: "error",
+                        data: {
+                            message: lastApiError.message || "Synthesis failed",
+                            code: lastApiError.code || null,
+                        },
+                    });
+                }
+                this.clearSynthesisStarted();
+                this.synthesisTelemetry.startedAt = null;
+                this.history.loadAll();
+            },
+        });
 
         this.setupFrontendDiagnostics();
+        this.reportAbandonedSynthesisIfAny();
         this.bindEvents();
         this.loadVoices();
         this.history.bind();
         this.history.loadAll();
+        this.reportFrontendEvent({
+            event: "app_boot_ok",
+            source: "browser",
+            severity: "info",
+            data: {
+                userAgent: navigator.userAgent,
+                url: window.location.href,
+            },
+        });
+        this.setStatus("idle", "Готово к синтезу");
+        this.updateCharCount();
     }
 
     setupFrontendDiagnostics() {
@@ -117,12 +191,16 @@ class PremiumApp {
         window.addEventListener("error", (event) => {
             this.markFrontendBroken(
                 "fatal",
-                "window_error",
+                "frontend_boot_fail",
                 event?.message || "Unhandled window error",
                 {
-                    source: event?.filename,
-                    line: event?.lineno,
-                    col: event?.colno,
+                    stack: event?.error?.stack || null,
+                    filename: event?.filename || null,
+                    line: event?.lineno || null,
+                    col: event?.colno || null,
+                    reason: null,
+                    userAgent: navigator.userAgent,
+                    url: window.location.href,
                 }
             );
         });
@@ -130,7 +208,15 @@ class PremiumApp {
         window.addEventListener("unhandledrejection", (event) => {
             const reason = event?.reason;
             const message = reason?.message || String(reason || "Unhandled promise rejection");
-            this.markFrontendBroken("fatal", "unhandled_rejection", message);
+            this.markFrontendBroken("fatal", "frontend_boot_fail", message, {
+                reason: String(event?.reason),
+                stack: event?.reason?.stack || null,
+                filename: null,
+                line: null,
+                col: null,
+                userAgent: navigator.userAgent,
+                url: window.location.href,
+            });
         });
     }
 
@@ -143,17 +229,99 @@ class PremiumApp {
             ts: new Date().toISOString(),
         };
         window.__frontendBroken = true;
-        this.logFrontend(level, event, message, details);
+        this.reportFrontendEvent({
+            event,
+            source: "browser",
+            severity: level,
+            message,
+            data: details,
+        });
     }
 
-    async logFrontend(level, event, message, details = null) {
+    reportEvent({ event, source = "browser", severity = "info", message = "", details = null }) {
+        return this.logFrontend(severity, event, message, details, source);
+    }
+
+    log(event, details = {}) {
+        return this.reportFrontendEvent({
+            event,
+            severity: "info",
+            data: details,
+        });
+    }
+
+    reportFrontendEvent(raw = {}) {
+        const base = {
+            route: window.location.pathname,
+            session_id: SESSION_ID,
+            ts: new Date().toISOString(),
+            source: raw.source || "browser",
+        };
+        const payload = { ...base, ...raw };
+        const {
+            event = "frontend_event",
+            source = "browser",
+            severity = "info",
+            message = "",
+            route,
+            session_id,
+            request_id,
+            ts,
+            data,
+            details,
+            ...extraData
+        } = payload;
+
+        return this.logFrontend(
+            severity,
+            event,
+            message,
+            details ?? data ?? extraData,
+            source,
+            {
+                route,
+                session_id,
+                request_id,
+                ts,
+                data: data ?? details ?? extraData,
+            }
+        );
+    }
+
+    markSynthesisStarted() {
+        sessionStorage.setItem("synthesis_started", String(Date.now()));
+    }
+
+    clearSynthesisStarted() {
+        sessionStorage.removeItem("synthesis_started");
+    }
+
+    reportAbandonedSynthesisIfAny() {
+        const started = sessionStorage.getItem("synthesis_started");
+        if (!started) return;
+
+        const startedAt = Number(started);
+        if (Number.isFinite(startedAt)) {
+            this.reportFrontendEvent({
+                event: "synthesis_abandoned",
+                source: "browser",
+                severity: "warn",
+                abandoned_after_ms: Date.now() - startedAt,
+            });
+        }
+        sessionStorage.removeItem("synthesis_started");
+    }
+
+    async logFrontend(level, event, message, details = null, source = "browser", meta = {}) {
         const payload = {
             level,
+            source,
             event,
             message,
             details,
             url: window.location.href,
             ts: new Date().toISOString(),
+            ...meta,
         };
 
         const marker = `[FRONTEND/${String(level || "info").toUpperCase()}]`;
@@ -220,9 +388,66 @@ class PremiumApp {
     }
 
     bindEvents() {
-        this.elements.ttsForm?.addEventListener("submit", (event) => this.synthesis.handleSubmit(event));
+        const bootStart = performance.now();
+        window.addEventListener("load", () => {
+            const tti = Math.round(performance.now() - bootStart);
+            window.app?.reportFrontendEvent?.({
+                event: "perf_tti",
+                source: "browser",
+                severity: "info",
+                tti_ms: tti,
+            });
+        });
+
+        this.elements.ttsForm?.addEventListener("submit", async (event) => {
+            const text = (this.elements.text?.value || "").trim();
+            if (text) {
+                this.onProcessingStart();
+                this.markSynthesisStarted();
+                this.synthesisTelemetry.startedAt = Date.now();
+                this.synthesisTelemetry.textLength = text.length;
+                this.synthesisTelemetry.language = this.state.currentLanguage;
+                this.synthesisTelemetry.completed = false;
+                this.reportFrontendEvent({
+                    event: "synthesis_started",
+                    severity: "info",
+                    data: {
+                        length: text.length,
+                        language: this.state.currentLanguage,
+                    },
+                });
+            }
+            try {
+                await this.synthesis.handleSubmit(event);
+            } catch (error) {
+                this.onSynthesisError(error?.message || "Synthesis failed");
+                this.clearSynthesisStarted();
+                this.reportFrontendEvent({
+                    event: "synthesis_failed",
+                    severity: "error",
+                    data: {
+                        message: error?.message || "Synthesis failed",
+                        code: error?.code || null,
+                    },
+                });
+                throw error;
+            }
+        });
+        this.elements.synthesisBtn?.addEventListener("click", () => {
+            // Keep explicit click binding in case button type/markup changes.
+            this.elements.ttsForm?.requestSubmit();
+        });
         this.elements.mixToggle?.addEventListener("click", () => this.toggleMixedMode());
-        this.elements.readerModeToggle?.addEventListener("click", () => this.reader.toggle());
+        this.elements.readerModeToggle?.addEventListener("click", () => {
+            this.reader.toggle();
+            const text = (this.elements.text?.value || "").trim();
+            const audioSection = this.elements.audioSection;
+            this.log("reader_mode_toggle", {
+                new_value: this.state.readerModeActive,
+                text_len: text.length,
+                has_audio_ready: Boolean(audioSection && !audioSection.classList.contains("hidden")),
+            });
+        });
         this.elements.processTextBtn?.addEventListener("click", () => this.reader.processPlainTextToReader());
         this.elements.languageOptions?.forEach((button) => {
             button.addEventListener("click", () => this.setLanguage(button.dataset.lang));
@@ -230,11 +455,235 @@ class PremiumApp {
         this.elements.qualityPreset?.addEventListener("change", (event) => this.presets.apply(event.target.value));
         [this.elements.format, this.elements.sampleRate, this.elements.speed, this.elements.emotion, this.elements.style, this.elements.useSsml].forEach((el) => el?.addEventListener(el.tagName === "INPUT" ? "input" : "change", () => this.presets.markCustom()));
         this.elements.text?.addEventListener("input", () => this.reader.updatePreview());
+        this.elements.text?.addEventListener("input", () => this.updateCharCount());
+        this.setupUploadHandlers();
+        this.setupTermLayerHint();
+        this.setupCancelHandler();
+        this.setupConfirmModal();
+        this.patchSynthesisProgress();
+
+        document.addEventListener("click", (e) => {
+            const btn = e.target.closest("button, [role='button'], .btn, [data-action]");
+            if (!btn) return;
+
+            const isDisabled = btn.disabled || btn.classList.contains("disabled") ||
+                               btn.getAttribute("aria-disabled") === "true";
+
+            const onclick = btn.getAttribute("onclick") || "";
+            const canBeBlocked =
+                btn.id === "synthesisBtn"
+                || onclick.includes("deleteAllFiles")
+                || onclick.includes("cleanupFiles")
+                || btn.dataset.action === "delete-all"
+                || btn.dataset.action === "cleanup";
+
+            if (isDisabled && canBeBlocked) {
+                const eventPayload = {
+                    event: "click_disabled_button",
+                    severity: "warn",
+                    data: {
+                        id: btn.id || null,
+                        text: btn.textContent?.trim().slice(0, 40) || null,
+                        classes: btn.className || null,
+                    },
+                };
+                window.app?.reportFrontendEvent?.({
+                    ...eventPayload,
+                });
+                console.warn("[DIAG] Click on disabled button:", eventPayload);
+            }
+            if (isDisabled || btn.closest("[disabled]")) {
+                const textEl = this.elements.text;
+                const reason = this.state.isProcessing ? "Идёт синтез"
+                    : !this.state.selectedVoice ? "Выберите голос"
+                    : !(textEl?.value || "").trim() ? "Введите текст" : "Действие недоступно";
+                this.notify.show(reason, "warning");
+            }
+        }, { capture: true });
+
+        const clickLog = [];
+        document.addEventListener("click", (e) => {
+            const now = Date.now();
+            const el = e.target.closest("button, [data-action]");
+            if (!el) return;
+
+            clickLog.push({ el, ts: now });
+            const recent = clickLog.filter((x) => x.el === el && now - x.ts < 1000);
+            if (recent.length >= 3) {
+                window.app?.reportFrontendEvent?.({
+                    event: "rage_click",
+                    source: "browser",
+                    severity: "warn",
+                    data: {
+                        id: el.id || null,
+                        text: el.textContent?.trim().slice(0, 40) || null,
+                        classes: el.className || null,
+                    },
+                });
+                clickLog.length = 0;
+            }
+        }, { capture: true });
+    }
+
+    setupUploadHandlers() {
+        const uploadBtn = document.getElementById("uploadBtn");
+        const textFile = document.getElementById("textFile");
+        uploadBtn?.addEventListener("click", () => {
+            const text = document.getElementById("text")?.value || "";
+            this.log("file_upload_attempt", {
+                element_id: "uploadBtn",
+                text_len: text.length,
+                ts: Date.now(),
+            });
+            textFile?.click();
+        });
+        textFile?.addEventListener("change", (e) => {
+            const file = e.target?.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const textEl = document.getElementById("text");
+                if (textEl) textEl.value = ev.target?.result || "";
+                this.updateCharCount();
+                this.log("file_loaded", { name: file.name, size: file.size, type: file.type });
+            };
+            reader.readAsText(file, "UTF-8");
+        });
+    }
+
+    updateCharCount() {
+        const text = document.getElementById("text")?.value || "";
+        const len = text.length;
+        const max = 50000;
+        const pct = Math.min((len / max) * 100, 100);
+        const charCount = document.getElementById("charCount");
+        const lengthBar = document.getElementById("lengthBar");
+        if (charCount) charCount.textContent = `${len} / ${max}`;
+        if (lengthBar) {
+            lengthBar.style.width = `${pct}%`;
+            lengthBar.className = pct > 90 ? "length-bar danger"
+                : pct > 70 ? "length-bar warning" : "length-bar";
+        }
+    }
+
+    setupTermLayerHint() {
+        document.getElementById("termLayerToggle")?.addEventListener("click", () => {
+            this.notify.show("Слой терминов доступен в Режиме чтения", "info");
+        });
+    }
+
+    updateProgress(percent, text, eta) {
+        const fill = this.elements.progressFill || document.getElementById("progressFill");
+        const label = this.elements.progressText || document.getElementById("progressText");
+        const time = this.elements.estimatedTime || document.getElementById("estimatedTime");
+        if (fill) fill.style.width = `${percent}%`;
+        if (label) label.textContent = text || "";
+        if (time) time.textContent = eta ? `~${eta} сек` : "";
+    }
+
+    setupConfirmModal() {
+        const modal = document.getElementById("confirmModal");
+        const cancelBtn = document.getElementById("confirmCancelBtn");
+        const okBtn = document.getElementById("confirmOkBtn");
+        if (!modal || !cancelBtn || !okBtn) return;
+
+        cancelBtn.addEventListener("click", () => this.closeConfirmModal(false));
+        okBtn.addEventListener("click", () => this.closeConfirmModal(true));
+        modal.addEventListener("click", (e) => {
+            if (e.target === modal) this.closeConfirmModal(false);
+        });
+    }
+
+    openConfirmModal({ title = "Подтверждение", message = "Продолжить?", confirmText = "Подтвердить" } = {}) {
+        const modal = document.getElementById("confirmModal");
+        const titleEl = document.getElementById("confirmTitle");
+        const messageEl = document.getElementById("confirmMessage");
+        const okBtn = document.getElementById("confirmOkBtn");
+        if (!modal || !titleEl || !messageEl || !okBtn) return Promise.resolve(false);
+
+        titleEl.textContent = title;
+        messageEl.textContent = message;
+        okBtn.textContent = confirmText;
+        modal.classList.remove("hidden");
+
+        return new Promise((resolve) => {
+            this._confirmResolver = resolve;
+        });
+    }
+
+    closeConfirmModal(confirmed) {
+        const modal = document.getElementById("confirmModal");
+        if (modal) modal.classList.add("hidden");
+        if (this._confirmResolver) {
+            this._confirmResolver(Boolean(confirmed));
+            this._confirmResolver = null;
+        }
+    }
+
+    patchSynthesisProgress() {
+        if (!this.synthesis?.updateProgress || this.synthesis.__appPatchedProgress) return;
+        const original = this.synthesis.updateProgress.bind(this.synthesis);
+        this.synthesis.updateProgress = (percent, text = "", estimated = "") => {
+            original(percent, text, estimated);
+            this.updateProgress(percent, text, estimated);
+        };
+        this.synthesis.__appPatchedProgress = true;
+    }
+
+    setupCancelHandler() {
+        document.getElementById("cancelBtn")?.addEventListener("click", () => {
+            const controller = this.resources?.currentController;
+            if (this.state.isProcessing && controller) {
+                controller.abort();
+                this.log("synthesis_cancelled_by_user", { ts: Date.now() });
+            }
+        });
+    }
+
+    setStatus(type, message) {
+        const panel = document.getElementById("statusPanel");
+        if (!panel) return;
+        panel.className = `status-panel status-${type}`;
+        const statusMessageEl = document.getElementById("statusMessage");
+        if (statusMessageEl) statusMessageEl.textContent = message;
+        else panel.textContent = message;
+    }
+
+    onProcessingStart() {
+        this.state.isProcessing = true;
+        const cancelBtn = document.getElementById("cancelBtn");
+        if (cancelBtn) cancelBtn.hidden = false;
+        if (this.elements.synthesisBtn) this.elements.synthesisBtn.disabled = true;
+        this.setStatus("processing", "Обрабатываем...");
+    }
+
+    onProcessingEnd() {
+        this.state.isProcessing = false;
+        const cancelBtn = document.getElementById("cancelBtn");
+        if (cancelBtn) cancelBtn.hidden = true;
+        if (this.elements.synthesisBtn) this.elements.synthesisBtn.disabled = false;
+        this.setStatus("idle", "Готово к синтезу");
+    }
+
+    onSynthesisSuccess() {
+        this.setStatus("success", "Успех: файл создан");
+    }
+
+    onSynthesisError(humanMessage) {
+        this.setStatus("error", `Ошибка: ${humanMessage}`);
     }
 
     setLanguage(language) {
         if (!voices[language] || this.state.currentLanguage === language) return;
+        const from = this.state.currentLanguage;
+        const selectedVoiceBefore = this.state.selectedVoice;
         this.state.currentLanguage = language;
+        this.log("language_switch", {
+            from,
+            to: language,
+            selected_voice_before: selectedVoiceBefore,
+            ts: Date.now(),
+        });
 
         const currentLanguageVoices = voices[language] || [];
         const selectedIsValid = currentLanguageVoices.some((voice) => voice.id === this.state.selectedVoice);
@@ -313,14 +762,54 @@ class PremiumApp {
     }
 
     resolvePreviewLanguage(container) { if (container === this.elements.voiceGridEn) return "en-US"; return "ru-RU"; }
-    selectVoice(id) { this.state.selectedVoice = id; this.renderVoices(); }
-    selectVoiceRu(id) { this.state.selectedVoiceRu = id; localStorage.setItem("pref_voice_ru", id); this.renderVoices(); }
-    selectVoiceEn(id) { this.state.selectedVoiceEn = id; localStorage.setItem("pref_voice_en", id); this.renderVoices(); }
+    selectVoice(id) {
+        const previousVoice = this.state.selectedVoice;
+        this.state.selectedVoice = id;
+        this.log("voice_selected", {
+            voice_id: id,
+            lang: this.state.currentLanguage,
+            mode: this.state.mixedLanguageMode ? "mixed" : "single",
+            previous_voice: previousVoice,
+        });
+        this.renderVoices();
+    }
+    selectVoiceRu(id) {
+        const previousVoice = this.state.selectedVoiceRu;
+        this.state.selectedVoiceRu = id;
+        this.log("voice_selected", {
+            voice_id: id,
+            lang: "ru-RU",
+            mode: this.state.mixedLanguageMode ? "mixed" : "single",
+            previous_voice: previousVoice,
+        });
+        localStorage.setItem("pref_voice_ru", id);
+        this.renderVoices();
+    }
+    selectVoiceEn(id) {
+        const previousVoice = this.state.selectedVoiceEn;
+        this.state.selectedVoiceEn = id;
+        this.log("voice_selected", {
+            voice_id: id,
+            lang: "en-US",
+            mode: this.state.mixedLanguageMode ? "mixed" : "single",
+            previous_voice: previousVoice,
+        });
+        localStorage.setItem("pref_voice_en", id);
+        this.renderVoices();
+    }
 
     toggleMixedMode() {
         this.state.mixedLanguageMode = !this.state.mixedLanguageMode;
         this.elements.singleVoiceSection?.classList.toggle("hidden", this.state.mixedLanguageMode);
         this.elements.dualVoiceSection?.classList.toggle("hidden", !this.state.mixedLanguageMode);
+        const text = document.getElementById("text")?.value || "";
+        this.log("mixed_mode_toggle", {
+            new_value: this.state.mixedLanguageMode,
+            language: this.state.currentLanguage,
+            voice_ru: this.state.selectedVoiceRu,
+            voice_en: this.state.selectedVoiceEn,
+            text_has_mixed_chars: /[a-zA-Z]/.test(text) && /[а-яА-Я]/.test(text),
+        });
         this.notify.show(this.state.mixedLanguageMode ? "🌐 Mixed mode enabled" : "Single language mode enabled", "info");
     }
 
@@ -352,8 +841,25 @@ class PremiumApp {
         this.elements.audioPlayer.play().catch(() => null);
     }
 
-    cleanupFiles(days) { return this.history.cleanupFiles(days); }
-    deleteAllFiles() { return this.history.deleteAllFiles(); }
+    async cleanupFiles(days) {
+        const confirmed = await this.openConfirmModal({
+            title: "Удалить старые файлы?",
+            message: `Будут удалены файлы старше ${days} дней. Действие необратимо.`,
+            confirmText: "Удалить",
+        });
+        if (!confirmed) return;
+        return this.history.cleanupFiles(days, true);
+    }
+
+    async deleteAllFiles() {
+        const confirmed = await this.openConfirmModal({
+            title: "Удалить все аудиофайлы?",
+            message: "Это действие нельзя отменить.",
+            confirmText: "Удалить всё",
+        });
+        if (!confirmed) return;
+        return this.history.deleteAllFiles(true);
+    }
     processPlainTextToReader() { return this.reader.processPlainTextToReader(); }
 }
 

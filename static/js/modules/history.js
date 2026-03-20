@@ -141,8 +141,11 @@ export class HistoryModule {
         }
     }
 
-    async cleanupFiles(days = 7) {
-        if (!window.confirm(`Удалить файлы старше ${days} дней?`)) return;
+    async cleanupFiles(days = 7, confirmed = false) {
+        if (!confirmed) {
+            this.notify?.show("Требуется подтверждение удаления", "warning");
+            return;
+        }
 
         try {
             const result = await this.api.cleanupFiles(days);
@@ -153,8 +156,11 @@ export class HistoryModule {
         }
     }
 
-    async deleteAllFiles() {
-        if (!window.confirm("Удалить все аудиофайлы? Это действие нельзя отменить.")) return;
+    async deleteAllFiles(confirmed = false) {
+        if (!confirmed) {
+            this.notify?.show("Требуется подтверждение удаления", "warning");
+            return;
+        }
 
         try {
             const result = await this.api.deleteAllFiles();

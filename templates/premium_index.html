@@ -15,82 +15,57 @@
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
-    <!-- Theme Toggle Button -->
-    <div class="theme-toggle">
-        <button class="theme-toggle-btn" onclick="toggleTheme()" aria-label="Переключить тему" title="Переключить тему">
-            <i class="fas fa-sun"></i>
-            <i class="fas fa-moon"></i>
-        </button>
-    </div>
-
     <div class="bg-animation"></div>
     <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
-    
+
     <header class="header">
         <div class="container">
-            <div class="logo tracking-tight drop-shadow-sm">
-                <i class="fas fa-microphone-alt"></i>
-                MAgNOlia TTS
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+                <div class="flex items-center gap-3">
+                    <div class="logo tracking-tight drop-shadow-sm m-0">
+                        <i class="fas fa-microphone-alt"></i>
+                        MAgNOlia TTS
+                    </div>
+                    <p class="subtitle text-slate-300 m-0">AI Voice Synthesis • RU/EN • Powered by Maksim Novihin</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button class="help-button static" onclick="showShortcutsModal()" aria-label="Показать горячие клавиши" title="Горячие клавиши (?)">?</button>
+                    <button class="theme-toggle-btn" onclick="toggleTheme()" aria-label="Переключить тему" title="Переключить тему">
+                        <i class="fas fa-sun"></i>
+                        <i class="fas fa-moon"></i>
+                    </button>
+                </div>
             </div>
-            <p class="subtitle text-slate-300">Professional AI Voice Synthesis • Russian & English • Powered by Maksim Novihin</p>
+            <div id="systemStatus" class="mt-3 rounded-lg border border-emerald-400/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                Сервер: онлайн
+            </div>
         </div>
     </header>
 
-    <div class="container">
+    <main class="container">
         <form id="ttsForm" class="main-card rounded-3xl shadow-premium ring-1 ring-white/10">
-            <!-- Language Selection -->
-            <div class="form-section">
-                <div class="section-title">
-                    <i class="fas fa-globe"></i>
-                    Выбор языка
-                </div>
-                <div class="flex gap-4 items-center">
-                    <div class="language-toggle flex-1" role="group" aria-label="Выбор языка">
-                        <button type="button" class="language-option active" data-lang="ru-RU" aria-label="Выбрать русский язык" aria-pressed="true">
-                            🇷🇺 Русский
-                        </button>
-                        <button type="button" class="language-option" data-lang="en-US" aria-label="Выбрать английский язык" aria-pressed="false">
-                            🇺🇸 English
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Mixed Language Feature -->
-            <div class="language-mix">
-                <div class="mix-toggle">
-                    <div class="toggle-switch" id="mixToggle">
-                        <div class="toggle-knob"></div>
-                    </div>
-                    <label for="mixToggle" class="cursor-pointer">
-                        <strong>Смешанный режим</strong> — автоматическое определение языка в тексте
-                    </label>
-                </div>
-                <p class="text-sm text-slate-300 m-0">
-                    Включите для текстов, содержащих русский и английский языки одновременно.
-                    <br>
-                    <strong class="text-sky-400">✨ Улучшено:</strong> Автоматическое определение языка по словам и фразам для точной озвучки каждого сегмента
-                </p>
-            </div>
-
-            <!-- Text Input -->
-            <div class="form-section">
+            <!-- Block A: Text Input -->
+            <section class="form-section">
                 <div class="section-title">
                     <i class="fas fa-edit"></i>
-                    Текст для синтеза
+                    Ввод текста
+                </div>
+                <div class="mb-3 flex items-center justify-between gap-3 flex-wrap">
+                    <div class="text-xs text-slate-400">Вставьте текст или загрузите файл</div>
                     <div class="file-upload-section">
                         <input type="file" id="textFile" accept=".txt,.md,.docx" class="hidden" aria-label="Загрузить текстовый файл">
                         <button type="button" id="uploadBtn" class="upload-btn" aria-label="Загрузить текстовый файл" aria-controls="text">
                             <i class="fas fa-upload"></i>
                             Загрузить файл
                         </button>
+                        <span id="fileUploadStatus" class="text-xs text-slate-400" aria-live="polite"></span>
                     </div>
                 </div>
                 <div class="text-container">
-                    <textarea 
-                        id="text" 
-                        name="text" 
-                        class="text-area" 
+                    <textarea
+                        id="text"
+                        name="text"
+                        class="text-area"
                         placeholder="Введите текст для синтеза речи... Можно смешивать русский и английский. Для больших материалов загрузите файл .txt/.md/.docx."
                         aria-label="Поле ввода текста для синтеза"
                         aria-describedby="charCount"
@@ -105,23 +80,76 @@
                         </div>
                     </div>
                 </div>
-                
-                <!-- Term Layer -->
-                <div class="term-layer-bar">
-                    <button type="button" id="termLayerToggle" class="term-layer-btn" title="Подсветить английские слова в тексте">
-                        <i class="fas fa-highlighter"></i>
-                        Слой терминов
-                    </button>
-                    <span class="term-layer-hint">EN-слова в тексте</span>
-                </div>
-                <div id="termLayerPreview" class="term-layer-preview hidden"></div>
+            </section>
 
-                <!-- Progress Section for Large Texts -->
-                <div id="progressSection" class="progress-section hidden">
-                    <div class="progress-title">
-                        <i class="fas fa-cogs"></i>
-                        Обработка большого текста
+            <!-- Block B: Language and Voice -->
+            <section class="form-section">
+                <div class="section-title">
+                    <i class="fas fa-globe"></i>
+                    Язык и голос
+                </div>
+                <div class="language-toggle" role="group" aria-label="Выбор языка">
+                    <button type="button" class="language-option active" data-lang="ru-RU" aria-label="Выбрать русский язык" aria-pressed="true">🇷🇺 Русский</button>
+                    <button type="button" class="language-option" data-lang="en-US" aria-label="Выбрать английский язык" aria-pressed="false">🇺🇸 English</button>
+                </div>
+                <div class="language-mix mt-4">
+                    <div class="mix-toggle">
+                        <div class="toggle-switch" id="mixToggle">
+                            <div class="toggle-knob"></div>
+                        </div>
+                        <label for="mixToggle" class="cursor-pointer">
+                            <strong>Смешанный RU/EN режим</strong> — автоматический выбор языка по тексту
+                        </label>
                     </div>
+                </div>
+
+                <div class="form-section p-0 border-0" id="singleVoiceSection">
+                    <div class="section-title">
+                        <i class="fas fa-microphone-alt"></i>
+                        Выбор голоса
+                    </div>
+                    <div class="voice-grid" id="voiceGrid"></div>
+                </div>
+
+                <div class="form-section hidden p-0 border-0" id="dualVoiceSection">
+                    <div class="section-subtitle mb-2 text-sm text-violet-300">Голос для русского</div>
+                    <div class="voice-grid mb-6 !grid-cols-1 sm:!grid-cols-2 lg:!grid-cols-3" id="voiceGridRu"></div>
+                    <div class="section-subtitle mb-2 text-sm text-sky-300">Голос для английского</div>
+                    <div id="enVoiceNotice" class="hidden mb-2 rounded-lg border border-sky-400/20 bg-sky-500/10 px-3 py-2 text-xs text-sky-300/80">
+                        ℹ️ Yandex SpeechKit предоставляет один EN-голос (<strong>John</strong>). Для женского EN-голоса используйте смешанный режим.
+                    </div>
+                    <div class="voice-grid !grid-cols-1 sm:!grid-cols-2 lg:!grid-cols-3" id="voiceGridEn"></div>
+                </div>
+            </section>
+
+            <!-- Block C: Main Action -->
+            <section class="form-section">
+                <div class="section-title">
+                    <i class="fas fa-bolt"></i>
+                    Запуск синтеза
+                </div>
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <button type="submit" id="synthesisBtn"
+                        class="synthesis-btn inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 font-semibold shadow-lg shadow-indigo-500/50 hover:shadow-indigo-500/70 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
+                        aria-label="Запустить синтез речи"
+                        aria-describedby="statusMessage">
+                        <i class="fas fa-play" aria-hidden="true"></i>
+                        Синтезировать речь
+                    </button>
+                    <button type="button" id="cancelBtn" class="hidden action-btn bg-slate-700 hover:bg-slate-600 px-4 py-3">
+                        <i class="fas fa-stop"></i> Отменить
+                    </button>
+                </div>
+
+                <div id="statusPanel" class="mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-3 text-sm">
+                    <div class="status-idle text-slate-300">Готово к синтезу</div>
+                    <div class="status-processing hidden text-amber-300">Обрабатываем...</div>
+                    <div class="status-success hidden text-emerald-300">Успех: файл создан</div>
+                    <div class="status-error hidden text-rose-300">Ошибка: <span id="statusErrorText">—</span></div>
+                    <div id="statusMessage" class="status-message mt-2"></div>
+                </div>
+
+                <div id="progressSection" class="progress-section hidden mt-4">
                     <div class="progress-container">
                         <div class="progress-bar">
                             <div class="progress-fill" id="progressFill"></div>
@@ -136,90 +164,30 @@
                         </div>
                     </div>
                 </div>
-            </div>
+            </section>
 
-            <!-- Voice Selection -->
-            <div class="form-section" id="singleVoiceSection">
-                <div class="section-title">
-                    <i class="fas fa-microphone-alt"></i>
-                    Выбор голоса
-                    <span id="activeLangBadge"
-                          class="ml-auto text-xs font-normal px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">
-                        🇷🇺 Русский
-                    </span>
-                </div>
-                <div class="voice-grid" id="voiceGrid">
-                    <!-- Voices populated by JavaScript -->
-                </div>
-            </div>
-
-            <!-- Mixed language: two voices for native accents -->
-            <div class="form-section hidden" id="dualVoiceSection">
-                <div class="section-title">
-                    <i class="fas fa-globe-americas"></i>
-                    Смешанный режим — два голоса (естественные акценты)
-                </div>
-                <div class="mb-6 p-4 rounded-lg text-sm border-2 border-indigo-300/40 bg-gradient-to-r from-indigo-300/20 to-sky-300/20">
-                    <strong>🇷🇺🇺🇸 Профессиональный режим:</strong> выберите отдельно голос для русского и английского.
-                    Русские фрагменты озвучиваются русским голосом, английские — английским. Итог: естественные акценты без компромиссов.
-                </div>
-                <div class="section-subtitle mb-2 text-sm text-violet-300">Голос для русского</div>
-                <div class="voice-grid mb-6 !grid-cols-1 sm:!grid-cols-2 lg:!grid-cols-3" id="voiceGridRu">
-                    <!-- RU voices -->
-                </div>
-                <div class="section-subtitle mb-2 text-sm text-sky-300">Голос для английского</div>
-                <div id="enVoiceNotice" class="hidden mb-2 rounded-lg border border-sky-400/20 bg-sky-500/10 px-3 py-2 text-xs text-sky-300/80">
-                  ℹ️ Yandex SpeechKit предоставляет один EN-голос (<strong>John</strong>).
-                  Для женского EN-голоса используйте смешанный режим.
-                </div>
-                <div class="voice-grid !grid-cols-1 sm:!grid-cols-2 lg:!grid-cols-3" id="voiceGridEn">
-                    <!-- EN voices -->
-                </div>
-            </div>
-
-            <!-- Settings -->
-            <div class="form-section">
-                <div class="section-title">
-                    <i class="fas fa-cogs"></i>
-                    Настройки аудио
-                </div>
-                
-                <!-- Advanced Settings Accordion -->
+            <!-- Block F: Advanced Settings -->
+            <section class="form-section">
                 <div class="accordion-header" onclick="toggleAdvancedSettings()">
                     <div class="accordion-title">
                         <i class="fas fa-sliders-h"></i>
                         <span>Расширенные настройки</span>
-                        <span class="tooltip" data-tip="Формат, частота дискретизации, скорость, эмоция">ℹ️</span>
                     </div>
-                    <i class="fas fa-chevron-down accordion-icon" id="advancedIcon"></i>
+                    <div class="ml-auto flex items-center gap-2">
+                        <select id="qualityPreset" class="setting-select !w-auto">
+                            <option value="custom">Custom</option>
+                            <option value="quality">Quality</option>
+                            <option value="expressive">Expressive</option>
+                            <option value="fast">Fast</option>
+                        </select>
+                        <span class="text-xs text-slate-400">Формат: mp3 · 22050 Hz · Скорость: 1.0</span>
+                        <i class="fas fa-chevron-down accordion-icon" id="advancedIcon"></i>
+                    </div>
                 </div>
-                
                 <div class="accordion-content" id="advancedContent">
                     <div class="settings-row">
                         <div class="setting-group">
-                            <label class="setting-label">
-                                Пресет качества
-                                <span class="tooltip" data-tip="Быстрый подбор speed/emotion/style/SSML под сценарий">ℹ️</span>
-                            </label>
-                            <select id="qualityPreset" class="setting-select">
-                                <option value="custom">Custom (ручная настройка)</option>
-                                <option value="lecture">Lecture (чётко и нейтрально)</option>
-                                <option value="story">Story (живо и мягко)</option>
-                                <option value="podcast">Podcast (динамично и современно)</option>
-                                <option value="whisper">Whisper mode (тихо и близко)</option>
-                            </select>
-                            <div class="mt-1 text-[0.7rem] text-slate-400">
-                                Меняет скорость, эмоцию, style и SSML режим. Вы можете донастроить вручную.
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="settings-row">
-                        <div class="setting-group">
-                            <label class="setting-label">
-                                Формат
-                                <span class="tooltip" data-tip="MP3 = лучшая совместимость, OGG = минимальный размер, LPCM = максимальное качество">ℹ️</span>
-                            </label>
+                            <label class="setting-label">Формат</label>
                             <select id="format" name="format" class="setting-select">
                                 <option value="mp3">MP3 (Рекомендуется)</option>
                                 <option value="oggopus">OGG Opus (Высокое сжатие)</option>
@@ -227,10 +195,7 @@
                             </select>
                         </div>
                         <div class="setting-group">
-                            <label class="setting-label">
-                                Частота дискретизации
-                                <span class="tooltip" data-tip="Выше = лучше качество, больше размер файла">ℹ️</span>
-                            </label>
+                            <label class="setting-label">Частота дискретизации</label>
                             <select id="sampleRate" name="sampleRate" class="setting-select">
                                 <option value="48000">48 kHz (Высокое качество)</option>
                                 <option value="16000">16 kHz (Стандарт)</option>
@@ -238,42 +203,21 @@
                             </select>
                         </div>
                     </div>
-                    
-                    <!-- Advanced Voice Settings -->
                     <div class="settings-row mt-4">
                         <div class="setting-group">
-                            <label class="setting-label">
-                                Скорость речи
-                                <span class="ml-2 text-xs text-slate-400">(<span id="speedValue">1.0</span>x)</span>
-                                <span class="tooltip" data-tip="0.7x = обучение, 1.0x = обычная, 1.5x = быстрый темп">ℹ️</span>
-                            </label>
-                            <input type="range" id="speed" name="speed" min="0.1" max="3.0" step="0.1" value="1.0" class="setting-slider" 
-                                   oninput="document.getElementById('speedValue').textContent = this.value">
-                            <div class="mt-1 flex justify-between text-[0.7rem] text-slate-400">
-                                <span>Медленно</span>
-                                <span>Нормально</span>
-                                <span>Быстро</span>
-                            </div>
+                            <label class="setting-label">Скорость речи <span class="ml-2 text-xs text-slate-400">(<span id="speedValue">1.0</span>x)</span></label>
+                            <input type="range" id="speed" name="speed" min="0.1" max="3.0" step="0.1" value="1.0" class="setting-slider" oninput="document.getElementById('speedValue').textContent = this.value">
                         </div>
                         <div class="setting-group">
-                            <label class="setting-label">
-                                Эмоция
-                                <span class="tooltip" data-tip="Neutral = нейтрально, Good = дружелюбно, Evil = строго">ℹ️</span>
-                            </label>
+                            <label class="setting-label">Эмоция</label>
                             <select id="emotion" name="emotion" class="setting-select">
                                 <option value="neutral">Neutral (по умолчанию)</option>
                                 <option value="good">Good (дружелюбно)</option>
                                 <option value="evil">Evil (строго)</option>
                             </select>
-                            <div class="mt-1 text-[0.7rem] text-slate-400">
-                                Голосовая окраска (для поддерживаемых голосов)
-                            </div>
                         </div>
                         <div class="setting-group">
-                            <label class="setting-label">
-                                Роль (Style)
-                                <span class="tooltip" data-tip="Дополнительный стиль для v3-голосов: friendly, strict, whisper и др.">ℹ️</span>
-                            </label>
+                            <label class="setting-label">Роль (Style)</label>
                             <select id="style" name="style" class="setting-select">
                                 <option value="default">Default (авто)</option>
                                 <option value="friendly">Friendly</option>
@@ -282,92 +226,44 @@
                                 <option value="modern">Modern</option>
                                 <option value="classic">Classic</option>
                             </select>
-                            <div class="mt-1 text-[0.7rem] text-slate-400">
-                                Если голос не поддерживает роль, система откатится на default
-                            </div>
                         </div>
                     </div>
-
                     <div class="settings-row mt-3">
                         <div class="setting-group">
-                            <label class="setting-label flex items-center gap-2">
-                                <input type="checkbox" id="useSsml" name="useSsml" class="h-4 w-4 rounded border-slate-500 bg-slate-800">
+                            <label class="setting-label flex items-center gap-3">
                                 <span>SSML режим</span>
-                                <span class="tooltip" data-tip="Если включено, текст отправляется как SSML-разметка SpeechKit">ℹ️</span>
+                                <div class="toggle-switch">
+                                    <input type="checkbox" id="useSsml" name="useSsml" class="sr-only">
+                                    <div class="toggle-knob"></div>
+                                </div>
                             </label>
-                            <div class="mt-1 text-[0.7rem] text-slate-400">
-                                Включайте только если вводите корректный SSML
-                            </div>
                         </div>
-                        <div class="setting-group hidden">
-                            <!-- File name is now auto-generated -->
-                            <input type="hidden" id="fileName" name="fileName" value="">
+                    </div>
+                    <div class="settings-row mt-3">
+                        <div class="setting-group">
+                            <label class="setting-label">Вариант результата</label>
+                            <div class="output-type-grid grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <label class="output-option block cursor-pointer">
+                                    <input type="radio" name="outputType" value="combined" checked class="hidden">
+                                    <div class="option-card relative rounded-xl border-2 border-slate-700 bg-slate-800/60 p-4 text-center transition-all duration-300">
+                                        <div class="option-title font-semibold">Единый файл</div>
+                                    </div>
+                                </label>
+                                <label class="output-option block cursor-pointer">
+                                    <input type="radio" name="outputType" value="separate" class="hidden">
+                                    <div class="option-card relative rounded-xl border-2 border-slate-700 bg-slate-800/60 p-4 text-center transition-all duration-300">
+                                        <div class="option-title font-semibold">Отдельные части</div>
+                                    </div>
+                                </label>
+                            </div>
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <!-- Output Type Selection -->
-            <div class="form-section">
-                <div class="section-title">
-                    <i class="fas fa-file-audio"></i>
-                    Вариант результата
-                </div>
-                <div class="output-type-grid grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <label class="output-option block cursor-pointer">
-                        <input type="radio" name="outputType" value="combined" checked class="hidden">
-                        <div class="option-card relative rounded-xl border-2 border-slate-700 bg-slate-800/60 p-6 text-center transition-all duration-300">
-                            <div class="option-icon mb-2 text-3xl">
-                                <i class="fas fa-file-audio text-sky-400"></i>
-                            </div>
-                            <div class="option-title mb-2 font-semibold">Единый файл</div>
-                            <div class="option-desc text-sm text-slate-400">Один итоговый аудиофайл (рекомендуется)</div>
-                        </div>
-                    </label>
-                    
-                    <label class="output-option block cursor-pointer">
-                        <input type="radio" name="outputType" value="separate" class="hidden">
-                        <div class="option-card relative rounded-xl border-2 border-slate-700 bg-slate-800/60 p-6 text-center transition-all duration-300">
-                            <div class="option-icon mb-2 text-3xl">
-                                <i class="fas fa-copy text-violet-400"></i>
-                            </div>
-                            <div class="option-title mb-2 font-semibold">Отдельные части</div>
-                            <div class="option-desc text-sm text-slate-400">Каждый фрагмент отдельно + общий файл</div>
-                        </div>
-                    </label>
-                </div>
-                <div class="mt-4 p-4 rounded-lg text-sm bg-indigo-500/10 border border-indigo-400/20">
-                    <strong>💡 Подсказка:</strong> «Единый файл» удобен для прослушивания, а «Отдельные части» — для монтажа и работы с фрагментами.
-                </div>
-            </div>
-
-            <!-- Status Messages -->
-            <div id="statusMessage" class="status-message"></div>
-
-            <!-- Synthesis Button -->
-            <div class="synthesis-section flex gap-3 items-center flex-wrap justify-center">
-                <button type="submit" id="synthesisBtn" 
-                        class="synthesis-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 font-semibold shadow-lg shadow-indigo-500/50 hover:shadow-indigo-500/70 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200" 
-                        aria-label="Запустить синтез речи" 
-                        aria-describedby="statusMessage">
-                    <i class="fas fa-play" aria-hidden="true"></i>
-                    Синтезировать речь
-                </button>
-                <button type="button" id="processTextBtn" onclick="window.app?.processPlainTextToReader?.()"
-                        class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-sky-400/40 bg-sky-500/15 text-sky-200 text-sm font-semibold hover:bg-sky-500/25 hover:border-sky-400/60 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
-                        title="Вставить plain text и построить HTML-подсветку без синтеза">
-                    <i class="fas fa-wand-magic-sparkles"></i> Обработать текст
-                </button>
-                <button type="button" id="readerModeToggle" 
-                        class="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 border border-indigo-400/30 bg-indigo-500/15 text-indigo-200 text-sm font-semibold hover:bg-indigo-500/25 hover:border-indigo-400/50 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
-                        title="Синтез + синхронная подсветка слов (Режим чтения)">
-                    <i class="fas fa-highlighter"></i> Режим чтения
-                </button>
-            </div>
+            </section>
         </form>
 
-        <!-- Audio Player -->
-        <div id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20">
+        <!-- Block D: Result -->
+        <section id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-6">
             <h3 class="mb-4 flex items-center gap-2">
                 <i class="fas fa-volume-up text-indigo-400"></i>
                 <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Готовое аудио</span>
@@ -382,69 +278,73 @@
                     <i class="fas fa-download"></i> Скачать
                 </a>
             </div>
-        </div>
-
-        <!-- Reader Mode Panel -->
-        <div id="readerPanel" class="reader-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20">
-            <div class="reader-section-header bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-t-2xl">
-                <div class="reader-section-title">
-                    <i class="fas fa-highlighter"></i> Режим чтения
-                    <span class="text-[0.7rem] font-normal text-slate-400">
-                        — EN термины синим &nbsp;·&nbsp; кликни слово = перемотка
-                    </span>
-                </div>
-                <div class="reader-stats" id="readerStats"></div>
+            <div class="partial-warning hidden mt-3 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                Получен частичный результат синтеза.
             </div>
-            <div class="text-[0.78rem] text-slate-400 mb-3">Режим plain text: вставьте текст → нажмите «Обработать текст» → изучайте подсветку; синтез нужен только для аудио.</div>
-            <!-- Preview: language-colored text shown immediately after toggle (before synthesis) -->
-            <div id="readerPreview" class="reader-preview"></div>
-            <!-- Player: replaces preview after synthesis -->
-            <div id="readerPlayerContainer"></div>
-        </div>
+        </section>
 
-        <!-- User Stats (from DB by session) -->
-        <div class="files-section mb-6 rounded-2xl ring-1 ring-white/10">
+        <!-- Block E: Reader mode -->
+        <section class="form-section mt-6">
+            <div class="flex gap-2 items-center">
+                <button type="button" id="readerModeToggle"
+                    class="reader-mode-btn inline-flex items-center gap-2 rounded-xl px-4 py-2 border border-indigo-400/30 bg-indigo-500/15 text-indigo-200 text-sm font-semibold hover:bg-indigo-500/25 hover:border-indigo-400/50 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
+                    title="Включить режим чтения с подсветкой слов">
+                    <i class="fas fa-highlighter"></i> Режим чтения
+                </button>
+                <span class="text-xs text-slate-400">Подсветка слов и навигация по тексту во время прослушивания</span>
+            </div>
+            <div id="readerPanel" class="reader-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-4">
+                <div class="reader-section-header bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-t-2xl">
+                    <div class="reader-section-title"><i class="fas fa-highlighter"></i> Режим чтения</div>
+                    <div class="reader-stats" id="readerStats"></div>
+                </div>
+                <div id="readerPreview" class="reader-preview"></div>
+                <button type="button" id="processTextBtn"
+                    class="process-text-btn hidden inline-flex items-center gap-2 rounded-xl px-4 py-2 border border-sky-400/40 bg-sky-500/15 text-sky-200 text-sm font-semibold hover:bg-sky-500/25 hover:border-sky-400/60 transition-all duration-200 mt-3">
+                    <i class="fas fa-wand-magic-sparkles"></i> Подготовить текст для чтения
+                </button>
+                <div id="readerPlayerContainer" class="mt-3"></div>
+            </div>
+        </section>
+
+        <section class="files-section mb-6 rounded-2xl ring-1 ring-white/10 mt-6">
             <h3 class="mb-4">
                 <i class="fas fa-chart-bar text-indigo-400"></i>
                 Моя статистика (этот браузер)
             </h3>
-            <div id="userStats" class="stats-block">
-                <!-- Loaded by /api/stats -->
-            </div>
-        </div>
+            <div id="userStats" class="stats-block"></div>
+        </section>
 
-        <!-- My History (from DB by session) -->
-        <div class="files-section mb-6 rounded-2xl ring-1 ring-white/10">
-            <h3 class="mb-4">
-                <i class="fas fa-folder-open text-sky-400"></i>
-                Моя история синтезов (этот браузер)
-            </h3>
-            <div id="myHistoryList">
-                <!-- Loaded by /api/history -->
+        <!-- Block G: History and files -->
+        <section class="history-section files-section rounded-2xl ring-1 ring-white/10">
+            <h3 class="m-0 mb-4"><i class="fas fa-history text-violet-400"></i> История и файлы</h3>
+            <div class="mb-4 flex gap-2">
+                <button type="button" class="action-btn px-4 py-2 text-sm" onclick="document.getElementById('tabSession').classList.remove('hidden');document.getElementById('tabFiles').classList.add('hidden');">Сессия</button>
+                <button type="button" class="action-btn px-4 py-2 text-sm" onclick="document.getElementById('tabSession').classList.add('hidden');document.getElementById('tabFiles').classList.remove('hidden');">Все файлы</button>
             </div>
-        </div>
+            <div id="tabSession">
+                <div id="myHistoryList"></div>
+            </div>
+            <div id="tabFiles" class="hidden">
+                <div id="filesList"></div>
+            </div>
 
-        <!-- File History (all files on server) -->
-        <div class="files-section rounded-2xl ring-1 ring-white/10">
-            <div class="mb-6 flex items-center justify-between gap-3 flex-wrap">
-                <h3 class="m-0">
-                    <i class="fas fa-history text-violet-400"></i>
-                    Все файлы на сервере
-                </h3>
-                <div class="flex gap-2">
-                    <button onclick="app.cleanupFiles(7)" class="action-btn bg-orange-500 hover:bg-orange-400 px-4 py-2 text-sm">
-                        <i class="fas fa-broom"></i> Удалить старше 7 дней
+            <div class="mt-6 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4">
+                <div class="text-sm text-rose-200 mb-3">Опасная зона: удаление файлов необратимо.</div>
+                <div id="inlineConfirm" class="hidden text-xs text-rose-200 mb-3">
+                    Подтвердите действие повторным нажатием.
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                    <button id="cleanupFilesBtn" type="button" onclick="document.getElementById('inlineConfirm').classList.remove('hidden'); window.app?.cleanupFiles?.(7)" class="action-btn bg-orange-500 hover:bg-orange-400 px-4 py-2 text-sm">
+                        <i class="fas fa-broom"></i> Удалить файлы старше 7 дней
                     </button>
-                    <button onclick="app.deleteAllFiles()" class="action-btn bg-rose-500 hover:bg-rose-400 px-4 py-2 text-sm">
-                        <i class="fas fa-trash"></i> Удалить все
+                    <button id="deleteAllBtn" type="button" onclick="document.getElementById('inlineConfirm').classList.remove('hidden'); window.app?.deleteAllFiles?.()" class="action-btn bg-rose-500 hover:bg-rose-400 px-4 py-2 text-sm">
+                        <i class="fas fa-trash"></i> Удалить всё
                     </button>
                 </div>
             </div>
-            <div id="filesList">
-                <!-- Files will be populated by JavaScript -->
-            </div>
-        </div>
-    </div>
+        </section>
+    </main>
 
     <script>
         // Theme Toggle with localStorage
@@ -618,10 +518,16 @@
         </div>
     </div>
 
-    <!-- Help Button (Floating) -->
-    <button class="help-button" onclick="showShortcutsModal()" aria-label="Показать горячие клавиши" title="Горячие клавиши (?)">
-        ?
-    </button>
+    <div id="confirmModal" class="hidden fixed inset-0 z-[2100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="w-full max-w-md rounded-xl border border-rose-400/40 bg-slate-900 p-5 shadow-2xl">
+            <h3 id="confirmTitle" class="text-lg font-semibold text-rose-200">Подтверждение</h3>
+            <p id="confirmMessage" class="mt-2 text-sm text-slate-300">Вы уверены?</p>
+            <div class="mt-4 flex justify-end gap-2">
+                <button id="confirmCancelBtn" type="button" class="action-btn bg-slate-700 hover:bg-slate-600 px-4 py-2 text-sm">Отмена</button>
+                <button id="confirmOkBtn" type="button" class="action-btn bg-rose-500 hover:bg-rose-400 px-4 py-2 text-sm">Подтвердить</button>
+            </div>
+        </div>
+    </div>
 
     <script src="/static/js/highlight-player.js?v=20260219-polish1"></script>
     <script type="module" src="/static/js/app.js?v=20260314-modules3"></script>

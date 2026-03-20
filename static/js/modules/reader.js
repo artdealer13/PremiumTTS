@@ -24,6 +24,9 @@ export class ReaderModule {
         this.elements.readerModeToggle?.classList.toggle("ring-indigo-400", active);
         this.elements.readerModeToggle?.classList.toggle("bg-indigo-500/30", active);
 
+        // processTextBtn виден только когда reader mode активен
+        this.elements.processTextBtn?.classList.toggle("hidden", !active);
+
         if (active) {
             this.elements.readerPanel?.classList.remove("hidden");
             this.elements.readerPanel?.classList.add("block");

@@ -233,6 +233,12 @@
             transform: translateY(-1px);
         }
 
+        .upload-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
         /* Progress Section */
         .progress-section {
             background: var(--hover-bg);
@@ -502,6 +508,12 @@
             transform: scale(0.95);
         }
 
+        .voice-preview-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
         .voice-preview-btn.loading {
             animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
         }
@@ -767,6 +779,12 @@
 
         .action-btn:hover {
             transform: translateY(-1px) scale(1.02);
+        }
+
+        .action-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            pointer-events: none;
         }
 
         /* Language mixing feature */
@@ -1718,4 +1736,254 @@
         .lang-pill.mixed {
             background: linear-gradient(90deg, rgba(165,166,255,0.15) 0%, rgba(88,166,255,0.15) 100%);
             color: var(--text-primary);
+        }
+
+        /* ── Action buttons: process-text + reader-mode ─────────────────── */
+
+        /* Sky (голубая) схема — кнопка «Обработать текст» */
+        .process-text-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1rem;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: #bae6fd;                          /* sky-200 */
+            background: rgba(14, 165, 233, 0.15);    /* sky-500/15 */
+            border: 1px solid rgba(56, 189, 248, 0.4); /* sky-400/40 */
+            border-radius: 0.75rem;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s, transform 0.15s;
+        }
+
+        .process-text-btn:hover {
+            background: rgba(14, 165, 233, 0.25);    /* sky-500/25 */
+            border-color: rgba(56, 189, 248, 0.6);   /* sky-400/60 */
+            transform: scale(1.02);
+        }
+
+        .process-text-btn:active {
+            transform: scale(0.98);
+        }
+
+        .process-text-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
+        /* Indigo (фиолетовая) схема — кнопка «Режим чтения» */
+        .reader-mode-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1rem;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: #c7d2fe;                           /* indigo-200 */
+            background: rgba(99, 102, 241, 0.15);     /* indigo-500/15 */
+            border: 1px solid rgba(129, 140, 248, 0.3); /* indigo-400/30 */
+            border-radius: 0.75rem;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s, transform 0.15s;
+        }
+
+        .reader-mode-btn:hover {
+            background: rgba(99, 102, 241, 0.25);     /* indigo-500/25 */
+            border-color: rgba(129, 140, 248, 0.5);   /* indigo-400/50 */
+            transform: scale(1.02);
+        }
+
+        .reader-mode-btn:active {
+            transform: scale(0.98);
+        }
+
+        .reader-mode-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
+        /* Активное состояние — когда режим чтения включён */
+        .reader-mode-btn.reader-active {
+            background: rgba(99, 102, 241, 0.3);
+            border-color: rgba(129, 140, 248, 0.7);
+            color: #e0e7ff;                           /* indigo-100 */
+            box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.25);
+        }
+
+        /* === Unified Visual Language Layer === */
+        :root,
+        [data-theme="dark"] {
+            --color-primary: #6366f1;
+            --color-secondary: #0ea5e9;
+            --color-success: #10b981;
+            --color-warning: #f59e0b;
+            --color-danger: #f43f5e;
+            --color-disabled: #94a3b8;
+            --color-surface: #1e293b;
+        }
+
+        [data-theme="light"] {
+            --color-surface: #f8fafc;
+        }
+
+        .btn-primary,
+        .btn-secondary,
+        .btn-danger,
+        .btn-disabled {
+            border: none;
+            border-radius: 12px;
+            color: #fff;
+            font-weight: 600;
+            transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease;
+        }
+
+        .btn-primary {
+            background: var(--color-primary);
+            padding: 0.9rem 1.5rem;
+            min-height: 48px;
+        }
+
+        .btn-secondary {
+            background: var(--color-secondary);
+            padding: 0.7rem 1.1rem;
+            min-height: 42px;
+        }
+
+        .btn-danger {
+            background: var(--color-danger);
+            padding: 0.7rem 1.1rem;
+        }
+
+        .btn-danger::before {
+            content: "⚠ ";
+        }
+
+        .btn-disabled,
+        button:disabled {
+            background: var(--color-disabled) !important;
+            cursor: not-allowed !important;
+            opacity: 0.6;
+            pointer-events: none;
+        }
+
+        #statusPanel {
+            background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+        }
+
+        #statusPanel .status-idle {
+            color: var(--text-secondary);
+        }
+
+        #statusPanel .status-processing {
+            color: var(--color-warning);
+            animation: status-pulse 1.2s ease-in-out infinite;
+        }
+
+        #statusPanel .status-success {
+            color: var(--color-success);
+        }
+
+        #statusPanel .status-error {
+            color: var(--color-danger);
+            font-weight: 700;
+        }
+
+        @keyframes status-pulse {
+            0%, 100% { opacity: 0.7; }
+            50% { opacity: 1; }
+        }
+
+        #progressFill,
+        .progress-fill {
+            background: var(--color-primary);
+            transition: width 0.3s ease;
+        }
+
+        #progressFill.warning,
+        .progress-fill.warning {
+            background: var(--color-warning);
+        }
+
+        #progressFill.danger,
+        .progress-fill.danger {
+            background: var(--color-danger);
+        }
+
+        .toggle-switch {
+            width: 52px;
+            height: 28px;
+            border-radius: 999px;
+            background: var(--color-disabled);
+            border: 1px solid color-mix(in srgb, var(--color-disabled) 70%, #000 30%);
+            transition: background-color 0.2s ease;
+        }
+
+        .toggle-switch.active {
+            background: var(--color-primary);
+            border-color: color-mix(in srgb, var(--color-primary) 70%, #000 30%);
+        }
+
+        .toggle-switch:has(input:checked) {
+            background: var(--color-primary);
+            border-color: color-mix(in srgb, var(--color-primary) 70%, #000 30%);
+        }
+
+        .toggle-switch .toggle-knob {
+            width: 22px;
+            height: 22px;
+            top: 2px;
+            left: 2px;
+            transition: transform 0.2s ease;
+        }
+
+        .toggle-switch:has(input:checked) .toggle-knob {
+            transform: translateX(24px);
+        }
+
+        .danger-zone {
+            border: 1px solid var(--color-danger);
+            border-radius: 8px;
+            padding: 16px;
+            margin-top: 24px;
+            background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+        }
+
+        .danger-zone .danger-label {
+            color: var(--color-danger);
+            font-weight: 700;
+        }
+
+        .accordion-summary {
+            display: block;
+            color: var(--text-secondary);
+            font-size: 0.78rem;
+        }
+
+        .accordion-content {
+            transition: max-height 0.2s ease;
+        }
+
+        @media (max-width: 768px) {
+            .main-card,
+            .form-section,
+            .files-section,
+            .audio-section,
+            .reader-section {
+                display: block;
+                width: 100%;
+            }
+
+            .voice-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (min-width: 1024px) {
+            .voice-grid {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
         }

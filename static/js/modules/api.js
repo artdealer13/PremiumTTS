@@ -89,6 +89,15 @@ export class ApiClient {
         this.credentials = options.credentials || "include";
     }
 
+    log(event, data = {}, severity = "error") {
+        window.app?.reportFrontendEvent?.({
+            event,
+            severity,
+            source: "browser",
+            data,
+        });
+    }
+
     async request(path, options = {}) {
         const {
             method = "GET",
@@ -103,15 +112,47 @@ export class ApiClient {
         const url = `${this.baseUrl}${buildUrl(path, query)}`;
         const requestHeaders = { ...DEFAULT_HEADERS, ...headers };
 
-        const response = await fetch(url, {
-            method,
-            headers: requestHeaders,
-            body,
-            signal,
-            credentials,
-        });
+        let response;
+        try {
+            response = await fetch(url, {
+                method,
+                headers: requestHeaders,
+                body,
+                signal,
+                credentials,
+            });
+        } catch (err) {
+            this.log("api_network_error", {
+                method,
+                path,
+                error_name: err?.name || "Error",
+                error_message: err?.message || "Network request failed",
+                online: typeof navigator !== "undefined" ? navigator.onLine : null,
+                ts: Date.now(),
+            });
+            throw err;
+        }
 
         if (!response.ok) {
+            if (!url.includes("/api/frontend/log")) {
+                const apiErrorPayload = {
+                    path: response.url,
+                    status: response.status,
+                    statusText: response.statusText,
+                    requestId: response.headers.get("X-Request-Id") || null,
+                };
+                window.__lastApiError = {
+                    ...apiErrorPayload,
+                    message: `${response.status} ${response.statusText}`,
+                    code: null,
+                    ts: new Date().toISOString(),
+                };
+                window.app?.reportFrontendEvent?.({
+                    event: "api_error",
+                    severity: "error",
+                    data: apiErrorPayload,
+                });
+            }
             throw await buildApiError(response);
         }
 
