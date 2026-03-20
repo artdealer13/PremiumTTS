@@ -1,5 +1,8 @@
 import hashlib
-from datetime import datetime
+import json
+import logging
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -10,6 +13,9 @@ from loguru import logger
 
 from .database import async_get_or_create_user, async_get_user_files, async_get_user_stats
 from .http_presenters import build_cleanup_response
+
+
+frontend_logger = logging.getLogger("frontend_events")
 
 
 def css_version(path: str) -> str:
@@ -27,6 +33,9 @@ def register_static_routes(app, service: Any) -> None:
         "fatal_count": 0,
         "broken": False,
         "last_error": None,
+        "last_source": None,
+        "last_boot_ok": None,
+        "updated_at": None,
     }
 
     @app.get("/", response_class=HTMLResponse)
@@ -211,13 +220,44 @@ def register_static_routes(app, service: Any) -> None:
 
     @app.post("/api/frontend/log")
     async def frontend_log(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
-        level = str(payload.get("level", "info")).lower()
-        event = str(payload.get("event", "event")).strip() or "event"
-        message = str(payload.get("message", "")).strip()
-        source_url = str(payload.get("url", "")).strip()
-        details = payload.get("details")
+        body = dict(payload)
+        if "severity" not in body and "level" in body:
+            body["severity"] = body.get("level")
 
-        if level in {"error", "fatal"}:
+        severity = str(body.get("severity", "info")).lower()
+        if severity == "warn":
+            severity = "warning"
+        source = str(body.get("source", "browser")).strip().lower() or "browser"
+        if "source" not in body:
+            user_agent = request.headers.get("user-agent", "").lower()
+            if "curl/" in user_agent:
+                source = "manual"
+        event = str(body.get("event", "event")).strip() or "event"
+        message = str(body.get("message", "")).strip()
+        source_url = str(body.get("url", "")).strip()
+
+        event_payload = {
+            "ts": datetime.utcnow().isoformat() + "Z",
+            "service": "frontend",
+            "event": body.get("event"),
+            "severity": body.get("severity", "info"),
+            "route": body.get("route"),
+            "session_id": body.get("session_id"),
+            "request_id": body.get("request_id"),
+            "source": body.get("source", "browser"),
+            "data": body.get("data") or body,
+        }
+        frontend_logger.info(json.dumps(event_payload, ensure_ascii=False))
+
+        frontend_diag["last_source"] = source
+
+        if event == "app_boot_ok" and source == "browser":
+            logger.info("frontend boot ok")
+            frontend_diag["last_boot_ok"] = datetime.utcnow().isoformat()
+            frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+            return {"status": "ok"}
+
+        if severity in {"error", "fatal"}:
             frontend_diag["error_count"] += 1
             frontend_diag["last_error"] = {
                 "event": event,
@@ -225,28 +265,117 @@ def register_static_routes(app, service: Any) -> None:
                 "url": source_url,
                 "ts": datetime.now().isoformat(),
             }
-        if level == "fatal":
+            frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+        if severity == "fatal":
             frontend_diag["fatal_count"] += 1
-            frontend_diag["broken"] = True
+            if source == "browser":
+                frontend_diag["broken"] = True
 
         client_ip = request.client.host if request.client else "unknown"
-        log_line = (
-            f"[FRONTEND/{level.upper()}] event={event} ip={client_ip} "
-            f"url={source_url or '-'} message={message or '-'} details={details!r}"
-        )
+        log_line = f"[FRONTEND/{severity.upper()}] event={event} ip={client_ip}"
 
-        if level in {"error", "fatal"}:
+        if severity in {"error", "fatal"}:
             logger.error(log_line)
-        elif level == "warning":
+        elif severity == "warning":
             logger.warning(log_line)
         else:
             logger.info(log_line)
 
         return {"status": "ok"}
 
+    @app.post("/api/frontend/reset")
+    async def frontend_reset():
+        frontend_diag["error_count"] = 0
+        frontend_diag["fatal_count"] = 0
+        frontend_diag["broken"] = False
+        frontend_diag["last_error"] = None
+        frontend_diag["last_source"] = None
+        frontend_diag["last_boot_ok"] = None
+        frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+        return {
+            "ok": True,
+            "status": frontend_diag,
+        }
+
     @app.get("/api/frontend/status")
     async def frontend_status():
         return {
             "status": "ok",
             "frontend": frontend_diag,
+        }
+
+    @app.get("/api/frontend/events_debug")
+    async def frontend_events_debug(
+        hours: int = Query(default=24, ge=1, le=168),
+        severity: str | None = Query(default=None),
+    ):
+        severity_rank = {
+            "info": 0,
+            "warn": 1,
+            "warning": 1,
+            "error": 2,
+            "fatal": 3,
+        }
+
+        min_rank = None
+        if severity is not None:
+            normalized = severity.strip().lower()
+            if normalized not in severity_rank:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid severity. Allowed: info, warn, error, fatal",
+                )
+            min_rank = severity_rank[normalized]
+
+        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        log_path = service.config.logs_dir / "frontend_events.log"
+        if not log_path.exists():
+            return {"events": []}
+
+        try:
+            recent_lines: deque[str] = deque(maxlen=5000)
+            with open(log_path, "r", encoding="utf-8") as log_file:
+                for line in log_file:
+                    if line.strip():
+                        recent_lines.append(line)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to read frontend events log: {exc}",
+            ) from exc
+
+        events: list[dict[str, Any]] = []
+
+        for line in recent_lines:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            ts_raw = event.get("ts")
+            event_ts = None
+            if isinstance(ts_raw, str) and ts_raw.strip():
+                ts_value = ts_raw.strip()
+                if ts_value.endswith("Z"):
+                    ts_value = ts_value[:-1] + "+00:00"
+                try:
+                    parsed = datetime.fromisoformat(ts_value)
+                    if parsed.tzinfo is not None:
+                        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+                    event_ts = parsed
+                except ValueError:
+                    event_ts = None
+
+            if event_ts is not None and event_ts < cutoff:
+                continue
+
+            if min_rank is not None:
+                event_severity = str(event.get("severity", "info")).strip().lower()
+                if severity_rank.get(event_severity, 0) < min_rank:
+                    continue
+
+            events.append(event)
+
+        return {
+            "events": events,
         }

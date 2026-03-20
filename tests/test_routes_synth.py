@@ -183,7 +183,9 @@ async def test_synthesize_premium_partial_response_sets_warning_headers(
         patch.object(
             tts_service.service.pipeline,
             "run",
-            AsyncMock(return_value=(partial_path, partial_path.name, timed_segments)),
+            AsyncMock(
+                return_value=(partial_path, partial_path.name, timed_segments, ["seg-2 failed"])
+            ),
         ),
         patch.object(
             tts_service.service.pipeline,
@@ -287,7 +289,14 @@ async def test_synthesize_v2_partial_response_contains_partial_flags(
         patch.object(
             tts_service.service.pipeline,
             "run",
-            AsyncMock(return_value=(partial_path, partial_path.name, timed_segments)),
+            AsyncMock(
+                return_value=(
+                    partial_path,
+                    partial_path.name,
+                    timed_segments,
+                    ["seg-2 failed", "seg-3 failed"],
+                )
+            ),
         ),
         patch.object(
             tts_service.service.pipeline,
@@ -308,6 +317,7 @@ async def test_synthesize_v2_partial_response_contains_partial_flags(
     payload = response.json()
     assert payload["partial"] is True
     assert payload["partial_message"] == "Синтезировано 1 из 3 сегментов"
+    assert payload["warnings"] == ["seg-2 failed", "seg-3 failed"]
 
 
 async def test_voice_preview_invalid_language_returns_400(client):

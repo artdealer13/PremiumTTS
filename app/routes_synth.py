@@ -161,7 +161,7 @@ def register_synth_routes(app, service: Any) -> None:
         )
 
         try:
-            output_path, filename, timed_segments = await _run_pipeline(
+            output_path, filename, timed_segments, errors = await _run_pipeline(
                 text=text,
                 voice=voice,
                 format=format,
@@ -206,7 +206,7 @@ def register_synth_routes(app, service: Any) -> None:
             resp = FileResponse(path=str(output_path), filename=filename, media_type=media_type)
             resp.headers["x-output-type"] = output_type
             resp.headers["x-saved-files-count"] = "1"
-            resp.headers["x-partial"] = "true" if partial_status["partial"] else "false"
+            resp.headers["x-partial"] = "true" if bool(errors) else "false"
             resp.headers["x-partial-message"] = quote(partial_status["partial_message"], safe="")
             set_session_cookie(resp, session_id)
             return resp
@@ -332,7 +332,7 @@ def register_synth_routes(app, service: Any) -> None:
         output_type = request_ctx["output_type"]
 
         try:
-            output_path, filename, timed_segments = await _run_pipeline(
+            output_path, filename, timed_segments, errors = await _run_pipeline(
                 text=text,
                 voice=voice,
                 format=format,
@@ -376,9 +376,10 @@ def register_synth_routes(app, service: Any) -> None:
                 timed_segments=timed_segments,
                 alignment_map=service.pipeline._compute_word_alignment(timed_segments),
                 processing_time_ms=processing_time_ms,
-                partial=partial_status["partial"],
+                partial=bool(errors),
                 partial_message=partial_status["partial_message"],
             )
+            response["warnings"] = errors[:3] if errors else []
             resp = JSONResponse(content=response)
             set_session_cookie(resp, session_id)
             return resp
@@ -427,7 +428,7 @@ def register_synth_routes(app, service: Any) -> None:
 
             sample_text = preview_texts.get(language, preview_texts["ru-RU"])
 
-            output_path, _, _ = await service.pipeline.run(
+            output_path, _, _, _ = await service.pipeline.run(
                 text=sample_text,
                 voice=normalized_voice,
                 voice_ru=normalized_voice,

@@ -27,6 +27,9 @@ audio_files/*.wav
 audio_files/*.segments.json
 logs/*.log
 logs/*.log.*
+logs/*.jsonl
+logs/*.zip
+!logs/.gitkeep
 tts_database.db
 
 # Secrets - КРИТИЧНО!
@@ -54,3 +57,9 @@ demos/
 dist/
 build/
 *.egg-info/
+
+# Node / frontend artifacts
+node_modules/
+
+# Coverage reports
+coverage.xml

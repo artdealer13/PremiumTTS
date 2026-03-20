@@ -6,10 +6,8 @@ TTS Service — тонкий HTTP-слой.
 
 from contextlib import asynccontextmanager
 import os
-import sys
 import tempfile
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Generator, Iterable, Tuple
 
@@ -53,10 +51,7 @@ class TTSService:
     def _log_startup_banner() -> None:
         sep = "=" * 60
         logger.info(sep)
-        logger.info(f"PremiumTTS started | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        logger.info(f"Python {sys.version.split()[0]} | PID {os.getpid()}")
-        logger.info(f"Audio dir: {Path(__file__).parent.parent / 'audio_files'}")
-        logger.info(f"Log level: {getattr(settings, 'log_level', 'INFO')}")
+        logger.info(f"PremiumTTS started | PID {os.getpid()}")
         logger.info(sep)
 
     @staticmethod
@@ -83,7 +78,6 @@ class TTSService:
     def __init__(self):
         self.base_dir = Path(__file__).parent.parent
         self.config = Config(self.base_dir)
-        self._log_startup_banner()
         init_database()
 
         self.voice_manager = VoiceManager()
@@ -139,6 +133,11 @@ class TTSService:
         self._setup_app()
 
     def _setup_app(self):
+        @self.app.on_event("startup")
+        async def startup_event():
+            self.config._setup_loguru()
+            self._log_startup_banner()
+
         self.app.add_middleware(SlowAPIMiddleware)
         self.app.add_middleware(APIKeyMiddleware)
         self.app.add_middleware(CorrelationIdMiddleware, header_name="X-Correlation-ID")

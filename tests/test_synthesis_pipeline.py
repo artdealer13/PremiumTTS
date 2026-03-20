@@ -206,7 +206,7 @@ async def test_partial_segment_failure_below_threshold_returns_audio(tmp_path):
     audio_processor.combine_chunks = AsyncMock(return_value=b"merged-audio")
 
     with patch("app.synthesis.split_text", return_value=chunks):
-        output_path, _filename, _timed_segments = await pipeline.run(
+        output_path, _filename, _timed_segments, _errors = await pipeline.run(
             text=text,
             voice="oksana",
             voice_ru="oksana",
@@ -370,7 +370,7 @@ async def test_short_text_single_segment_single_upstream_call(tmp_path):
     text = _unique_text("short")
 
     with patch("app.synthesis.split_text", return_value=[text]):
-        output_path, _filename, timed_segments = await pipeline.run(
+        output_path, _filename, timed_segments, _errors = await pipeline.run(
             text=text,
             voice="oksana",
             voice_ru="oksana",
@@ -396,7 +396,7 @@ async def test_long_text_multiple_segments_and_merge(tmp_path):
     audio_processor.combine_chunks = AsyncMock(return_value=b"abc-merged")
 
     with patch("app.synthesis.split_text", return_value=chunks):
-        output_path, _filename, timed_segments = await pipeline.run(
+        output_path, _filename, timed_segments, _errors = await pipeline.run(
             text=long_text,
             voice="oksana",
             voice_ru="oksana",
@@ -423,7 +423,7 @@ async def test_all_segments_success_produces_complete_audio_file(tmp_path):
     audio_processor.combine_chunks = AsyncMock(return_value=full_audio)
 
     with patch("app.synthesis.split_text", return_value=chunks):
-        output_path, filename, timed_segments = await pipeline.run(
+        output_path, filename, timed_segments, _errors = await pipeline.run(
             text=text,
             voice="oksana",
             voice_ru="oksana",
@@ -458,7 +458,7 @@ async def test_rate_limit_on_one_segment_retried_and_pipeline_succeeds(tmp_path)
     yandex_client.synthesize_with_retry = AsyncMock(side_effect=_synthesize_with_internal_retry)
 
     with patch("app.synthesis.split_text", return_value=chunks):
-        output_path, _filename, timed_segments = await pipeline.run(
+        output_path, _filename, timed_segments, _errors = await pipeline.run(
             text=text,
             voice="oksana",
             voice_ru="oksana",
@@ -509,3 +509,28 @@ async def test_atomic_audio_write(tmp_path):
     assert test_path.exists()
     assert test_path.read_bytes() == audio_data
     assert not test_path.with_suffix(test_path.suffix + ".tmp").exists()
+
+
+async def test_run_logs_synth_start_and_done_with_same_id(tmp_path):
+    """Each synthesis run logs [SYNTH:id] START and DONE markers."""
+    pipeline, _yandex_client, _audio_processor = _make_pipeline(tmp_path)
+    text = _unique_text("synth-log")
+
+    fake_uuid = MagicMock()
+    fake_uuid.hex = "deadbeefcafebabe"
+
+    with patch("app.synthesis.uuid.uuid4", return_value=fake_uuid):
+        with patch("app.synthesis.logger.info") as mock_info:
+            await pipeline.run(
+                text=text,
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+            )
+
+    info_messages = [str(call.args[0]) for call in mock_info.call_args_list if call.args]
+    assert any("[SYNTH:deadbeef] START" in message for message in info_messages)
+    assert any("[SYNTH:deadbeef] DONE ok bytes=" in message for message in info_messages)

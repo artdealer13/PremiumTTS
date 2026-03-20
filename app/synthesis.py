@@ -6,6 +6,7 @@
 
 import asyncio
 import time
+import uuid
 from pathlib import Path
 from typing import List, Dict, Any, Tuple
 
@@ -309,9 +310,9 @@ class SynthesisPipeline:
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
-    ) -> Tuple[Path, str, List[Dict[str, Any]]]:
+    ) -> Tuple[Path, str, List[Dict[str, Any]], List[str]]:
         """
-        Выполнить синтез. Возвращает (путь_к_файлу, имя_файла, сегменты_с_таймингами).
+        Выполнить синтез. Возвращает (путь_к_файлу, имя_файла, сегменты_с_таймингами, errors).
         Raises: ValidationError, YandexAuthError, YandexAPIError, SynthesisError.
 
         Args:
@@ -329,14 +330,12 @@ class SynthesisPipeline:
             use_ssml: If True, pass input as SSML markup
 
         Returns:
-            Tuple of (file_path, file_name, segments_with_timing)
+            Tuple of (file_path, file_name, segments_with_timing, errors)
             segments_with_timing: [{text, language, start_ms, end_ms}, ...]
         """
         t_start = time.perf_counter()
-        logger.info(
-            f"Synthesis START | lang={language} | "
-            f"chars={len(text)} | voice={voice} | format={format}"
-        )
+        synth_id = uuid.uuid4().hex[:8]
+        logger.info(f"[SYNTH:{synth_id}] START voice={voice} " f"lang={language} chars={len(text)}")
 
         # Validate and sanitize input
         sanitized_text = self._validate(
@@ -398,17 +397,11 @@ class SynthesisPipeline:
         if cached_result:
             path_cached, filename_cached, timed_segments_cached = cached_result
             try:
-                size_kb_cached = (
-                    path_cached.stat().st_size / 1024 if path_cached.exists() else 0
-                )
+                size_kb_cached = path_cached.stat().st_size / 1024 if path_cached.exists() else 0
             except OSError:
                 size_kb_cached = 0
-            elapsed_cached = time.perf_counter() - t_start
-            logger.info(
-                f"Synthesis DONE | {elapsed_cached:.2f}s | {size_kb_cached:.1f} KB | "
-                f"segments={len(timed_segments_cached)} | cached=True"
-            )
-            return cached_result
+            logger.info(f"[SYNTH:{synth_id}] DONE ok bytes={int(size_kb_cached * 1024)}")
+            return path_cached, filename_cached, timed_segments_cached, []
 
         # Deduplicate concurrent identical synthesis requests.
         current_loop = asyncio.get_running_loop()
@@ -475,20 +468,24 @@ class SynthesisPipeline:
             self._write_audio_atomically(path, final_audio)
             self._save_cached_timed_segments(path, timed_segments)
 
-            elapsed = time.perf_counter() - t_start
-            size_kb = len(final_audio) / 1024
-            logger.info(
-                f"Synthesis DONE | {elapsed:.2f}s | {size_kb:.1f} KB | "
-                f"segments={len(timed_segments)} | cached=False"
-            )
+            failed_chunks = errors
+            total_chunks = len(segments)
+            audio_bytes = final_audio
+            if failed_chunks:
+                logger.warning(
+                    f"[SYNTH:{synth_id}] DONE partial=true "
+                    f"failed={len(failed_chunks)}/{total_chunks}"
+                )
+            else:
+                logger.info(f"[SYNTH:{synth_id}] DONE ok bytes={len(audio_bytes)}")
 
-            result = (path, filename, timed_segments)
+            result = (path, filename, timed_segments, errors)
             inflight_future.set_result(result)
             return result
         except Exception as exc:
             elapsed_fail = time.perf_counter() - t_start
             logger.error(
-                f"Synthesis FAIL | {elapsed_fail:.2f}s | "
+                f"[SYNTH:{synth_id}] FAIL | {elapsed_fail:.2f}s | "
                 f"{type(exc).__name__}: {str(exc)[:200]}"
             )
             inflight_future.set_exception(exc)

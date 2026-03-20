@@ -4,9 +4,8 @@ Handles directory setup, logging, and service account loading.
 """
 
 import json
-import logging
 import os
-import sys
+import uuid
 from pathlib import Path
 from typing import Dict, Any
 
@@ -14,6 +13,9 @@ from loguru import logger
 from asgi_correlation_id import correlation_id
 
 from .settings import settings
+
+
+SESSION_ID = uuid.uuid4().hex[:8]
 
 
 class Config:
@@ -69,7 +71,6 @@ class Config:
 
     def _setup_loguru(self) -> None:
         import sys as _sys, logging as _logging
-        from pathlib import Path as _Path
 
         log_dir = self.logs_dir
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -79,11 +80,22 @@ class Config:
         _logging.getLogger("httpx").setLevel(_logging.WARNING)
         _logging.getLogger("multipart").setLevel(_logging.WARNING)
 
+        # Dedicated frontend events logger: raw JSON line per event.
+        frontend_logger = _logging.getLogger("frontend_events")
+        frontend_logger.setLevel(_logging.INFO)
+        frontend_logger.propagate = False
+        frontend_logger.handlers.clear()
+
+        frontend_file = _logging.FileHandler(log_dir / "frontend_events.log", encoding="utf-8")
+        frontend_file.setLevel(_logging.INFO)
+        frontend_file.setFormatter(_logging.Formatter("%(message)s"))
+        frontend_logger.addHandler(frontend_file)
+
         logger.remove()
 
         # Patcher для correlation ID (оставить как есть)
         logger.configure(
-            extra={"request_id": "no-id"},
+            extra={"request_id": "no-id", "session_id": SESSION_ID},
             patcher=lambda record: record["extra"].__setitem__(
                 "request_id",
                 correlation_id.get() or record["extra"].get("request_id", "no-id"),
@@ -110,6 +122,7 @@ class Config:
             str(log_dir / "app.log"),
             format=(
                 "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | "
+                f"sess={SESSION_ID} | "
                 "{extra[request_id]:.8} | {name}:{line} | {message}"
             ),
             level="INFO",
@@ -126,6 +139,7 @@ class Config:
             str(log_dir / "errors.log"),
             format=(
                 "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | "
+                f"sess={SESSION_ID} | "
                 "{extra[request_id]:.8} | {name}:{line} | {message}\n{exception}"
             ),
             level="WARNING",
@@ -141,6 +155,7 @@ class Config:
             str(log_dir / "debug.log"),
             format=(
                 "{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | "
+                f"sess={SESSION_ID} | "
                 "{extra[request_id]:.8} | {name}:{line} | {message}"
             ),
             level="DEBUG",
@@ -149,6 +164,11 @@ class Config:
             compression="zip",
             encoding="utf-8",
             enqueue=True,
+            filter=lambda r: (
+                r["name"].startswith("app.")
+                and "httpcore" not in r["name"]
+                and "httpx" not in r["name"]
+            ),
         )
 
         # 5. app.jsonl — INFO+ JSON с ротацией (serialize=True)
@@ -166,7 +186,7 @@ class Config:
 
         logger.info(
             "Logging configured | "
-            "app.log=INFO+ | errors.log=WARNING+ | debug.log=DEBUG+"
+            "app.log=INFO+ | errors.log=WARNING+ | debug.log=DEBUG+ | frontend_events.log=JSONL"
         )
 
     def _load_service_account(self) -> Dict[str, Any]:

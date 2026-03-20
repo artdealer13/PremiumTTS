@@ -75,7 +75,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_run_returns_path_and_filename(self):
         """Успешный синтез возвращает (path, filename)."""
-        path, filename, _ = self._run(
+        path, filename, _, _ = self._run(
             self.pipeline.run(
                 text="Привет",
                 voice="oksana",
@@ -141,7 +141,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_run_mixed_calls_language_detector(self):
         """Mixed mode вызывает language_detector.detect_segments."""
-        path, _, _ = self._run(
+        path, _, _, _ = self._run(
             self.pipeline.run(
                 text="Привет Hello",
                 voice="oksana",
@@ -219,7 +219,10 @@ class TestSynthesisPipeline(unittest.TestCase):
             )
         )
 
-        used_voices = [call.args[1] for call in self.pipeline.yandex_client.synthesize_with_retry.call_args_list]
+        used_voices = [
+            call.args[1]
+            for call in self.pipeline.yandex_client.synthesize_with_retry.call_args_list
+        ]
         self.assertIn("alice", used_voices)
 
     def test_uses_synthesize_with_retry_not_synthesize(self):
@@ -227,7 +230,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         # Verify that synthesize_with_retry exists and is called
         self.assertTrue(hasattr(self.pipeline.yandex_client, "synthesize_with_retry"))
 
-        path, _, _ = self._run(
+        path, _, _, _ = self._run(
             self.pipeline.run(
                 text="Test text",
                 voice="oksana",
@@ -283,7 +286,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         # Test with text that has extra spaces
         text_with_spaces = "Привет    Hello  "
 
-        path, _, _ = self._run(
+        path, _, _, _ = self._run(
             self.pipeline.run(
                 text=text_with_spaces,
                 voice="oksana",
@@ -364,7 +367,7 @@ class TestSynthesisPipeline(unittest.TestCase):
             )
 
         mock_cache_lookup.assert_called_once()
-        self.assertEqual(result, expected_result)
+        self.assertEqual(result, (expected_path, "CACHE_test.mp3", [], []))
 
     def test_run_delegates_audio_merge_to_audio_merger_service(self):
         """Pipeline should delegate chunk merge to app.services.audio_merger."""
@@ -440,7 +443,7 @@ class TestSynthesisPipeline(unittest.TestCase):
             ]
         )
 
-        path, _, _ = self._run(
+        path, _, _, _ = self._run(
             self.pipeline.run(
                 text="Привет Hello Пока",
                 voice="oksana",
@@ -458,7 +461,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_single_chunk_skips_combining(self):
         """Один chunk не должен вызывать combine_chunks."""
-        path, _, _ = self._run(
+        path, _, _, _ = self._run(
             self.pipeline.run(
                 text="Привет",
                 voice="oksana",
@@ -617,7 +620,7 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_content_hash_cache_skips_repeated_yandex_call(self):
         """Одинаковый текст+параметры должны браться из локального кэша."""
-        first_path, first_filename, first_segments = self._run(
+        first_path, first_filename, first_segments, _ = self._run(
             self.pipeline.run(
                 text="Повторяемый текст",
                 voice="oksana",
@@ -630,7 +633,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         )
         first_calls = self.pipeline.yandex_client.synthesize_with_retry.call_count
 
-        second_path, second_filename, second_segments = self._run(
+        second_path, second_filename, second_segments, _ = self._run(
             self.pipeline.run(
                 text="Повторяемый текст",
                 voice="oksana",
@@ -692,7 +695,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         """On mixed cache hit without .segments.json, pipeline should rebuild and persist timings."""
         text = "Привет Hello"
 
-        first_path, first_filename, _ = self._run(
+        first_path, first_filename, _, _ = self._run(
             self.pipeline.run(
                 text=text,
                 voice="oksana",
@@ -709,7 +712,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         timings_path.unlink()
         self.assertFalse(timings_path.exists())
 
-        second_path, second_filename, rebuilt_segments = self._run(
+        second_path, second_filename, rebuilt_segments, _ = self._run(
             self.pipeline.run(
                 text=text,
                 voice="oksana",
