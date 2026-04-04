@@ -1,0 +1,232 @@
+{
+  "voice_shortlist": {
+    "pilot_selection_date": "2026-04-04",
+    "status": "ready_for_v3_testing",
+    "selection_criteria": {
+      "russian": {
+        "count": 3,
+        "rationale": "Cover primary use case (RU synthesis)",
+        "voice_families": [
+          "alena (premium, female, formal)",
+          "filipp (premium, male, neutral)",
+          "ermil (premium, male, friendly)"
+        ],
+        "exclusions": ["jane (standard, lower quality)", "zahar (standard)", "omazh (standard)"]
+      },
+      "english": {
+        "count": 2,
+        "rationale": "Support EN monolingual + mixed-mode RU+EN",
+        "voice_families": [
+          "alena (premium, bilingual)",
+          "filipp (premium, bilingual)"
+        ],
+        "exclusions": ["jane (older voice)", "omazh (weaker EN accent)"]
+      },
+      "mixed_mode": {
+        "count": "all above 5",
+        "rationale": "Test bilingual capability of premium voices",
+        "test_pair": "alena (RU) + filipp (EN phrase in RU text)"
+      }
+    },
+    "recommended_shortlist": [
+      {
+        "voice_id": "alena",
+        "language": "ru",
+        "tier": "premium",
+        "gender": "female",
+        "characteristics": {
+          "formality": "formal",
+          "accent": "standard_moscow",
+          "age_perception": "30-40",
+          "tone": "professional"
+        },
+        "v1_quality": "excellent",
+        "v1_issues": "none",
+        "v3_expected": "better_with_role_support",
+        "v3_roles": ["friendly", "official"],
+        "bilingual": true,
+        "recommended_for": ["formal_business", "educational", "reader_mode", "mixed_mode_ru_primary"],
+        "sample_text": "Синтез речи с помощью Яндекс SpeechKit — это современная технология создания искусственного голоса.",
+        "notes": "Most versatile premium voice; should be baseline for comparison"
+      },
+      {
+        "voice_id": "filipp",
+        "language": "ru",
+        "tier": "premium",
+        "gender": "male",
+        "characteristics": {
+          "formality": "neutral",
+          "accent": "standard_moscow",
+          "age_perception": "30-35",
+          "tone": "conversational"
+        },
+        "v1_quality": "excellent",
+        "v1_issues": "male voice slightly less natural than alena in some contexts",
+        "v3_expected": "comparable_to_alena",
+        "v3_roles": ["official"],
+        "bilingual": true,
+        "recommended_for": ["neutral_narrative", "podcasts", "reader_mode", "mixed_mode_balanced"],
+        "sample_text": "Постоянное напряжение в работе приводит к стрессу. Необходимы регулярные перерывы для восстановления сил.",
+        "notes": "Second reference point for comparison; different gender provides listener diversity"
+      },
+      {
+        "voice_id": "ermil",
+        "language": "ru",
+        "tier": "premium",
+        "gender": "male",
+        "characteristics": {
+          "formality": "friendly",
+          "accent": "slightly_southern",
+          "age_perception": "40-50",
+          "tone": "warm, approachable"
+        },
+        "v1_quality": "good",
+        "v1_issues": "less commonly used; some TTS contexts default to other voices",
+        "v3_expected": "better_with_improved_role_system",
+        "v3_roles": ["friendly"],
+        "bilingual": false,
+        "recommended_for": ["casual_friendly_content", "storytelling", "alternative_to_alena"],
+        "sample_text": "Мир весь переполнен чудесами, только не у всех есть глаза, чтобы их видеть.",
+        "notes": "Friendly alternative; good for testing emotional variation in v3 roles"
+      },
+      {
+        "voice_id": "alena_en",
+        "voice_canonical": "alena",
+        "language": "en",
+        "tier": "premium",
+        "gender": "female",
+        "characteristics": {
+          "formality": "formal",
+          "accent": "british_influenced",
+          "age_perception": "30-40",
+          "tone": "professional"
+        },
+        "v1_quality": "very_good",
+        "v1_issues": "English accent slightly weaker than Russian",
+        "v3_expected": "maintained_or_improved",
+        "bilingual": true,
+        "recommended_for": ["english_monolingual", "mixed_mode_en_secondary", "formal_english"],
+        "sample_text": "Artificial intelligence is transforming the way we work and communicate in the modern world.",
+        "notes": "Using alena for EN coverage; same voice object as RU alena for mixed-mode testing"
+      },
+      {
+        "voice_id": "filipp_en",
+        "voice_canonical": "filipp",
+        "language": "en",
+        "tier": "premium",
+        "gender": "male",
+        "characteristics": {
+          "formality": "neutral",
+          "accent": "american_influenced",
+          "age_perception": "30-35",
+          "tone": "clear, direct"
+        },
+        "v1_quality": "very_good",
+        "v1_issues": "none",
+        "v3_expected": "maintained",
+        "bilingual": true,
+        "recommended_for": ["english_monolingual", "mixed_mode_en_primary", "neutral_english"],
+        "sample_text": "The quick brown fox jumps over the lazy dog. This pangram contains every letter of the English alphabet.",
+        "notes": "Second male EN option; complements alena_en for gender variety"
+      }
+    ],
+    "exclusion_rationale": {
+      "jane": "Standard tier (lower quality); not priority for v3. Can add later if v3 quality justifies.",
+      "omazh": "Standard tier; weaker EN accent than alena/filipp. Not priority.",
+      "zahar": "Russian-only, standard tier. Use ermil instead.",
+      "robot": "Robot voice (deprecated in modern Yandex). Exclude.",
+      "daria": "Not confirmed available in current API"
+    },
+    "testing_matrix": {
+      "description": "Control texts to test each voice",
+      "test_cases": [
+        {
+          "text_id": "RU_001",
+          "text": "Доброе утро. Как дела?",
+          "language": "ru",
+          "voices_to_test": ["alena", "filipp", "ermil"],
+          "focus": "Basic greeting, naturalness"
+        },
+        {
+          "text_id": "RU_004",
+          "text": "Представьте, что вы находитесь в красивом саду, где поют птицы, цветут цветы...",
+          "language": "ru",
+          "voices_to_test": ["alena", "filipp"],
+          "focus": "Descriptive, long sentence, emotion"
+        },
+        {
+          "text_id": "EN_002_EN",
+          "text": "Artificial intelligence is transforming the way we work and communicate.",
+          "language": "en",
+          "voices_to_test": ["alena", "filipp"],
+          "focus": "Professional EN content"
+        },
+        {
+          "text_id": "MIXED_001",
+          "text": "Добро пожаловать в Magnolia TTS. Welcome to the future. Это инновационная платформа.",
+          "language": "mixed",
+          "voices_to_test": ["alena", "filipp"],
+          "focus": "Bilingual switching, segment boundaries"
+        }
+      ]
+    },
+    "quality_assessment_checklist": {
+      "description": "What to listen for when comparing v1 vs v3 baseline",
+      "criteria": [
+        {
+          "aspect": "Naturalness",
+          "v1_baseline": "good_for_premium",
+          "v3_target": "noticeably_better_or_equal",
+          "weight": "high"
+        },
+        {
+          "aspect": "Pronunciation",
+          "v1_baseline": "normal_yandex_quality",
+          "v3_target": "equal_or_better",
+          "weight": "high"
+        },
+        {
+          "aspect": "Intonation",
+          "v1_baseline": "mostly_correct",
+          "v3_target": "more_natural_or_equal",
+          "weight": "medium"
+        },
+        {
+          "aspect": "Emotion_Variation_with_role",
+          "v1_baseline": "not_tested_returns_400",
+          "v3_target": "working_role_support",
+          "weight": "medium"
+        },
+        {
+          "aspect": "Mixed_Mode_Stability",
+          "v1_baseline": "works_with_smoothing",
+          "v3_target": "equal_or_better",
+          "weight": "high"
+        },
+        {
+          "aspect": "Speed_Parameter",
+          "v1_baseline": "0.5_to_3.0_supported",
+          "v3_target": "same_range_supported",
+          "weight": "low"
+        }
+      ]
+    },
+    "implementation_notes": {
+      "v3_endpoint": "https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis",
+      "v3_hints_structure": {
+        "voice": "voice_id (string)",
+        "speed": "0.5-3.0 (float)",
+        "role": "friendly|official (string, optional for premium)",
+        "pitchShift": "−100 to +100 (int, optional)",
+        "volume": "−6 to +6 (float, optional)"
+      },
+      "fallback_logic": "If v3 fails or returns bad quality, use v1 as fallback",
+      "monitoring": "Track v3 error rates, latency, and quality metrics in logs"
+    },
+    "next_steps": {
+      "sprint_2": "Test v3_endpoint with shortlist voices on baseline texts",
+      "sprint_3": "Compare quality reports v1 vs v3; make go/no-go decision",
+      "sprint_4": "If GO: switch default to v3; monitor production"
+    }
+  }
+}
