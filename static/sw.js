@@ -33,6 +33,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
 
+  // Sprint S0.2: не трогаем chrome-extension://, moz-extension:// и пр.
+  if (!request.url.startsWith('http')) return;
+
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
@@ -45,7 +48,7 @@ self.addEventListener('fetch', (event) => {
 
         try {
           const response = await fetch(request);
-          if (response && response.status === 200) {
+          if (response && response.status === 200 && request.url.startsWith('http')) {
             cache.put(request, response.clone());
           }
           return response;
@@ -64,7 +67,11 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached;
         try {
           const response = await fetch(request);
-          if (response && (response.status === 200 || response.type === 'opaque')) {
+          if (
+            response &&
+            (response.status === 200 || response.type === 'opaque') &&
+            request.url.startsWith('http')
+          ) {
             cache.put(request, response.clone());
           }
           return response;
@@ -80,7 +87,9 @@ self.addEventListener('fetch', (event) => {
     fetch(request)
       .then((response) => {
         const responseClone = response.clone();
-        caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, responseClone));
+        if (request.url.startsWith('http')) {
+          caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, responseClone));
+        }
         return response;
       })
       .catch(async () => {

@@ -130,6 +130,10 @@ export class ApiClient {
                 online: typeof navigator !== "undefined" ? navigator.onLine : null,
                 ts: Date.now(),
             });
+            window.app?.notifyFrontendHealth?.("network", {
+                path,
+                message: err?.message || "Network request failed",
+            });
             throw err;
         }
 
@@ -153,7 +157,18 @@ export class ApiClient {
                     data: apiErrorPayload,
                 });
             }
+            window.app?.notifyFrontendHealth?.("http_error", {
+                path,
+                status: response.status,
+            });
             throw await buildApiError(response);
+        }
+
+        if (!path.includes("/api/frontend/log")) {
+            window.app?.notifyFrontendHealth?.("ok", {
+                path,
+                status: response.status,
+            });
         }
 
         return parseResponseBody(response, responseType);
@@ -243,8 +258,8 @@ export class ApiClient {
         return this.get("/health", { credentials: "same-origin" });
     }
 
-    getVoices() {
-        return this.get("/voices", { credentials: "same-origin" });
+    getVoices(options = {}) {
+        return this.get("/voices", { credentials: "same-origin", ...options });
     }
 
     logFrontend(payload) {

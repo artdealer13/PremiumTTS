@@ -63,3 +63,8 @@ node_modules/
 
 # Coverage reports
 coverage.xml
+
+# Локальные дампы прогона тестов
+pytest_last_run.txt
+vitest_last_run.txt
+_pytest_single.txt

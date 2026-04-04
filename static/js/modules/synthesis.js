@@ -11,6 +11,9 @@ function formatSize(bytes) {
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Синхронно с app/constants.py и static/js/app.js (TEXT_MAX_LENGTH) */
+const TEXT_MAX_LENGTH = 50_000;
+
 export class SynthesisModule {
     constructor(options = {}) {
         this.api = options.api;
@@ -21,33 +24,19 @@ export class SynthesisModule {
         this.resources = options.resources || {};
         this.onAudioReady = options.onAudioReady;
         this.onDone = options.onDone;
-        this.setupFileUpload();
-    }
-
-    setupFileUpload() {
-        const fileInput = document.getElementById("textFile");
-        const uploadBtn = document.getElementById("uploadBtn");
-        const statusEl = document.getElementById("fileUploadStatus");
-        if (!fileInput || !uploadBtn) return;
-
-        uploadBtn.addEventListener("click", () => fileInput.click());
-
-        fileInput.addEventListener("change", async (event) => {
-            const file = event.target?.files?.[0];
-            if (!file) return;
-
-            try {
-                const text = await file.text();
-                if (this.elements.text) this.elements.text.value = text;
-                statusEl && (statusEl.textContent = `Файл: ${file.name}`);
-                this.notify?.show(`Файл загружен: ${file.name}`, "success");
-            } catch {
-                statusEl && (statusEl.textContent = `Ошибка чтения: ${file.name}`);
-                this.notify?.show("Не удалось прочитать файл", "error");
-            } finally {
-                fileInput.value = "";
-            }
-        });
+        /** Sprint S3.2 — единая валидация из PremiumApp */
+        this.validateBeforeSynthesis = options.validateBeforeSynthesis;
+        this.applyValidationFailure = options.applyValidationFailure;
+        /** Sprint S3.3 — сброс isProcessing через приложение */
+        this.onSetProcessing = options.onSetProcessing;
+        this.onSynthesisTelemetryStart = options.onSynthesisTelemetryStart;
+        /** Sprint P0.2 — показать блок «ожидание» у плеера до blob */
+        this.onSynthAudioWaiting = options.onSynthAudioWaiting;
+        /** Sprint P4.2 — расширенная обработка ошибок */
+        this.onSynthesisErrorRecovery = options.onSynthesisErrorRecovery;
+        /** Sprint S3 — частичный синтез (бейдж в UI), в т.ч. режим чтения */
+        this.onPartialSynthesisUi = options.onPartialSynthesisUi;
+        // Загрузка файла: см. PremiumApp.setupUploadHandlers() в app.js (единая точка)
     }
 
     humanReadableError(message) {
@@ -64,36 +53,101 @@ export class SynthesisModule {
         return message;
     }
 
+    /**
+     * Если PremiumApp не передал validateBeforeSynthesis (юнит-тесты, изолированный модуль),
+     * используем тот же набор правил, что и PremiumApp.validateBeforeSynthesis (app.js).
+     */
+    _defaultValidateGate() {
+        const errors = [];
+        const text = (this.elements.text?.value || "").trim();
+        if (!text) errors.push({ field: "text", message: "Введите текст для синтеза." });
+        if (text.length > TEXT_MAX_LENGTH) {
+            errors.push({
+                field: "text",
+                message: `Текст слишком длинный (макс. ${TEXT_MAX_LENGTH} символов).`,
+            });
+        }
+        const mixedPayload = this.state.mixedLanguagePayload ?? this.state.mixedLanguageMode;
+        if (mixedPayload && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
+            errors.push({
+                field: "voice",
+                message: "Выберите голос для русского и для английского.",
+            });
+        }
+        if (!mixedPayload && !this.state.selectedVoice) {
+            errors.push({ field: "voice", message: "Выберите голос." });
+        }
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+            errors.push({ field: "api", message: "Для синтеза нужно подключение к интернету." });
+        }
+        return { valid: errors.length === 0, errors };
+    }
+
     async handleSubmit(event) {
         event.preventDefault();
         if (this.state.isProcessing) return;
-        console.log("[synthesis] start triggered");
 
-        const validationError = this.validateInput();
-        if (validationError) {
-            this.notify?.show(validationError, "error");
+        const gate =
+            typeof this.validateBeforeSynthesis === "function"
+                ? this.validateBeforeSynthesis()
+                : this._defaultValidateGate();
+        if (gate && gate.valid === false) {
+            if (typeof this.applyValidationFailure === "function") {
+                this.applyValidationFailure(gate);
+            } else {
+                const first = gate.errors?.[0];
+                if (first) this.notify?.show(first.message, "error");
+            }
             return;
         }
 
         const text = (this.elements.text?.value || "").trim();
+        if (text) {
+            this.onSynthesisTelemetryStart?.({ textLength: text.length });
+        }
         const isLarge = text.length > 10000;
         const formData = this.buildFormData(text);
 
         this.startProcessing();
-        this.showProgress(Math.ceil(text.length / 4000) || 1);
-        this.updateProgress(5, "Подготовка запроса...", "Оценка времени...");
+        const chunkCount = Math.ceil(text.length / 4000) || 1;
+        this.showProgress(chunkCount);
+
+        /** P0.1 — optimistic: через 0.5s поднять до 10%, если ещё ждём */
+        let optimisticTimer = null;
+        const clearOptimistic = () => {
+            if (optimisticTimer) {
+                clearTimeout(optimisticTimer);
+                optimisticTimer = null;
+            }
+        };
+        optimisticTimer = setTimeout(() => {
+            if (this.state.isProcessing) {
+                this.updateProgress(10, "Обрабатываю текст...", chunkCount);
+            }
+        }, 500);
+
+        this.onSynthAudioWaiting?.();
+
+        let progressHideDelay = 300;
+        let autoHideProgress = true;
 
         try {
             if (this.state.readerModeActive) {
-                this.updateProgress(50, "Обработка в режиме чтения...", "Почти готово");
+                this.updateProgress(50, "Режим чтения", chunkCount);
                 await this.runReaderMode(formData);
-                this.updateProgress(100, "Готово", "0 сек");
+                this.updateProgress(100, "Готово!", chunkCount);
+                clearOptimistic();
+                const fillEl = document.getElementById("progressFill");
+                fillEl?.classList.add("progress-fill--done-pulse");
+                setTimeout(() => fillEl?.classList.remove("progress-fill--done-pulse"), 600);
+                progressHideDelay = 2000;
                 return;
             }
 
-            this.updateProgress(50, "Синтез в процессе...", isLarge ? "Это может занять время" : "Почти готово");
+            this.updateProgress(50, "Синтез в процессе...", chunkCount);
             const response = await this.api.synthesizePremium(formData, { signal: this.abortController().signal });
-            this.updateProgress(90, "Формирование аудио...", "Завершение...");
+            clearOptimistic();
+            this.updateProgress(90, "Формирование аудио...", chunkCount);
             const blob = await response.blob();
             const filename = parseFilenameFromDisposition(response.headers.get("content-disposition"));
             const outputType = response.headers.get("x-output-type") || "combined";
@@ -111,29 +165,57 @@ export class SynthesisModule {
 
             const audioUrl = URL.createObjectURL(blob);
             this.resources.currentAudioUrl = audioUrl;
-            this.onAudioReady?.({ audioUrl, filename, fileSize: blob.size });
-
-            if (isPartial) {
-                const warningText = partialMessage
-                    ? `Предупреждение: часть текста не была синтезирована (${partialMessage})`
-                    : "Предупреждение: часть текста не была синтезирована";
-                this.notify?.show(warningText, "warning");
-            }
+            this.resources.lastAudioBlob = blob;
+            this.resources.lastAudioFilename = filename;
+            this.onAudioReady?.({
+                audioUrl,
+                filename,
+                fileSize: blob.size,
+                blob,
+                partial: isPartial,
+                partialMessage,
+            });
 
             const details = outputType === "separate" && filesCount > 1
                 ? `Создано файлов: ${filesCount} (${filesCount - 1} частей + 1 общий)`
                 : `Файл: ${filename} (${formatSize(blob.size)})`;
-            this.updateProgress(100, "Готово", "0 сек");
+            this.updateProgress(100, "Готово!", chunkCount);
+            const fillElDone = document.getElementById("progressFill");
+            fillElDone?.classList.add("progress-fill--done-pulse");
+            setTimeout(() => fillElDone?.classList.remove("progress-fill--done-pulse"), 600);
             this.notify?.show(`✅ Синтез завершён. ${details}`, "success");
+            progressHideDelay = 2000;
         } catch (error) {
-            if (error.name === "AbortError") {
+            clearOptimistic();
+            if (error.name !== "AbortError") {
+                autoHideProgress = false;
+            } else {
+                progressHideDelay = 300;
+            }
+            const fillEl = document.getElementById("progressFill");
+            const textEl = document.getElementById("progressText");
+            const etaEl = document.getElementById("estimatedTime");
+            const isAbort = error.name === "AbortError";
+            if (fillEl) {
+                fillEl.style.width = "100%";
+                fillEl.classList.toggle("progress-fill--error", !isAbort);
+            }
+            if (textEl) {
+                textEl.textContent = isAbort ? "Отменено" : "Ошибка";
+            }
+            if (etaEl) etaEl.textContent = "";
+            if (this.onSynthesisErrorRecovery) {
+                this.onSynthesisErrorRecovery(error, { isAbort });
+            } else if (error.name === "AbortError") {
                 this.notify?.show("Синтез отменён", "warning");
             } else {
                 this.notify?.show(`❌ ${this.humanReadableError(error.message)}`, "error");
             }
         } finally {
             this.stopProcessing();
-            setTimeout(() => this.hideProgress(), 300);
+            if (autoHideProgress) {
+                setTimeout(() => this.hideProgress(), progressHideDelay);
+            }
             await this.onDone?.();
         }
     }
@@ -143,27 +225,13 @@ export class SynthesisModule {
         return this.resources.currentController;
     }
 
-    validateInput() {
-        const text = (this.elements.text?.value || "").trim();
-        if (!text) return "Введите текст для синтеза.";
-        if (text.length > 50000) return "Текст слишком длинный (макс. 50 000 символов).";
-
-        if (this.state.mixedLanguageMode && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
-            return "Выберите голос для русского и для английского.";
-        }
-
-        if (!this.state.mixedLanguageMode && !this.state.selectedVoice) {
-            return "Выберите голос.";
-        }
-
-        return null;
-    }
-
     buildFormData(text) {
         const formData = new FormData();
         formData.append("text", text);
 
-        if (this.state.mixedLanguageMode) {
+        const mixedPayload =
+            this.state.mixedLanguagePayload ?? this.state.mixedLanguageMode;
+        if (mixedPayload) {
             formData.append("voice", this.state.selectedVoiceRu);
             formData.append("voiceRu", this.state.selectedVoiceRu);
             formData.append("voiceEn", this.state.selectedVoiceEn);
@@ -188,14 +256,16 @@ export class SynthesisModule {
     }
 
     async runReaderMode(formData) {
+        if (!this.reader) {
+            this.notify?.show("Режим чтения недоступен", "error");
+            throw new Error("reader_unavailable");
+        }
         const data = await this.api.synthesizeReader(formData, { signal: this.abortController().signal });
 
-        if (data.partial) {
-            this.notify?.show(
-                "⚠️ Синтез выполнен частично — часть текста могла быть пропущена.",
-                "warning"
-            );
-        }
+        this.onPartialSynthesisUi?.({
+            active: Boolean(data.partial),
+            message: String(data.partial_message || ""),
+        });
         if (data.warnings?.length) {
             console.warn("Synthesis warnings:", data.warnings);
         }
@@ -212,29 +282,33 @@ export class SynthesisModule {
     }
 
     startProcessing() {
-        this.state.isProcessing = true;
-        if (!this.elements.synthesisBtn) return;
-        this.elements.synthesisBtn.disabled = true;
-        this.elements.synthesisBtn.classList.add("processing");
+        this.onSetProcessing?.(true);
     }
 
     stopProcessing() {
-        this.state.isProcessing = false;
-        if (!this.elements.synthesisBtn) return;
-        this.elements.synthesisBtn.disabled = false;
-        this.elements.synthesisBtn.classList.remove("processing");
+        this.onSetProcessing?.(false);
     }
 
     showProgress(totalChunks) {
         if (!this.elements.progressSection) return;
+        const fillEl = document.getElementById("progressFill");
+        if (fillEl) {
+            fillEl.classList.remove("progress-fill--error");
+        }
         this.elements.progressSection.classList.remove("hidden");
         this.elements.totalChunks && (this.elements.totalChunks.textContent = String(totalChunks));
         this.elements.currentChunk && (this.elements.currentChunk.textContent = "0");
-        this.elements.progressPercent && (this.elements.progressPercent.textContent = "0%");
-        this.updateProgress(0, "Подготовка фрагментов...", "Оценка времени...");
+        this.elements.progressPercent && (this.elements.progressPercent.textContent = "5%");
+        /** P0.1 — сразу 5% + «Подключаюсь к серверу...» */
+        this.updateProgress(5, "Подключаюсь к серверу...", totalChunks);
     }
 
-    updateProgress(percent, text = "", estimated = "") {
+    /**
+     * @param percent 0–100
+     * @param text короткий этап (если totalChunks<=1 — показывается как есть)
+     * @param totalChunks число фрагментов или уже переданный total из showProgress
+     */
+    updateProgress(percent, text = "", totalChunks = 1) {
         const fillEl = document.getElementById("progressFill");
         const textEl = document.getElementById("progressText");
         const etaEl = document.getElementById("estimatedTime");
@@ -242,13 +316,42 @@ export class SynthesisModule {
         const totalEl = this.elements.totalChunks;
 
         const safePercent = Math.max(0, Math.min(100, Number(percent) || 0));
-        fillEl && (fillEl.style.width = `${safePercent}%`);
+        const total = Number(totalEl?.textContent) || Number(totalChunks) || 1;
+        const current = Math.min(total, Math.max(0, Math.round((safePercent / 100) * total)));
+
+        if (fillEl) {
+            fillEl.style.width = `${safePercent}%`;
+            if (safePercent < 100) fillEl.classList.remove("progress-fill--error");
+        }
         this.elements.progressPercent && (this.elements.progressPercent.textContent = `${Math.round(safePercent)}%`);
-        if (textEl && text) textEl.textContent = text;
-        if (etaEl && estimated) etaEl.textContent = estimated;
+
+        if (textEl) {
+            /* P0.1: при малых % показываем переданный текст (optimistic), не «0 / N» */
+            if (total > 1 && safePercent < 100 && safePercent >= 15) {
+                textEl.textContent = `Обработка ${current} / ${total} фрагментов`;
+            } else if (safePercent >= 100) {
+                textEl.textContent = "Готово!";
+            } else {
+                textEl.textContent = text || "";
+            }
+        }
+
+        if (etaEl) {
+            if (safePercent >= 100) {
+                etaEl.textContent = "";
+                etaEl.classList.add("estimated-time--hidden");
+            } else {
+                etaEl.classList.remove("estimated-time--hidden");
+                const approxPerFragment = 2.5;
+                const sec = Math.max(
+                    1,
+                    Math.ceil((1 - safePercent / 100) * total * approxPerFragment),
+                );
+                etaEl.textContent = `≈ ${sec} сек`;
+            }
+        }
+
         if (chunkEl && totalEl) {
-            const total = Number(totalEl.textContent) || 1;
-            const current = Math.min(total, Math.max(0, Math.round((safePercent / 100) * total)));
             chunkEl.textContent = String(current);
         }
     }

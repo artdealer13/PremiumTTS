@@ -28,8 +28,8 @@ markers = [
 ]
 asyncio_mode = "auto"
 
-[tool.coverage.report]
-fail_under = 60
+# Порог покрытия не задаём здесь: при выборочном `pytest tests/test_foo.py` общий % падает
+# и coverage «ломает» прогон. Порог 60% задаётся в CI: `--cov-fail-under=60`.
 
 [tool.mypy]
 python_version = "3.11"

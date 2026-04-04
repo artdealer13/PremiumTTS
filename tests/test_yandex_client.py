@@ -1,5 +1,6 @@
 """Tests for Yandex client - httpx async version"""
 
+import os
 import unittest
 import sys
 import time
@@ -153,6 +154,88 @@ class TestYandexClient(unittest.TestCase):
             second_headers = mock_post.call_args_list[1].kwargs["headers"]
             self.assertEqual(first_headers["Authorization"], "Bearer api_key_value")
             self.assertEqual(second_headers["Authorization"], "Api-Key api_key_value")
+
+        asyncio.run(run())
+
+    def test_api_key_default_uses_api_key_scheme(self):
+        """Without YANDEX_API_KEY_HEADER, first request uses Api-Key (Yandex SpeechKit)."""
+
+        async def run():
+            mr = Mock()
+            mr.status_code = 200
+            mr.content = b"audio_data"
+            mr.text = ""
+
+            prev_header = os.environ.pop("YANDEX_API_KEY_HEADER", None)
+            try:
+                with patch.object(
+                    self.client.client, "post", new_callable=AsyncMock, return_value=mr
+                ) as mock_post:
+                    with patch("app.yandex_client.settings") as mock_settings:
+                        mock_settings.yandex_api_key = "api_key_value"
+                        out = await self.client.synthesize(
+                            text="test",
+                            voice="oksana",
+                            language="ru-RU",
+                            format="mp3",
+                            sample_rate="48000",
+                            folder_id="test_folder",
+                            iam_token="ignored",
+                        )
+            finally:
+                if prev_header is not None:
+                    os.environ["YANDEX_API_KEY_HEADER"] = prev_header
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 1)
+            _, kwargs = mock_post.call_args
+            self.assertEqual(kwargs["headers"]["Authorization"], "Api-Key api_key_value")
+
+        asyncio.run(run())
+
+    def test_api_key_auth_api_key_401_retries_with_bearer(self):
+        """If default Api-Key is rejected, client retries once with Bearer."""
+
+        async def run():
+            unauthorized = Mock()
+            unauthorized.status_code = 401
+            unauthorized.text = "Unauthorized"
+            unauthorized.content = b""
+
+            success = Mock()
+            success.status_code = 200
+            success.text = ""
+            success.content = b"audio_data"
+
+            prev_header = os.environ.pop("YANDEX_API_KEY_HEADER", None)
+            try:
+                with patch.object(
+                    self.client.client,
+                    "post",
+                    new_callable=AsyncMock,
+                    side_effect=[unauthorized, success],
+                ) as mock_post:
+                    with patch("app.yandex_client.settings") as mock_settings:
+                        mock_settings.yandex_api_key = "api_key_value"
+                        out = await self.client.synthesize(
+                            text="test",
+                            voice="oksana",
+                            language="ru-RU",
+                            format="mp3",
+                            sample_rate="48000",
+                            folder_id="test_folder",
+                            iam_token="ignored",
+                        )
+            finally:
+                if prev_header is not None:
+                    os.environ["YANDEX_API_KEY_HEADER"] = prev_header
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 2)
+            first_headers = mock_post.call_args_list[0].kwargs["headers"]
+            second_headers = mock_post.call_args_list[1].kwargs["headers"]
+            self.assertEqual(first_headers["Authorization"], "Api-Key api_key_value")
+            self.assertEqual(second_headers["Authorization"], "Bearer api_key_value")
 
         asyncio.run(run())
 

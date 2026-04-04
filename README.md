@@ -338,7 +338,12 @@ The project uses automated checks to prevent breaking changes:
 
 # Full regression test suite
 ./scripts/full_check.sh
+
+# Pytest + Vitest (полный автотест backend + JS-модулей)
+npm run test:all
 ```
+
+Подробнее: **[docs/TESTING.md](docs/TESTING.md)** (два слоя: `pytest` и `vitest`).
 
 Checks include:
 - Code linting (ruff)

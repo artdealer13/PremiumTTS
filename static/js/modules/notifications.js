@@ -7,7 +7,7 @@ export class NotificationCenter {
         this.maxToasts = options.maxToasts || 4;
     }
 
-    show(message, type = "info") {
+    show(message, type = "info", options = {}) {
         if (this.statusEl) {
             this.statusEl.className = `status-message status-${type}`;
             this.statusEl.innerHTML = message;
@@ -25,10 +25,31 @@ export class NotificationCenter {
         const toast = document.createElement("div");
         toast.className = `toast ${type}`;
         toast.setAttribute("role", type === "error" ? "alert" : "status");
-        toast.innerHTML = `
-            <i class="fas ${iconMap[type] || iconMap.info} toast-icon"></i>
-            <div class="toast-content">${message}</div>
-        `;
+
+        const icon = document.createElement("i");
+        icon.className = `fas ${iconMap[type] || iconMap.info} toast-icon`;
+        const content = document.createElement("div");
+        content.className = "toast-content";
+        content.textContent = message;
+        toast.appendChild(icon);
+        toast.appendChild(content);
+
+        if (options.actionLabel && typeof options.onAction === "function") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className =
+                "toast-action-btn ml-2 shrink-0 rounded-md border border-white/20 px-2 py-1 text-xs hover:bg-white/10";
+            btn.textContent = options.actionLabel;
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                try {
+                    options.onAction();
+                } catch {
+                    /* ignore */
+                }
+            });
+            toast.appendChild(btn);
+        }
 
         this.toastContainer.appendChild(toast);
 

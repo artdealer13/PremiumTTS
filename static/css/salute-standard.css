@@ -1,0 +1,493 @@
+body {
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: var(--font-family);
+    font-size: var(--font-size-body);
+}
+
+.bg-animation {
+    display: none;
+}
+
+.container {
+    max-width: 980px;
+}
+
+.header--visual {
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+}
+
+.header__inner--bar {
+    min-height: 48px;
+}
+
+.header-brand {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: -0.02em;
+}
+
+.main-card {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: var(--space-4) 0 var(--space-2);
+}
+
+.main-card:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: transparent;
+}
+
+.voice-row {
+    margin-bottom: 10px;
+}
+
+.header-voice-select,
+.voice-row-select {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    min-width: 300px;
+    height: 38px;
+    border-radius: var(--radius-input);
+    font-size: var(--font-size-label);
+}
+
+.text-area {
+    min-height: 220px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-input);
+    background: #12161d;
+    color: var(--text-primary);
+    font-size: var(--font-size-body);
+}
+
+.text-area::placeholder {
+    color: var(--text-secondary);
+}
+
+.text-area:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(232, 143, 42, 0.2);
+}
+
+.char-counter {
+    font-size: var(--font-size-caption);
+    color: var(--text-secondary);
+}
+
+.ssml-pill-row {
+    margin-top: 8px;
+    min-height: 32px;
+    gap: 6px;
+}
+
+.ssml-pill {
+    background: #1c222c;
+    border: 1px solid #3a424f;
+    color: #d9dfe8;
+    border-radius: 999px;
+    font-size: var(--font-size-caption);
+    padding: var(--space-1) var(--space-3);
+}
+
+.ssml-pill:hover {
+    border-color: #4b5563;
+}
+
+.ssml-pill.is-active {
+    background: #2b3340;
+    border-color: #667085;
+}
+
+.text-links-row {
+    margin-top: 6px;
+    color: var(--text-secondary);
+}
+
+/* F1 — нейтральная CTA (не яркий акцент) */
+.synthesis-btn--quiet.synthesis-btn--neutral-cta {
+    background: #2a2a2e !important;
+    border: 1px solid #3f3f46 !important;
+    color: #d4d4d8 !important;
+    border-radius: 8px;
+    padding: 12px 32px;
+    min-height: 44px;
+    font-size: 16px;
+    font-weight: 400;
+    width: auto;
+    max-width: max-content;
+    box-shadow: none;
+}
+
+.synthesis-btn--quiet.synthesis-btn--neutral-cta:hover:not(:disabled) {
+    background: #333338 !important;
+    border-color: #52525b !important;
+}
+
+.synthesis-btn--quiet.synthesis-btn--neutral-cta:active:not(:disabled) {
+    background: #1a1a1e !important;
+    transform: scale(0.98);
+}
+
+.synthesis-btn--quiet.synthesis-btn--neutral-cta:disabled {
+    opacity: 0.3;
+}
+
+.synthesis-primary-slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+}
+
+.synthesis-action-wrap--minimal {
+    margin-bottom: 1.5rem;
+}
+
+/* Sprint L3 — pills + счётчик; L2 — воздух до истории */
+.ssml-pill-row--spread {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    width: 100%;
+}
+
+.ssml-pill-row__pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.ssml-pill-row__pills::-webkit-scrollbar {
+    display: none;
+}
+
+.ssml-pill-row__counter {
+    position: static;
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.file-upload-status-row {
+    min-height: 1rem;
+    margin-top: 0.25rem;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+}
+
+/* Sprint S5 — пакетный режим (---) */
+.batch-mode-row {
+    margin-top: 0.65rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+.batch-mode-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: var(--font-size-caption, 0.8rem);
+    color: var(--text-secondary);
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+.batch-mode-label input {
+    margin-top: 0.15rem;
+    flex-shrink: 0;
+    accent-color: var(--accent, #e88f2a);
+}
+
+.batch-mode-label code {
+    font-size: 0.85em;
+    padding: 0.05em 0.25em;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.25);
+    color: var(--text-primary, #e5e7eb);
+}
+
+.batch-mode-count {
+    margin-top: 0.35rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.batch-mode-count strong {
+    color: var(--accent, #e88f2a);
+    font-weight: 600;
+}
+
+.batch-mode-help {
+    margin: 0.4rem 0 0;
+    font-size: 0.7rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    opacity: 0.92;
+}
+
+.batch-mode-help code {
+    font-size: 0.85em;
+    padding: 0.05em 0.2em;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.2);
+}
+
+/* Sprint S1 — видимая строка «MP3 · 48 kHz» под счётчиком; клик → quick settings */
+.synthesis-format-summary-row {
+    margin-top: 6px;
+    width: 100%;
+}
+
+.synthesis-format-summary {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    font: inherit;
+    font-size: var(--font-size-caption, 0.75rem);
+    line-height: 1.35;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    padding: 4px 2px;
+    margin: 0;
+    cursor: pointer;
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 3px;
+    transition:
+        color 0.15s ease,
+        text-decoration-color 0.15s ease;
+}
+
+.synthesis-format-summary:hover,
+.synthesis-format-summary:focus-visible {
+    color: var(--text-primary, #e5e7eb);
+    text-decoration-color: var(--accent, #e88f2a);
+    outline: none;
+}
+
+/* Sprint S3 — частичный синтез: бейдж под плеером */
+.partial-synthesis-badge__main {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+.partial-synthesis-badge__icon {
+    flex-shrink: 0;
+    line-height: 1.2;
+    font-size: 1rem;
+    opacity: 0.9;
+}
+
+.partial-synthesis-badge__lead {
+    min-width: 0;
+}
+
+.partial-synthesis-badge__more {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0 0 0 0.25rem;
+    font: inherit;
+    font-size: inherit;
+    color: var(--accent, #e88f2a);
+    background: none;
+    border: none;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+}
+
+.partial-synthesis-badge__more:hover,
+.partial-synthesis-badge__more:focus-visible {
+    color: #f0a64d;
+    outline: none;
+}
+
+/* Sprint L2 — прогресс только во время синтеза (скрыт по умолчанию в HTML) */
+.progress-section.hidden {
+    display: none !important;
+}
+
+.synthesis-status-panel-hidden {
+    display: none !important;
+}
+
+.synthesis-meta-summary {
+    color: var(--text-secondary);
+}
+
+.files-section {
+    margin-top: var(--space-2);
+    padding: var(--space-2) 0 0;
+    border: none;
+    background: transparent;
+}
+
+/* F3 — заголовок истории */
+.history-section-title {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.history-count-num {
+    font-weight: 400;
+}
+
+/* F6 — Play/Download как спокойные ссылки */
+.unified-history-row {
+    padding: 0.45rem 0.35rem;
+    border-radius: 8px;
+    margin-bottom: 0.25rem;
+    border: 1px solid transparent;
+}
+
+.unified-history-row:hover {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.06);
+}
+
+.unified-history-line {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.unified-history-main {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.875rem;
+    color: var(--text-primary);
+    line-height: 1.35;
+}
+
+.unified-history-size {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.unified-history-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+button.history-action,
+a.history-action {
+    background: transparent;
+    border: none;
+    color: #71717a;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 4px 8px;
+    text-decoration: none;
+    border-radius: 4px;
+}
+
+button.history-action:hover,
+a.history-action:hover {
+    color: #a1a1aa;
+}
+
+.unified-history-row:hover .history-action {
+    color: #d4d4d8;
+}
+
+.history-remove-btn {
+    opacity: 0.35;
+}
+
+.unified-history-row:hover .history-remove-btn {
+    opacity: 1;
+}
+
+/* F7 — счётчик + справка */
+.char-counter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin-top: 0.35rem;
+    gap: 0.75rem;
+}
+
+.char-counter-left {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.char-counter-help {
+    font-size: 0.75rem;
+    color: #52525b;
+}
+
+.file-upload-status-inline {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+}
+
+.quick-settings-btn--header {
+    opacity: 0.55;
+    font-size: 0.95rem;
+}
+
+.header-quick-settings .quick-settings-popover {
+    right: 0;
+    left: auto;
+}
+
+.audio-section {
+    border: 1px solid #2a313b;
+    background: #10151c;
+}
+
+@media (max-width: 900px) {
+    .voice-row-select,
+    .header-voice-select {
+        min-width: 220px;
+    }
+}
+
+@media (max-width: 768px) {
+    .header__inner--bar {
+        min-height: 56px;
+    }
+
+    .header-brand {
+        font-size: 14px;
+    }
+
+    .voice-row {
+        gap: 8px;
+    }
+
+    .voice-row-select,
+    .header-voice-select {
+        min-width: 100%;
+    }
+
+    .history-section-title {
+        font-size: 16px;
+    }
+}

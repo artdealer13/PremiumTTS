@@ -20,12 +20,7 @@ export class ReaderModule {
 
         const active = this.state.readerModeActive;
         this.elements.readerModeToggle?.classList.toggle("reader-active", active);
-        this.elements.readerModeToggle?.classList.toggle("ring-2", active);
-        this.elements.readerModeToggle?.classList.toggle("ring-indigo-400", active);
-        this.elements.readerModeToggle?.classList.toggle("bg-indigo-500/30", active);
-
-        // processTextBtn виден только когда reader mode активен
-        this.elements.processTextBtn?.classList.toggle("hidden", !active);
+        this.elements.readerModeToggle?.setAttribute("aria-expanded", active ? "true" : "false");
 
         if (active) {
             this.elements.readerPanel?.classList.remove("hidden");
@@ -120,7 +115,8 @@ export class ReaderModule {
             .replace(/^[«\"'([\-–—]+/g, "")
             .replace(/[»\"'.!?,;:)\]–—]+$/g, "");
 
-        const tokenPattern = /(\s+|[«\""][^»\""]+[»\""]|[\p{L}\p{N}]+(?:[-–—'][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}])/gu;
+        /* Sprint S0.1: без \\p{} — совместимость; RU/EN + базовая латиница с диакритикой */
+        const tokenPattern = /(\s+|[«\""][^»\""]+[»\""]|[A-Za-zА-Яа-яЁё0-9\u00C0-\u024F]+(?:[-–—'][A-Za-zА-Яа-яЁё0-9\u00C0-\u024F]+)*|[^\sA-Za-zА-Яа-яЁё0-9\u00C0-\u024F])/g;
         const paragraphs = text.split(/\n\s*\n|\n/).filter((p) => p.trim());
 
         let wordIdx = 0;
@@ -154,6 +150,11 @@ export class ReaderModule {
 
         return { html, wordCount: wordIdx, enTerms };
     }
+}
+
+/** Удобный экспорт для тестов и внешних вызовов (логика = `ReaderModule.textToSmartSpans`). */
+export function textToSmartSpans(text) {
+    return ReaderModule.textToSmartSpans(text);
 }
 
 export default ReaderModule;

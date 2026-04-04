@@ -509,7 +509,7 @@ class YandexClient:
         if api_key:
             # API key auth mode
             api_key_auth_type = self._resolve_api_key_auth_type(
-                os.environ.get("YANDEX_API_KEY_HEADER", "Bearer")
+                os.environ.get("YANDEX_API_KEY_HEADER", "Api-Key")
             )
             auth_val = f"{api_key_auth_type} {api_key}"
             headers = {

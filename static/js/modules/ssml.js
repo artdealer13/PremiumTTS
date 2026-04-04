@@ -9,11 +9,14 @@
  */
 export function isValidSsmlText(text) {
     if (!text) return false;
-    if (!/^\s*<speak[\s>]/i.test(text) || !/<\/speak>\s*$/i.test(text)) {
+    const t = text.trim();
+    if (!/^<speak[\s>]/i.test(t) || !/<\/speak>\s*$/i.test(t)) {
         return false;
     }
+    if (typeof DOMParser === "undefined") return false;
     try {
-        const parsed = new DOMParser().parseFromString(text, "application/xml");
+        const src = /^<\?xml/i.test(t) ? t : `<?xml version="1.0" encoding="UTF-8"?>${t}`;
+        const parsed = new DOMParser().parseFromString(src, "application/xml");
         return !parsed.querySelector("parsererror");
     } catch (_) {
         return false;

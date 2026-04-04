@@ -29,6 +29,30 @@ FAKE_SA = {
 # Record (text, voice, language) for each synthesize call — used by voice-per-segment tests
 SYNTHESIZE_CALLS = []
 
+# Кэш валидного MP3: старый мок (\xff\xfb + нули) FFmpeg 7.x не декодирует → падает combine_chunks
+# при mixed с несколькими сегментами (test_synthesize_v2_mixed_language_boundaries_regression).
+_MOCK_MP3_BYTES = None
+
+
+def _mock_mp3_payload() -> bytes:
+    """Короткий тишина-MP3, который pydub/ffmpeg реально декодируют (как в audio_processor)."""
+    global _MOCK_MP3_BYTES
+    if _MOCK_MP3_BYTES is not None:
+        return _MOCK_MP3_BYTES
+    from io import BytesIO
+
+    from pydub import AudioSegment
+
+    buf = BytesIO()
+    AudioSegment.silent(duration=120).export(
+        buf,
+        format="mp3",
+        bitrate="128k",
+        parameters=["-ar", "48000", "-ac", "1"],
+    )
+    _MOCK_MP3_BYTES = buf.getvalue()
+    return _MOCK_MP3_BYTES
+
 
 def _mock_yandex_client():
     m = MagicMock()
@@ -36,7 +60,7 @@ def _mock_yandex_client():
 
     def _record_synth(*args, **kwargs):
         SYNTHESIZE_CALLS.append((args[0], args[1], args[2]))  # text, voice, lang
-        return b"\xff\xfb\x90\x00" + b"\x00" * 200
+        return _mock_mp3_payload()
 
     m.synthesize = AsyncMock(side_effect=_record_synth)
     m.synthesize_with_retry = AsyncMock(side_effect=_record_synth)
@@ -94,7 +118,8 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             ct = r.headers.get("content-type", "")
             self.assertTrue("text/html" in ct or "text/html" in str(ct))
-            self.assertIn("MAgNOlia", r.text or "")
+            # Главная отдаёт HTML с брендом (шаблон: «Magnolia TTS»)
+            self.assertIn("Magnolia", r.text or "")
 
         _run(_test())
 
