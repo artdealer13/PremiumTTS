@@ -231,6 +231,14 @@
                     <span><b>Формат:</b> <span id="resultCardFormat">—</span></span>
                 </div>
                 <p id="resultCardMessage" class="synthesis-result-card__message">Ожидание синтеза</p>
+                <div id="resultCardWarnings" class="synthesis-result-card__warnings hidden" hidden>
+                    <ul id="resultCardWarningsList"></ul>
+                </div>
+                <div class="synthesis-result-card__actions">
+                    <button type="button" id="resultOpenReaderBtn" class="btn-secondary" aria-label="Открыть режим чтения">
+                        Читать
+                    </button>
+                </div>
             </div>
             <div id="audioWaitingBlock" class="hidden mb-3">
                 <div class="audio-waiting-pulse rounded-lg" role="progressbar" aria-label="Ожидание аудио"></div>

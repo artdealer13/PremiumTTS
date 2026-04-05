@@ -115,6 +115,7 @@ export class PremiumApp {
             voicesFallbackActive: false,
             voiceLoadAttempts: 0,
             lastSynthesisMeta: { ssmlEnabled: false, ssmlAuto: false },
+            resultCardWarnings: { preflight: [], runtime: [] },
             /** Sprint P2.3 / S5 — пакет по разделителю --- */
         };
         /** Sprint S3.3 — принудительный сброс «залипшего» синтеза */
@@ -193,6 +194,9 @@ export class PremiumApp {
             resultCardLanguage: byId("resultCardLanguage"),
             resultCardFormat: byId("resultCardFormat"),
             resultCardMessage: byId("resultCardMessage"),
+            resultCardWarnings: byId("resultCardWarnings"),
+            resultCardWarningsList: byId("resultCardWarningsList"),
+            resultOpenReaderBtn: byId("resultOpenReaderBtn"),
             preflightPanel: byId("preflightPanel"),
             preflightList: byId("preflightList"),
 
@@ -775,6 +779,14 @@ export class PremiumApp {
                 has_audio_ready: Boolean(audioSection && !audioSection.classList.contains("hidden")),
             });
         });
+        this.elements.resultOpenReaderBtn?.addEventListener("click", () => {
+            const text = (this.elements.text?.value || "").trim();
+            if (!text) {
+                this.notify.show("Сначала введите текст для режима чтения.", "info");
+                return;
+            }
+            this.reader?.toggle();
+        });
         this.elements.qualityPreset?.addEventListener("change", (event) => {
             this.presets.apply(event.target.value);
             this.refreshPresetUI();
@@ -1143,6 +1155,7 @@ export class PremiumApp {
 
     onSynthesisSuccess() {
         this.frontendHealth.lastSynthesisError = null;
+        this.setResultRuntimeWarnings([]);
         this.renderHealthIndicatorUI();
         clearTimeout(this._statusSuccessTimer);
         this.setStatus("success", "Готово!");
@@ -1157,6 +1170,7 @@ export class PremiumApp {
     onSynthesisError(humanMessage) {
         clearTimeout(this._statusSuccessTimer);
         this._statusSuccessTimer = null;
+        this.setResultRuntimeWarnings([humanMessage]);
         this.frontendHealth.lastSynthesisError = {
             message: humanMessage,
             ts: new Date().toISOString(),
@@ -1255,8 +1269,39 @@ export class PremiumApp {
         });
     }
 
+    setResultRuntimeWarnings(warnings = []) {
+        this.state.resultCardWarnings.runtime = (warnings || []).filter(Boolean);
+        this.renderResultCardWarnings();
+    }
+
+    renderResultCardWarnings() {
+        const wrap = this.elements.resultCardWarnings;
+        const list = this.elements.resultCardWarningsList;
+        if (!wrap || !list) return;
+
+        const merged = Array.from(
+            new Set([
+                ...(this.state.resultCardWarnings.preflight || []),
+                ...(this.state.resultCardWarnings.runtime || []),
+            ].filter(Boolean))
+        );
+
+        if (!merged.length) {
+            wrap.classList.add("hidden");
+            wrap.setAttribute("hidden", "");
+            list.innerHTML = "";
+            return;
+        }
+
+        list.innerHTML = merged.map((msg) => `<li>${msg}</li>`).join("");
+        wrap.classList.remove("hidden");
+        wrap.removeAttribute("hidden");
+    }
+
     updatePreflightPanel() {
         const warnings = this.collectPreflightWarnings();
+        this.state.resultCardWarnings.preflight = warnings;
+        this.renderResultCardWarnings();
         renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
     }
 
@@ -1723,6 +1768,7 @@ export class PremiumApp {
         if (!wrap) return;
 
         if (!active) {
+            this.setResultRuntimeWarnings([]);
             wrap.classList.add("hidden");
             wrap.setAttribute("hidden", "");
             details?.classList.add("hidden");
@@ -1736,6 +1782,9 @@ export class PremiumApp {
 
         wrap.classList.remove("hidden");
         wrap.removeAttribute("hidden");
+        this.setResultRuntimeWarnings([
+            message || "Синтез частично завершён, проверьте детали.",
+        ]);
         this.updateResultCard({
             status: "partial",
             message: message || "Синтез частично завершён, проверьте детали.",
