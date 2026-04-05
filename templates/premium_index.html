@@ -301,8 +301,37 @@
         </section>
 
         <section class="history-section files-section rounded-2xl ring-1 ring-white/10">
-            <h3 class="history-section-title m-0 mb-3">История синтезов <span id="historyCount" class="history-count-num">0</span></h3>
-            <div id="unifiedHistoryList"></div>
+            <div class="history-section-head">
+                <h3 class="history-section-title m-0">История синтезов</h3>
+                <span id="historyCount" class="history-count-num">0</span>
+            </div>
+            <div id="unifiedHistoryList" class="history-cards-grid" aria-live="polite"></div>
+
+            <template id="historyCardTemplate">
+                <article class="history-synth-card" data-history-card>
+                    <div class="history-synth-card__wave-wrap">
+                        <div class="history-synth-card__wave" data-wave-container>
+                            <div class="history-synth-card__wave-fallback" aria-hidden="true">
+                                <span></span><span></span><span></span><span></span><span></span>
+                                <span></span><span></span><span></span><span></span><span></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="history-synth-card__content">
+                        <p class="history-synth-card__preview" data-card-preview></p>
+                        <div class="history-synth-card__meta">
+                            <span data-card-date></span>
+                            <span data-card-voice></span>
+                            <span data-card-size></span>
+                        </div>
+                    </div>
+                    <div class="history-synth-card__actions">
+                        <button type="button" class="history-card-btn history-card-btn--play" data-card-play-key="" aria-label="Воспроизвести">Play</button>
+                        <a class="history-card-btn" data-card-download href="#" download>Download</a>
+                        <button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="" aria-label="Удалить">Delete</button>
+                    </div>
+                </article>
+            </template>
         </section>
     </main>
 
@@ -376,6 +405,7 @@
     </div>
 
     <script src="/static/js/highlight-player.js?v=20260219-polish1"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.min.js"></script>
     <script type="module" src="/static/js/app.js?v=20260314-modules3"></script>
 </body>
 </html> 
