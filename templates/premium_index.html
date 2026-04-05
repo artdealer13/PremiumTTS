@@ -15,9 +15,6 @@
     <link rel="stylesheet" href="/static/css/highlight-player.css?v={{ css_v2 }}">
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/ui-visual-sprint.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/sprint4-product.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/design-polish.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/salute-standard.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
@@ -68,9 +65,7 @@
         <form id="ttsForm" class="main-card rounded-3xl shadow-premium ring-1 ring-white/10">
             <!-- Block A: Text Input -->
             <section class="form-section form-section--text-hero">
-                <div id="quickRepeatRow" class="quick-actions-bar hidden">
-                    <button type="button" id="quickRepeatBtn" class="btn-quick-repeat" title="Применить голос и пресет последнего успешного синтеза"></button>
-                </div>
+                <div id="quickRepeatRow" class="quick-actions-bar hidden" hidden></div>
                 <div class="voice-row">
                     <label class="sr-only" for="voiceSelectRu">Основной голос</label>
                     <select id="voiceSelectRu" class="header-voice-select voice-row-select" aria-label="Выбор основного голоса">
@@ -102,16 +97,10 @@
                 </div>
                 <div class="ssml-pill-row ssml-pill-row--spread" role="group" aria-label="Быстрые настройки синтеза">
                     <div class="ssml-pill-row__pills">
-                    <button type="button" class="ssml-pill" data-pill-group="ssml" data-pill-value="pause">Пауза</button>
-                    <button type="button" class="ssml-pill" data-pill-group="ssml" data-pill-value="stress">Ударение</button>
-                    <button type="button" class="ssml-pill" data-pill-group="ssml" data-pill-value="whisper">Шёпот</button>
                     <button type="button" class="ssml-pill" data-pill-group="emotion" data-pill-value="neutral">Нейтральный</button>
-                    <button type="button" class="ssml-pill" data-pill-group="emotion" data-pill-value="good">Радость</button>
-                    <button type="button" class="ssml-pill" data-pill-group="emotion" data-pill-value="evil">Грусть</button>
                     <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="0.8">0.8x</button>
                     <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="1.0">1.0x</button>
                     <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="1.2">1.2x</button>
-                    <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="1.5">1.5x</button>
                     <input type="file" id="textFile" accept=".txt,.srt,.ssml,.xml,.md" class="hidden" aria-label="Загрузить текстовый файл">
                     <button type="button" id="uploadBtn" class="upload-btn upload-btn--link ssml-upload-link" aria-label="Загрузить текстовый файл" aria-controls="text">
                         Загрузить файл
@@ -124,30 +113,12 @@
                 <div class="file-upload-status-row">
                     <span id="fileUploadStatus" class="file-upload-status-inline" aria-live="polite"></span>
                 </div>
-                <!-- Sprint S5: пакетный синтез (разделитель ---) -->
-                <div class="batch-mode-row" id="batchModeRow">
-                    <label class="batch-mode-label">
-                        <input
-                            type="checkbox"
-                            id="batchModeCheckbox"
-                            autocomplete="off"
-                            aria-describedby="batchModeHelpText"
-                        />
-                        <span>Несколько фрагментов (разделитель <code>---</code> на отдельной строке)</span>
-                    </label>
-                    <div
-                        id="batchFragmentCountWrap"
-                        class="batch-mode-count hidden"
-                        aria-live="polite"
-                        hidden
-                    >
-                        Фрагментов: <strong id="batchFragmentCount">1</strong>
-                    </div>
-                    <p id="batchModeHelpText" class="batch-mode-help">
-                        Каждый блок синтезируется отдельно; в плеере останется последний файл. Пример: первый абзац, строка
-                        <code>---</code>, второй абзац.
-                    </p>
+
+                <div id="preflightPanel" class="preflight-panel hidden" role="status" aria-live="polite" hidden>
+                    <strong class="preflight-panel__title">Preflight-проверки</strong>
+                    <ul id="preflightList" class="preflight-panel__list"></ul>
                 </div>
+
                 <!-- Sprint S1: формат и частота без открытия ⚙; клик открывает quick settings -->
                 <div class="synthesis-format-summary-row">
                     <button
@@ -163,8 +134,7 @@
                 </div>
             </section>
 
-            <section id="compatLayer" class="form-section hidden" aria-hidden="true">
-                <!-- Compatibility layer: legacy ids kept for current JS wiring -->
+            <div id="synthesisHiddenInputs" class="hidden" aria-hidden="true">
                 <input type="checkbox" id="mixedLanguageCheckbox" class="sr-only" name="mixedLanguage" autocomplete="off" />
                 <div id="voiceLoadError" class="hidden"></div>
                 <button type="button" id="retryVoicesBtn" class="hidden">Retry</button>
@@ -204,7 +174,7 @@
                 <input type="radio" name="outputType" value="combined" checked class="hidden">
                 <input type="radio" name="outputType" value="separate" class="hidden">
                 <p id="synthesisStatusHint" class="sr-only" aria-hidden="true"></p>
-            </section>
+            </div>
 
             <!-- Block C: Main Action -->
             <section class="form-section synthesis-action-wrap synthesis-action-wrap--minimal">
@@ -253,6 +223,18 @@
                 <i class="fas fa-volume-up text-indigo-400"></i>
                 <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Готовое аудио</span>
             </h3>
+            <div id="synthesisResultCard" class="synthesis-result-card mb-4" role="status" aria-live="polite">
+                <div class="synthesis-result-card__head">
+                    <strong id="resultCardTitle">Результат синтеза</strong>
+                    <span id="resultCardStatus" class="synthesis-result-card__status synthesis-result-card__status--idle">idle</span>
+                </div>
+                <div class="synthesis-result-card__meta">
+                    <span><b>Голос:</b> <span id="resultCardVoice">—</span></span>
+                    <span><b>Язык:</b> <span id="resultCardLanguage">—</span></span>
+                    <span><b>Формат:</b> <span id="resultCardFormat">—</span></span>
+                </div>
+                <p id="resultCardMessage" class="synthesis-result-card__message">Ожидание синтеза</p>
+            </div>
             <div id="audioWaitingBlock" class="hidden mb-3">
                 <div class="audio-waiting-pulse rounded-lg" role="progressbar" aria-label="Ожидание аудио"></div>
                 <p class="text-xs text-slate-400 mt-2">Подготовка аудио…</p>
@@ -266,9 +248,6 @@
                 <a id="audioDownloadBtn" href="#" download class="audio-download-btn btn-secondary">
                     <i class="fas fa-download"></i> Скачать
                 </a>
-                <button type="button" id="shareAudioBtn" class="btn-secondary text-sm px-3 py-2 rounded-lg" title="Поделиться файлом">
-                    📤 Поделиться
-                </button>
             </div>
             <!-- Sprint S3: устойчивый бейдж до следующего полного синтеза -->
             <div
@@ -379,124 +358,7 @@
             return error; // Default: return original error
         }
 
-        // Keyboard shortcuts hint
-        console.log('%c⌨️ Горячие клавиши:', 'font-weight: bold; font-size: 14px; color: #667eea');
-        console.log('Ctrl/Cmd + Enter — запустить синтез');
-        console.log('Escape — отменить синтез');
-        console.log('Tab — переход по элементам формы');
-        console.log('? — открыть подсказку');
-
-        // Keyboard Shortcuts Modal
-        function showShortcutsModal() {
-            const modal = document.getElementById('shortcutsModal');
-            modal.classList.add('show');
-            document.body.style.overflow = 'hidden';
-            
-            // Analytics
-            if (window.app && window.app.trackEvent) {
-                window.app.trackEvent('shortcuts_modal_opened');
-            }
-        }
-
-        function hideShortcutsModal() {
-            const modal = document.getElementById('shortcutsModal');
-            modal.classList.remove('show');
-            document.body.style.overflow = 'auto';
-        }
-
-        // Show modal on ? key
-        document.addEventListener('keydown', (e) => {
-            if (e.key === '?' && !e.target.matches('input, textarea')) {
-                e.preventDefault();
-                showShortcutsModal();
-            }
-            if (e.key === 'Escape') {
-                hideShortcutsModal();
-            }
-        });
-
-        // Close modal on backdrop click
-        document.querySelector('#shortcutsModal')?.addEventListener('click', (e) => {
-            if (e.target.id === 'shortcutsModal') {
-                hideShortcutsModal();
-            }
-        });
     </script>
-
-    <!-- Keyboard Shortcuts Modal -->
-    <div id="shortcutsModal" class="shortcuts-modal">
-        <div class="shortcuts-content">
-            <div class="shortcuts-header">
-                <h2 class="shortcuts-title">
-                    <i class="fas fa-keyboard" aria-hidden="true"></i>
-                    Горячие клавиши
-                </h2>
-                <button class="close-modal" onclick="hideShortcutsModal()" aria-label="Закрыть окно">
-                    <i class="fas fa-times" aria-hidden="true"></i>
-                </button>
-            </div>
-
-            <div class="shortcut-section">
-                <div class="shortcut-section-title">Синтез</div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Запустить синтез речи</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Ctrl</span>
-                        <span class="key">Enter</span>
-                    </div>
-                </div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Отменить синтез</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Esc</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="shortcut-section">
-                <div class="shortcut-section-title">Навигация</div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Переход по элементам формы</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Tab</span>
-                    </div>
-                </div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Открыть загрузку файла</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Ctrl</span>
-                        <span class="key">O</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="shortcut-section">
-                <div class="shortcut-section-title">Справка</div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Показать это окно</span>
-                    <div class="shortcut-keys">
-                        <span class="key">?</span>
-                    </div>
-                </div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Закрыть окно</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Esc</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="mt-4 text-center">
-                <button type="button" class="text-xs text-indigo-300 hover:underline" onclick="restartMagnoliaOnboarding?.()">
-                    Повторить обучение
-                </button>
-            </div>
-
-            <div class="mt-6 border-t border-slate-700 pt-4 text-center text-xs text-slate-400">
-                💡 Подсказка: нажмите <span class="key inline-block mx-1">?</span>, чтобы открыть горячие клавиши
-            </div>
-        </div>
-    </div>
 
     <div id="confirmModal" class="hidden fixed inset-0 z-[2100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="w-full max-w-md rounded-xl border border-rose-400/40 bg-slate-900 p-5 shadow-2xl">

@@ -8,10 +8,20 @@ import { installKeyboardShortcuts, formatShortcut } from "./modules/shortcuts.js
 import { installGlobalDragDrop } from "./modules/dragDrop.js";
 import * as quickActions from "./modules/quickActions.js";
 import * as settingsPersistence from "./modules/settingsPersistence.js";
-import { startOnboardingFlow, resetOnboarding } from "./modules/onboarding.js";
-import { splitBatchText, countBatchFragments } from "./modules/batchMode.js";
 import { createSynthesisErrorHandler } from "./modules/synthesisErrorRecovery.js";
-import { tryWebShareFile, copyTextToClipboard } from "./modules/shareUi.js";
+import {
+    getResultCardLanguageLabel,
+    getResultCardVoiceLabel,
+    updateResultCard as updateResultCardView,
+} from "./modules/resultCard.js";
+import {
+    collectPreflightWarnings as collectPreflightWarningsView,
+    renderPreflightPanel,
+} from "./modules/preflight.js";
+import {
+    ensureValidVoiceSelection as ensureValidVoiceSelectionView,
+    renderVoiceSelects as renderVoiceSelectsView,
+} from "./modules/voicesUI.js";
 
 const fallbackVoices = {
     "ru-RU": [
@@ -103,8 +113,6 @@ export class PremiumApp {
             voicesFallbackActive: false,
             voiceLoadAttempts: 0,
             /** Sprint P2.3 / S5 — пакет по разделителю --- */
-            batchMode:
-                typeof localStorage !== "undefined" && localStorage.getItem("pref_batch_mode") === "1",
         };
         /** Sprint S3.3 — принудительный сброс «залипшего» синтеза */
         this._processingSafetyTimer = null;
@@ -175,11 +183,16 @@ export class PremiumApp {
             audioSection: byId("audioSection"),
             audioPlayer: byId("audioPlayer"),
             audioFileName: byId("audioFileName"),
+            audioFileSize: byId("audioFileSize"),
             audioDownloadBtn: byId("audioDownloadBtn"),
+            resultCardStatus: byId("resultCardStatus"),
+            resultCardVoice: byId("resultCardVoice"),
+            resultCardLanguage: byId("resultCardLanguage"),
+            resultCardFormat: byId("resultCardFormat"),
+            resultCardMessage: byId("resultCardMessage"),
+            preflightPanel: byId("preflightPanel"),
+            preflightList: byId("preflightList"),
 
-            batchModeCheckbox: byId("batchModeCheckbox"),
-            batchFragmentCount: byId("batchFragmentCount"),
-            batchFragmentCountWrap: byId("batchFragmentCountWrap"),
         };
 
         this.notify = new NotificationCenter({ statusEl: this.elements.statusMessage, toastContainer: this.elements.toastContainer });
@@ -244,7 +257,6 @@ export class PremiumApp {
                 quickActions.pushRecentText(this.elements.text?.value || "");
                 this.updatePartialSynthesisBadge(Boolean(payload.partial), payload.partialMessage || "");
                 this.playAudio(payload.audioUrl, payload.filename, payload.fileSize);
-                this.refreshQuickRepeatUI();
                 this.reportFrontendEvent({
                     event: "synthesis_completed",
                     severity: "info",
@@ -304,12 +316,11 @@ export class PremiumApp {
         });
         this.setStatus("idle", "Готово к синтезу");
         this.updateCharCount();
-        this.syncBatchModeCheckboxFromState();
-        this.updateBatchFragmentCountUI();
         this.syncMixedLanguagePayloadFromText();
         this.setupVisualChrome();
         this.updateSynthesisHint();
         this.updateReaderEntryState();
+        this.updatePreflightPanel();
         if (this.elements.mixedLanguageCheckbox) {
             this.elements.mixedLanguageCheckbox.checked = this.state.mixedLanguageUI;
         }
@@ -455,16 +466,6 @@ export class PremiumApp {
         }
         if (typeof navigator !== "undefined" && !navigator.onLine) {
             errors.push({ field: "api", message: "Для синтеза нужно подключение к интернету." });
-        }
-        if (this.state.batchMode) {
-            const parts = splitBatchText(this.elements.text?.value || "");
-            if (parts.length < 2) {
-                errors.push({
-                    field: "text",
-                    message:
-                        "В пакетном режиме нужно минимум 2 фрагмента. Разделите блоки строкой из трёх дефисов (---) на отдельной строке.",
-                });
-            }
         }
         return { valid: errors.length === 0, errors };
     }
@@ -681,19 +682,7 @@ export class PremiumApp {
     }
 
     ensureValidVoiceSelection() {
-        const ruVoices = voices["ru-RU"] || [];
-        const enVoices = voices["en-US"] || [];
-        const currentVoices = voices[this.state.currentLanguage] || [];
-
-        if (!ruVoices.some((voice) => voice.id === this.state.selectedVoiceRu)) {
-            this.state.selectedVoiceRu = ruVoices[0]?.id || null;
-        }
-        if (!enVoices.some((voice) => voice.id === this.state.selectedVoiceEn)) {
-            this.state.selectedVoiceEn = enVoices[0]?.id || null;
-        }
-        if (!currentVoices.some((voice) => voice.id === this.state.selectedVoice)) {
-            this.state.selectedVoice = currentVoices[0]?.id || null;
-        }
+        ensureValidVoiceSelectionView(this.state, voices);
     }
 
     bindEvents() {
@@ -709,11 +698,6 @@ export class PremiumApp {
         });
 
         this.elements.ttsForm?.addEventListener("submit", async (event) => {
-            if (this.state.batchMode) {
-                event.preventDefault();
-                await this.runBatchSynthesis();
-                return;
-            }
             try {
                 await this.synthesis?.handleSubmit(event);
             } catch (error) {
@@ -736,12 +720,11 @@ export class PremiumApp {
         });
         this.elements.mixedLanguageCheckbox?.addEventListener("change", () => {
             this.applyMixedLanguageUI(Boolean(this.elements.mixedLanguageCheckbox?.checked));
-        });
-        this.elements.batchModeCheckbox?.addEventListener("change", (e) => {
-            this.applyBatchMode(Boolean(e.target?.checked));
+            this.updatePreflightPanel();
         });
         this.elements.headerEnToggle?.addEventListener("change", () => {
             this.applyMixedLanguageUI(Boolean(this.elements.headerEnToggle?.checked));
+            this.updatePreflightPanel();
         });
         this.elements.voiceSelectRu?.addEventListener("change", (event) => {
             const voiceId = event?.target?.value;
@@ -750,11 +733,13 @@ export class PremiumApp {
             if (!this.state.mixedLanguagePayload) {
                 this.selectVoice(voiceId);
             }
+            this.updatePreflightPanel();
         });
         this.elements.voiceSelectEn?.addEventListener("change", (event) => {
             const voiceId = event?.target?.value;
             if (!voiceId) return;
             this.selectVoiceEn(voiceId);
+            this.updatePreflightPanel();
         });
         document.getElementById("retryVoicesBtn")?.addEventListener("click", () => {
             this.state.voicesLoadError = false;
@@ -790,6 +775,7 @@ export class PremiumApp {
         this.elements.text?.addEventListener("input", () => this.updateCharCount());
         this.elements.text?.addEventListener("input", () => this.syncMixedLanguagePayloadFromText());
         this.elements.text?.addEventListener("input", () => this.updateReaderEntryState());
+        this.elements.text?.addEventListener("input", () => this.updatePreflightPanel());
         this.setupUploadHandlers();
         this.setupCancelHandler();
         this.setupConfirmModal();
@@ -1010,40 +996,6 @@ export class PremiumApp {
         }
         this.updateSynthesisHint();
         this.updateReaderEntryState();
-        this.updateBatchFragmentCountUI();
-    }
-
-    /** Sprint S5 — UI пакетного режима (---) */
-    syncBatchModeCheckboxFromState() {
-        const cb = this.elements.batchModeCheckbox;
-        if (cb) cb.checked = Boolean(this.state.batchMode);
-    }
-
-    applyBatchMode(enabled) {
-        this.state.batchMode = Boolean(enabled);
-        try {
-            localStorage.setItem("pref_batch_mode", this.state.batchMode ? "1" : "0");
-        } catch {
-            /* ignore quota / private mode */
-        }
-        this.syncBatchModeCheckboxFromState();
-        this.updateBatchFragmentCountUI();
-        this.updateSynthesisHint();
-    }
-
-    updateBatchFragmentCountUI() {
-        const wrap = this.elements.batchFragmentCountWrap;
-        const countEl = this.elements.batchFragmentCount;
-        if (!wrap || !countEl) return;
-        if (!this.state.batchMode) {
-            wrap.classList.add("hidden");
-            wrap.setAttribute("hidden", "");
-            return;
-        }
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("hidden");
-        const n = countBatchFragments(this.elements.text?.value || "");
-        countEl.textContent = String(n);
     }
 
     setupConfirmModal() {
@@ -1178,6 +1130,10 @@ export class PremiumApp {
         this.renderHealthIndicatorUI();
         clearTimeout(this._statusSuccessTimer);
         this.setStatus("success", "Готово!");
+        this.updateResultCard({
+            status: "success",
+            message: "Синтез завершён успешно",
+        });
         this.updateSynthesisHint();
         this._statusSuccessTimer = setTimeout(() => this.setStatus("idle", ""), 2000);
     }
@@ -1191,7 +1147,23 @@ export class PremiumApp {
         };
         this.renderHealthIndicatorUI();
         this.setStatus("error", `Ошибка: ${humanMessage}`);
+        this.updateResultCard({
+            status: "error",
+            message: humanMessage,
+        });
         this.updateSynthesisHint();
+    }
+
+    getResultCardLanguageLabel() {
+        return getResultCardLanguageLabel(this.state);
+    }
+
+    getResultCardVoiceLabel() {
+        return getResultCardVoiceLabel(this.state);
+    }
+
+    updateResultCard({ status = "idle", message = "" } = {}) {
+        updateResultCardView(this.elements, this.state, { status, message });
     }
 
     setupVisualChrome() {
@@ -1243,11 +1215,7 @@ export class PremiumApp {
             return;
         }
         el.classList.add("synthesis-hint--ok");
-        const batchMeta =
-            this.state.batchMode && text
-                ? ` · пакет: ${countBatchFragments(this.elements.text?.value || "")} фрагм.`
-                : "";
-        el.innerHTML = `<span class="synthesis-hint__line">Готово к синтезу</span><span class="synthesis-hint__meta">${this.getSynthesisPresetSubline()}${batchMeta}</span>`;
+        el.innerHTML = `<span class="synthesis-hint__line">Готово к синтезу</span><span class="synthesis-hint__meta">${this.getSynthesisPresetSubline()}</span>`;
     }
 
     updateReaderEntryState() {
@@ -1258,26 +1226,22 @@ export class PremiumApp {
         btn.setAttribute("aria-disabled", !hasText ? "true" : "false");
     }
 
-    setLanguage(language) {
-        if (!voices[language] || this.state.currentLanguage === language) return;
-        const from = this.state.currentLanguage;
-        const selectedVoiceBefore = this.state.selectedVoice;
-        this.state.currentLanguage = language;
-        this.log("language_switch", {
-            from,
-            to: language,
-            selected_voice_before: selectedVoiceBefore,
-            ts: Date.now(),
+    collectPreflightWarnings() {
+        return collectPreflightWarningsView({
+            rawText: this.elements.text?.value || "",
+            maxLength: TEXT_MAX_LENGTH,
+            mixedLanguageUI: this.state.mixedLanguageUI,
+            mixedLanguagePayload: this.state.mixedLanguagePayload,
+            selectedVoiceRu: this.state.selectedVoiceRu,
+            selectedVoiceEn: this.state.selectedVoiceEn,
+            isOnline: typeof navigator === "undefined" ? true : navigator.onLine,
+            detectMixedLanguageContent,
         });
+    }
 
-        const currentLanguageVoices = voices[language] || [];
-        const selectedIsValid = currentLanguageVoices.some((voice) => voice.id === this.state.selectedVoice);
-        if (!selectedIsValid) this.state.selectedVoice = currentLanguageVoices[0]?.id || null;
-
-        this.renderVoices();
-
-        localStorage.setItem("pref_language", language);
-
+    updatePreflightPanel() {
+        const warnings = this.collectPreflightWarnings();
+        renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
     }
 
     renderVoices() {
@@ -1290,40 +1254,7 @@ export class PremiumApp {
     }
 
     renderVoiceSelects() {
-        const ru = this.elements.voiceSelectRu;
-        const en = this.elements.voiceSelectEn;
-        if (!ru || !en) return;
-
-        const renderOptions = (selectEl, list, selectedId) => {
-            if (!selectEl) return;
-            if (this.state.voicesLoading) {
-                selectEl.innerHTML = '<option value="">Загрузка...</option>';
-                selectEl.disabled = true;
-                return;
-            }
-            if (!list?.length) {
-                selectEl.innerHTML = '<option value="">Нет голосов</option>';
-                selectEl.disabled = true;
-                return;
-            }
-            selectEl.disabled = false;
-            const label = this.state.voicesFallbackActive
-                ? '<option value="" disabled>Голоса по умолчанию (сервер недоступен)</option>'
-                : "";
-            selectEl.innerHTML = label + list
-                .map((v) => `<option value="${v.id}">${v.name}</option>`)
-                .join("");
-            const fallbackId = list[0]?.id || "";
-            selectEl.value = selectedId && list.some((v) => v.id === selectedId) ? selectedId : fallbackId;
-        };
-
-        renderOptions(ru, voices["ru-RU"], this.state.selectedVoiceRu || this.state.selectedVoice);
-        renderOptions(en, voices["en-US"], this.state.selectedVoiceEn);
-
-        if (this.elements.headerEnToggle) {
-            this.elements.headerEnToggle.checked = Boolean(this.state.mixedLanguageUI);
-        }
-        this.elements.voiceSelectEnWrap?.classList.toggle("hidden", !this.state.mixedLanguageUI);
+        renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
     selectVoice(id) {
@@ -1736,44 +1667,10 @@ export class PremiumApp {
         sec.classList.add("block", "audio-section--waiting");
         wait?.classList.remove("hidden");
         if (this.elements.audioPlayer) this.elements.audioPlayer.classList.add("hidden");
-    }
-
-    refreshQuickRepeatUI() {
-        const row = document.getElementById("quickRepeatRow");
-        const btn = document.getElementById("quickRepeatBtn");
-        const snap = quickActions.loadLastSynthesisSnapshot();
-        if (!row || !btn || !snap) return;
-        const preset = snap.preset || "custom";
-        const sp = snap.speed || "1.0";
-        btn.textContent = `🔄 Повторить: пресет ${preset} · ${sp}x`;
-        row.classList.remove("hidden");
-    }
-
-    applyQuickRepeatSnapshot() {
-        const snap = quickActions.loadLastSynthesisSnapshot();
-        if (!snap) return;
-        if (snap.preset && this.elements.qualityPreset) {
-            this.elements.qualityPreset.value = snap.preset;
-            this.presets?.apply(snap.preset);
-        }
-        if (snap.speed && this.elements.speed) this.elements.speed.value = snap.speed;
-        if (snap.format && this.elements.format) this.elements.format.value = snap.format;
-        if (snap.sampleRate && this.elements.sampleRate) this.elements.sampleRate.value = snap.sampleRate;
-        if (snap.language) this.setLanguage(snap.language);
-        if (snap.mixed) {
-            if (this.elements.mixedLanguageCheckbox) this.elements.mixedLanguageCheckbox.checked = true;
-            this.applyMixedLanguageUI(true);
-        } else if (this.state.mixedLanguageUI) {
-            if (this.elements.mixedLanguageCheckbox) this.elements.mixedLanguageCheckbox.checked = false;
-            this.applyMixedLanguageUI(false);
-        }
-        if (snap.voiceRu) this.state.selectedVoiceRu = snap.voiceRu;
-        if (snap.voiceEn) this.state.selectedVoiceEn = snap.voiceEn;
-        if (snap.voice) this.state.selectedVoice = snap.voice;
-        this.renderVoices();
-        this.refreshPresetUI();
-        this.elements.text?.focus();
-        this.notify?.show("Настройки последнего синтеза применены", "info");
+        this.updateResultCard({
+            status: "processing",
+            message: "Идёт синтез аудио...",
+        });
     }
 
     initSprint4Features() {
@@ -1785,8 +1682,6 @@ export class PremiumApp {
         }
         const hint = document.getElementById("synthesisShortcutHint");
         if (hint) hint.textContent = formatShortcut();
-        document.getElementById("quickRepeatBtn")?.addEventListener("click", () => this.applyQuickRepeatSnapshot());
-        document.getElementById("shareAudioBtn")?.addEventListener("click", () => this.shareLastAudio());
         document.getElementById("offlineBar")?.classList.toggle("is-visible", !navigator.onLine);
         window.addEventListener("online", () => {
             document.getElementById("offlineBar")?.classList.remove("is-visible");
@@ -1801,113 +1696,6 @@ export class PremiumApp {
             const el = document.getElementById(key);
             el?.addEventListener("change", () => settingsPersistence.saveSetting(key, el.value));
         });
-        window.restartMagnoliaOnboarding = () => {
-            resetOnboarding();
-            location.reload();
-        };
-        setTimeout(() => {
-            try {
-                startOnboardingFlow();
-            } catch (e) {
-                console.warn("[Sprint4] onboarding", e);
-            }
-        }, 900);
-        this.refreshQuickRepeatUI();
-    }
-
-    shareLastAudio() {
-        const blob = this.resources.lastAudioBlob;
-        const name = this.resources.lastAudioFilename || "magnolia.mp3";
-        if (!blob) {
-            this.notify?.show("Нет аудио для отправки", "warning");
-            return;
-        }
-        void tryWebShareFile(blob, name).then((ok) => {
-            if (!ok) {
-                void copyTextToClipboard(this.resources.currentAudioUrl || "").then((c) => {
-                    this.notify?.show(c ? "Ссылка скопирована (если доступна)" : "Скачайте файл вручную", "info");
-                });
-            }
-        });
-    }
-
-    async runBatchSynthesis() {
-        if (!this.synthesis) return;
-        const raw = (this.elements.text?.value || "").trim();
-        const parts = splitBatchText(raw);
-        if (parts.length < 2) {
-            this.notify?.show("Нужно минимум 2 блока, разделённых строкой с ---", "warning");
-            return;
-        }
-        const gate = this.validateBeforeSynthesis();
-        if (gate && !gate.valid) {
-            this.applyValidationFailure(gate);
-            return;
-        }
-        if (typeof navigator !== "undefined" && !navigator.onLine) {
-            this.notify?.show("Для синтеза нужно подключение к интернету", "warning");
-            return;
-        }
-        this.onSynthesisTelemetryStart({ textLength: raw.length });
-        this.synthesis.startProcessing();
-        this.showAudioWaitingState();
-        const n = parts.length;
-        this.synthesis.showProgress(n);
-        const batchController = this.synthesis.abortController();
-        let lastBlob = null;
-        let lastName = "batch.mp3";
-        let batchHadPartial = false;
-        let batchPartialMessage = "";
-        try {
-            for (let i = 0; i < parts.length; i += 1) {
-                const idx = i + 1;
-                this.synthesis.updateProgress(Math.min(95, Math.round((idx / n) * 90) + 5), `Пакет: фрагмент ${idx} / ${n}`, n);
-                const fd = this.synthesis.buildFormData(parts[i]);
-                const response = await api.synthesizePremium(fd, { signal: batchController.signal });
-                lastBlob = await response.blob();
-                const isPartial = (response.headers.get("x-partial") || "false").toLowerCase() === "true";
-                if (isPartial) {
-                    batchHadPartial = true;
-                    const enc = response.headers.get("x-partial-message") || "";
-                    if (enc) {
-                        try {
-                            batchPartialMessage = decodeURIComponent(enc);
-                        } catch {
-                            batchPartialMessage = enc;
-                        }
-                    }
-                }
-                const cd = response.headers.get("content-disposition");
-                if (cd && cd.includes("filename")) {
-                    const m = cd.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-                    if (m?.[1]) lastName = m[1].replace(/['"]/g, "") || lastName;
-                } else {
-                    lastName = `${String(idx).padStart(2, "0")}_batch.mp3`;
-                }
-                this.notify?.show(`Готово ${idx}/${n}`, "success");
-            }
-            if (lastBlob) {
-                const url = URL.createObjectURL(lastBlob);
-                this.resources.lastAudioBlob = lastBlob;
-                this.resources.lastAudioFilename = lastName;
-                this.synthesisTelemetry.completed = true;
-                this.onSynthesisSuccess();
-                quickActions.saveLastSynthesisSnapshot(this.state, this.elements);
-                this.updatePartialSynthesisBadge(batchHadPartial, batchPartialMessage);
-                this.playAudio(url, lastName, lastBlob.size);
-            }
-            this.synthesis.updateProgress(100, "Готово!", n);
-        } catch (error) {
-            const handler = createSynthesisErrorHandler(this);
-            handler(error, { isAbort: error?.name === "AbortError" });
-        } finally {
-            this.synthesis.stopProcessing();
-            this.onProcessingEnd();
-            this.clearSynthesisStarted();
-            this.synthesisTelemetry.startedAt = null;
-            setTimeout(() => this.synthesis.hideProgress(), 2100);
-            this.history?.loadAll();
-        }
     }
 
     /** Sprint S3 — бейдж частичного синтеза у блока аудио */
@@ -1932,6 +1720,10 @@ export class PremiumApp {
 
         wrap.classList.remove("hidden");
         wrap.removeAttribute("hidden");
+        this.updateResultCard({
+            status: "partial",
+            message: message || "Синтез частично завершён, проверьте детали.",
+        });
         const detailMsg = (message || "").trim();
         if (detailsText) {
             detailsText.textContent = detailMsg || "Сервер сообщил о частичном синтезе без деталей.";
@@ -1983,8 +1775,14 @@ export class PremiumApp {
         this.elements.audioSection.classList.remove("audio-reveal");
         void this.elements.audioSection.offsetWidth;
         this.elements.audioSection.classList.add("audio-reveal");
-        if (fileSize && byId("audioFileSize")) byId("audioFileSize").textContent = `${Math.round(fileSize / 1024)} KB`;
+        if (fileSize && this.elements.audioFileSize) {
+            this.elements.audioFileSize.textContent = `${Math.round(fileSize / 1024)} KB`;
+        }
         this.resources.currentAudioUrl = url;
+        this.updateResultCard({
+            status: "success",
+            message: `Файл готов: ${filename}`,
+        });
         this.elements.audioPlayer.play().catch(() => null);
     }
 

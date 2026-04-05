@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+let PremiumApp;
+
+describe("PremiumApp result card integration", () => {
+    beforeEach(async () => {
+        document.body.innerHTML = `
+            <select id="format"><option value="mp3" selected>MP3</option></select>
+            <div id="resultCardStatus" class="synthesis-result-card__status synthesis-result-card__status--idle">idle</div>
+            <span id="resultCardVoice"></span>
+            <span id="resultCardLanguage"></span>
+            <span id="resultCardFormat"></span>
+            <p id="resultCardMessage"></p>
+            <div id="partialSynthesisBadge" class="hidden" hidden></div>
+            <div id="partialSynthesisDetails" class="hidden" hidden></div>
+            <button id="partialSynthesisDetailsToggle" class="hidden" hidden></button>
+        `;
+        globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__ = true;
+        ({ PremiumApp } = await import("../../static/js/app.js"));
+    });
+
+    afterEach(() => {
+        delete globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__;
+        document.body.innerHTML = "";
+        vi.restoreAllMocks();
+    });
+
+    function makeCtx(overrides = {}) {
+        return {
+            elements: {
+                format: document.getElementById("format"),
+                resultCardStatus: document.getElementById("resultCardStatus"),
+                resultCardVoice: document.getElementById("resultCardVoice"),
+                resultCardLanguage: document.getElementById("resultCardLanguage"),
+                resultCardFormat: document.getElementById("resultCardFormat"),
+                resultCardMessage: document.getElementById("resultCardMessage"),
+                audioSection: document.createElement("section"),
+                audioPlayer: document.createElement("audio"),
+                audioFileName: document.createElement("span"),
+                audioDownloadBtn: document.createElement("a"),
+                audioFileSize: document.createElement("span"),
+                ...overrides.elements,
+            },
+            state: {
+                currentLanguage: "ru-RU",
+                mixedLanguagePayload: false,
+                selectedVoice: "jane",
+                selectedVoiceRu: "jane",
+                selectedVoiceEn: "john",
+                mixedLanguageUI: false,
+                ...overrides.state,
+            },
+            synthesisTelemetry: { completed: false },
+            frontendHealth: { lastSynthesisError: null },
+            renderHealthIndicatorUI: vi.fn(),
+            setStatus: vi.fn(),
+            updateSynthesisHint: vi.fn(),
+            updateResultCard: PremiumApp.prototype.updateResultCard,
+            updatePartialSynthesisBadge: PremiumApp.prototype.updatePartialSynthesisBadge,
+            onSynthesisSuccess: PremiumApp.prototype.onSynthesisSuccess,
+            onSynthesisError: PremiumApp.prototype.onSynthesisError,
+        };
+    }
+
+    it("переводит карточку в idle состояние", () => {
+        const ctx = makeCtx();
+
+        PremiumApp.prototype.updateResultCard.call(ctx, { status: "idle", message: "Ожидание синтеза" });
+
+        expect(ctx.elements.resultCardStatus.textContent).toBe("idle");
+        expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--idle")).toBe(true);
+        expect(ctx.elements.resultCardMessage.textContent).toBe("Ожидание синтеза");
+    });
+
+    it("переводит карточку в processing состояние", () => {
+        const ctx = makeCtx();
+
+        PremiumApp.prototype.updateResultCard.call(ctx, { status: "processing", message: "Идёт синтез" });
+
+        expect(ctx.elements.resultCardStatus.textContent).toBe("processing");
+        expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--processing")).toBe(true);
+        expect(ctx.elements.resultCardMessage.textContent).toBe("Идёт синтез");
+    });
+
+    it("onSynthesisSuccess выставляет success в карточке", () => {
+        const ctx = makeCtx();
+
+        PremiumApp.prototype.onSynthesisSuccess.call(ctx);
+
+        expect(ctx.renderHealthIndicatorUI).toHaveBeenCalled();
+        expect(ctx.setStatus).toHaveBeenCalledWith("success", "Готово!");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("success");
+        expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--success")).toBe(true);
+        expect(ctx.elements.resultCardMessage.textContent).toBe("Синтез завершён успешно");
+    });
+
+    it("onSynthesisError выставляет error в карточке", () => {
+        const ctx = makeCtx();
+
+        PremiumApp.prototype.onSynthesisError.call(ctx, "Сеть недоступна");
+
+        expect(ctx.renderHealthIndicatorUI).toHaveBeenCalled();
+        expect(ctx.setStatus).toHaveBeenCalledWith("error", "Ошибка: Сеть недоступна");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("error");
+        expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--error")).toBe(true);
+        expect(ctx.elements.resultCardMessage.textContent).toBe("Сеть недоступна");
+    });
+
+    it("updatePartialSynthesisBadge переключает карточку в partial", () => {
+        const ctx = makeCtx();
+
+        PremiumApp.prototype.updatePartialSynthesisBadge.call(ctx, true, "1 из 3 сегментов");
+
+        expect(document.getElementById("partialSynthesisBadge").classList.contains("hidden")).toBe(false);
+        expect(ctx.elements.resultCardStatus.textContent).toBe("partial");
+        expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--partial")).toBe(true);
+        expect(ctx.elements.resultCardMessage.textContent).toBe("1 из 3 сегментов");
+    });
+});
