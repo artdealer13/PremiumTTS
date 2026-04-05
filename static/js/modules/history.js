@@ -121,7 +121,7 @@ function buildPrimaryLine(item) {
         return line;
     }
 
-    const name = String(item.name || "").trim();
+    const name = String(item.displayName || item.name || "").trim();
     if (name && isMeaningfulFileName(name)) {
         const parts = [truncateText(name, 48), dateShort].filter(Boolean);
         let line = parts.join(" · ");
@@ -147,11 +147,13 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
     const rows = [];
 
     for (const file of disk) {
-        const name = file.name || "audio";
-        const url = `/audio/${encodeURIComponent(file.name || "")}`;
+        const storageName = file.name || "audio";
+        const displayName = file.display_name || storageName;
+        const url = `/audio/${encodeURIComponent(storageName || "")}`;
         rows.push({
-            key: (name || "").toLowerCase(),
-            name,
+            key: (storageName || "").toLowerCase(),
+            name: storageName,
+            displayName,
             displaySize: formatDiskSizeDisplay(file.size),
             displayDate: formatDate(file.time),
             _sortMs: parseSortDate({ time: file.time }),
@@ -166,12 +168,14 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
     }
 
     for (const file of session) {
-        const name = file.file_name || file.filename || "audio";
-        const fileUrl = file.file_url || `/audio/${encodeURIComponent(name)}`;
+        const storageName = file.file_name || file.filename || "audio";
+        const displayName = file.display_name || storageName;
+        const fileUrl = file.file_url || `/audio/${encodeURIComponent(storageName)}`;
         const sizeRaw = file.file_size ?? file.size;
         rows.push({
-            key: (name || "").toLowerCase(),
-            name,
+            key: (storageName || "").toLowerCase(),
+            name: storageName,
+            displayName,
             displaySize: formatSizeMaybe(sizeRaw),
             displayDate: formatDate(file.created_at || file.created),
             _sortMs: parseSortDate({ created_at: file.created_at || file.created }),
@@ -286,9 +290,10 @@ export class HistoryModule {
             .map((item) => {
                 const primary = escapeHtml(buildPrimaryLine(item));
                 const playUrl = escapeHtml(item.playUrl);
-                const playName = escapeHtml(item.name);
+                const playName = escapeHtml(item.displayName || item.name);
                 const dl = escapeHtml(item.downloadUrl);
                 const removeKey = escapeHtml(item.key);
+                const downloadName = escapeHtml(item.displayName || item.name);
                 const sizeHtml =
                     item.displaySize
                         ? `<span class="unified-history-size">${escapeHtml(item.displaySize)}</span>`
@@ -302,7 +307,7 @@ export class HistoryModule {
                         ${sizeHtml}
                         <div class="unified-history-actions">
                             <button type="button" class="history-action" data-play-url="${playUrl}" data-play-name="${playName}" aria-label="Воспроизвести">▶</button>
-                            <a class="history-action" href="${dl}" download aria-label="Скачать">⬇</a>
+                            <a class="history-action" href="${dl}" download="${downloadName}" aria-label="Скачать">⬇</a>
                             <button type="button" class="history-action history-remove-btn" data-remove-key="${removeKey}" aria-label="Удалить из истории">×</button>
                         </div>
                     </div>

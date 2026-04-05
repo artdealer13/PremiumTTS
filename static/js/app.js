@@ -253,6 +253,7 @@ export class PremiumApp {
                     this.resources.lastAudioFilename = payload.filename;
                 }
                 const fn = payload.filename || this.resources.lastAudioFilename;
+                const displayFn = payload.displayFilename || fn;
                 const textRaw = (this.elements.text?.value || "").trim();
                 if (fn && textRaw) {
                     try {
@@ -269,7 +270,7 @@ export class PremiumApp {
                 quickActions.saveLastSynthesisSnapshot(this.state, this.elements);
                 quickActions.pushRecentText(this.elements.text?.value || "");
                 this.updatePartialSynthesisBadge(Boolean(payload.partial), payload.partialMessage || "");
-                this.playAudio(payload.audioUrl, payload.filename, payload.fileSize);
+                this.playAudio(payload.audioUrl, displayFn, payload.fileSize);
                 this.reportFrontendEvent({
                     event: "synthesis_completed",
                     severity: "info",
@@ -1743,13 +1744,8 @@ export class PremiumApp {
         }
         const hint = document.getElementById("synthesisShortcutHint");
         if (hint) hint.textContent = formatShortcut();
-        document.getElementById("offlineBar")?.classList.toggle("is-visible", !navigator.onLine);
         window.addEventListener("online", () => {
-            document.getElementById("offlineBar")?.classList.remove("is-visible");
             this.notify?.show("Подключение восстановлено", "success");
-        });
-        window.addEventListener("offline", () => {
-            document.getElementById("offlineBar")?.classList.add("is-visible");
         });
         const savedSpeed = settingsPersistence.loadSetting("speed", null);
         if (savedSpeed && this.elements.speed) this.elements.speed.value = String(savedSpeed);

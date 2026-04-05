@@ -3,7 +3,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -227,6 +227,22 @@ async def test_synthesize_premium_auto_ssml_sets_headers_and_pipeline_flag(
     assert response.headers.get("x-ssml-enabled") == "true"
     assert response.headers.get("x-ssml-auto") == "true"
     assert run_mock.await_args.kwargs["use_ssml"] is True
+
+
+async def test_synthesize_premium_display_filename_header_is_url_encoded(client):
+    response = await client.post(
+        "/synthesize_premium",
+        data=_synthesize_payload(_unique_text("Привет премиум")),
+    )
+
+    assert response.status_code == 200
+    encoded = response.headers.get("x-display-filename")
+    assert encoded
+    # Header value must stay ASCII-safe for transport and be decodable back.
+    assert encoded == quote(unquote(encoded), safe="")
+    decoded = unquote(encoded)
+    assert decoded.endswith(".mp3")
+    assert "synthesis_" in decoded
 
 
 async def test_synthesize_premium_with_mocked_yandex_429_returns_structured_error(

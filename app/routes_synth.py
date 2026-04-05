@@ -1,6 +1,8 @@
 import time
+import re
 from typing import Any, Optional, Tuple
 from urllib.parse import quote
+from datetime import datetime
 
 import httpx
 from fastapi import BackgroundTasks, Form, HTTPException, Query, Request
@@ -21,6 +23,23 @@ AUTO_SSML_CHARS_THRESHOLD = 300
 
 
 def register_synth_routes(app, service: Any) -> None:
+    def _slug(value: str, fallback: str = "tts", max_len: int = 24) -> str:
+        raw = re.sub(r"[^0-9a-zA-Zа-яА-Я]+", "_", (value or "").strip())
+        raw = raw.strip("_").lower()
+        if not raw:
+            return fallback
+        return raw[:max_len]
+
+    def _ext_from_format(fmt: str) -> str:
+        return {"mp3": "mp3", "oggopus": "ogg", "lpcm": "wav"}.get(fmt, "mp3")
+
+    def _display_filename(text: str, voice: str, language: str, fmt: str) -> str:
+        ts = datetime.now().strftime("%Y-%m-%d_%H%M")
+        lang_tag = _slug((language or "ru-RU").replace("-", "_"), fallback="ru")
+        voice_tag = _slug(voice, fallback="voice")
+        text_snippet = _slug(text[:70], fallback="text", max_len=40)
+        return f"synthesis_{ts}_{voice_tag}_{lang_tag}_{text_snippet}.{_ext_from_format(fmt)}"
+
     def _resolve_effective_ssml(text: str, use_ssml: bool) -> Tuple[bool, bool]:
         text_len = len((text or "").strip())
         auto_enabled = (not use_ssml) and text_len > AUTO_SSML_CHARS_THRESHOLD
@@ -213,6 +232,15 @@ def register_synth_routes(app, service: Any) -> None:
 
             media_type = _media_type_for_format(format)
             resp = FileResponse(path=str(output_path), filename=filename, media_type=media_type)
+            resp.headers["x-display-filename"] = quote(
+                _display_filename(
+                    text=text,
+                    voice=voice_ru if language == "mixed" else voice,
+                    language=language,
+                    fmt=format,
+                ),
+                safe="",
+            )
             resp.headers["x-output-type"] = output_type
             resp.headers["x-saved-files-count"] = "1"
             resp.headers["x-partial"] = "true" if bool(errors) else "false"

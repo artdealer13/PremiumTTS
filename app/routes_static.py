@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +29,34 @@ def css_version(path: str) -> str:
 
 
 def register_static_routes(app, service: Any) -> None:
+    def _slug(value: str, fallback: str = "tts", max_len: int = 28) -> str:
+        raw = re.sub(r"[^0-9a-zA-Zа-яА-Я]+", "_", (value or "").strip())
+        raw = raw.strip("_").lower()
+        if not raw:
+            return fallback
+        return raw[:max_len]
+
+    def _display_name_from_meta(
+        *,
+        created_at: datetime | None,
+        filename: str,
+        text_preview: str = "",
+        voice: str = "",
+        language: str = "",
+    ) -> str:
+        safe_name = filename or "audio.mp3"
+        ext = Path(safe_name).suffix.lstrip(".") or "mp3"
+
+        is_cache = safe_name.upper().startswith("CACHE_")
+        if not is_cache:
+            return safe_name
+
+        ts = (created_at or datetime.now()).strftime("%Y-%m-%d_%H%M")
+        lang_tag = _slug((language or "ru-RU").replace("-", "_"), fallback="ru")
+        voice_tag = _slug(voice, fallback="voice")
+        snippet = _slug((text_preview or "")[:70], fallback="text", max_len=36)
+        return f"synthesis_{ts}_{voice_tag}_{lang_tag}_{snippet}.{ext}"
+
     frontend_diag = {
         "error_count": 0,
         "fatal_count": 0,
@@ -117,11 +146,16 @@ def register_static_routes(app, service: Any) -> None:
             files = []
             for file_path in service._iter_safe_audio_files():
                 stat = file_path.stat()
+                created_dt = datetime.fromtimestamp(stat.st_mtime)
                 files.append(
                     {
                         "name": file_path.name,
+                        "display_name": _display_name_from_meta(
+                            created_at=created_dt,
+                            filename=file_path.name,
+                        ),
                         "size": f"{stat.st_size / 1024 / 1024:.1f} MB",
-                        "time": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                        "time": created_dt.strftime("%Y-%m-%d %H:%M:%S"),
                     }
                 )
             files.sort(key=lambda x: x["time"], reverse=True)
@@ -204,6 +238,20 @@ def register_static_routes(app, service: Any) -> None:
                 continue
 
             item = dict(row)
+            created = row.get("created_at")
+            created_dt = None
+            if isinstance(created, str):
+                try:
+                    created_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                except ValueError:
+                    created_dt = None
+            item["display_name"] = _display_name_from_meta(
+                created_at=created_dt,
+                filename=filename,
+                text_preview=str(row.get("text_preview") or ""),
+                voice=str(row.get("voice") or ""),
+                language=str(row.get("language") or ""),
+            )
             item["file_url"] = f"/audio/{quote(filename)}"
             visible_files.append(item)
 

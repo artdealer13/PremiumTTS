@@ -155,6 +155,15 @@ export class SynthesisModule {
             this.updateProgress(90, "Формирование аудио...", chunkCount);
             const blob = await response.blob();
             const filename = parseFilenameFromDisposition(response.headers.get("content-disposition"));
+            const encodedDisplayFilename = response.headers.get("x-display-filename") || "";
+            let displayFilename = filename;
+            if (encodedDisplayFilename) {
+                try {
+                    displayFilename = decodeURIComponent(encodedDisplayFilename);
+                } catch {
+                    displayFilename = encodedDisplayFilename;
+                }
+            }
             const outputType = response.headers.get("x-output-type") || "combined";
             const filesCount = Number.parseInt(response.headers.get("x-saved-files-count") || "1", 10);
             const isPartial = (response.headers.get("x-partial") || "false").toLowerCase() === "true";
@@ -178,6 +187,7 @@ export class SynthesisModule {
             this.onAudioReady?.({
                 audioUrl,
                 filename,
+                displayFilename,
                 fileSize: blob.size,
                 blob,
                 partial: isPartial,
