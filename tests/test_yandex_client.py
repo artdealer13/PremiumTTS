@@ -526,6 +526,47 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_premium_role_uses_v3_endpoint_with_api_key_mode(self):
+        """Role-capable premium voices should still use v3 endpoint with API key auth."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            prev_header = os.environ.pop("YANDEX_API_KEY_HEADER", None)
+            try:
+                with patch.object(
+                    self.client.client,
+                    "post",
+                    new_callable=AsyncMock,
+                    return_value=ok,
+                ) as mock_post:
+                    with patch("app.yandex_client.settings") as mock_settings:
+                        mock_settings.yandex_api_key = "api_key_value"
+                        out = await self.client.synthesize(
+                            text="test",
+                            voice="alexander",
+                            language="ru-RU",
+                            format="mp3",
+                            sample_rate="48000",
+                            folder_id="folder",
+                            iam_token="ignored",
+                            style="cheerful",
+                        )
+            finally:
+                if prev_header is not None:
+                    os.environ["YANDEX_API_KEY_HEADER"] = prev_header
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 1)
+            call = mock_post.call_args
+            self.assertEqual(call.args[0], self.client.TTS_URL_V3)
+            self.assertEqual(call.kwargs["headers"]["Authorization"], "Api-Key api_key_value")
+
+        asyncio.run(run())
+
     def test_v3_payload_includes_pitch_shift_hint_when_set(self):
         """Non-zero pitch_shift should be forwarded into v3 hints."""
 

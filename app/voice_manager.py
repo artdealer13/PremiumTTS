@@ -12,18 +12,24 @@ class VoiceManager:
 
     VOICE_MAP = {
         "ru-RU": {
+            "alena": "alena",
+            "marina": "marina",
+            "dasha": "dasha",
+            "kirill": "kirill",
+            "alexander": "alexander",
+            "masha": "masha",
+            "lera": "lera",
             "jane": "jane",
             "filipp": "filipp",
             "ermil": "ermil",
             "zahar": "zahar",
             "oksana": "oksana",
-            "alena": "alena",
         },
         # Yandex SpeechKit v1 currently supports only john for en-US.
         "en-US": {"john": "john"},
     }
 
-    DEFAULT_VOICES = {"ru-RU": "jane", "en-US": "john"}
+    DEFAULT_VOICES = {"ru-RU": "alena", "en-US": "john"}
 
     def get_voice_for_language(
         self,
@@ -48,22 +54,68 @@ class VoiceManager:
             "ru-RU": {
                 "voices": [
                     {
-                        "id": "jane",
-                        "name": "Джейн",
+                        "id": "alena",
+                        "name": "Алёна",
                         "gender": "female",
-                        "description": "Более живой и выразительный женский голос",
+                        "tier": "premium",
+                        "roles": ["neutral", "good"],
+                        "description": "Нейросетевой голос, универсален для учебных текстов",
+                    },
+                    {
+                        "id": "marina",
+                        "name": "Марина",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["neutral", "whisper", "friendly"],
+                        "description": "Нейросетевой голос с мягкой подачей",
+                    },
+                    {
+                        "id": "dasha",
+                        "name": "Даша",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["neutral", "cheerful", "friendly"],
+                        "description": "Нейросетевой голос с живой интонацией",
+                    },
+                    {
+                        "id": "kirill",
+                        "name": "Кирилл",
+                        "gender": "male",
+                        "tier": "premium",
+                        "roles": ["neutral", "strict", "cheerful"],
+                        "description": "Нейросетевой голос для технических текстов",
+                    },
+                    {
+                        "id": "alexander",
+                        "name": "Александр",
+                        "gender": "male",
+                        "tier": "premium",
+                        "roles": ["neutral", "cheerful"],
+                        "description": "Нейросетевой мужской голос с ровной подачей",
+                    },
+                    {
+                        "id": "masha",
+                        "name": "Маша",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["cheerful", "strict", "friendly"],
+                        "description": "Нейросетевой голос для эмоциональной подачи",
+                    },
+                    {
+                        "id": "lera",
+                        "name": "Лера",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["neutral", "friendly"],
+                        "description": "Нейросетевой голос для нейтральных сценариев",
                     },
                     {
                         "id": "filipp",
                         "name": "Филипп",
                         "gender": "male",
+                        "tier": "standard",
+                        "roles": [],
                         "description": "Спокойный мужской голос для длинных текстов",
-                    },
-                    {
-                        "id": "ermil",
-                        "name": "Ермил",
-                        "gender": "male",
-                        "description": "Четкая мужская дикция для учебных и деловых текстов",
                     },
                 ]
             },
@@ -73,6 +125,8 @@ class VoiceManager:
                         "id": "john",
                         "name": "John",
                         "gender": "male",
+                        "tier": "standard",
+                        "roles": [],
                         "description": "Classic American male voice",
                     },
                 ]

@@ -99,7 +99,7 @@ class AppSettings(BaseSettings):
     )
 
     default_format: str = Field(
-        default="lpcm", description="Default audio format: lpcm, oggopus, mp3"
+        default="oggopus", description="Default audio format: oggopus, mp3, lpcm"
     )
 
     default_sample_rate: str = Field(

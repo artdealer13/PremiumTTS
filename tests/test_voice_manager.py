@@ -28,7 +28,7 @@ class TestVoiceManager(unittest.TestCase):
     def test_default_voice_russian(self):
         """Test default voice for Russian"""
         voice = self.manager.get_voice_for_language("unknown", "ru-RU")
-        self.assertEqual(voice, "jane")  # Default
+        self.assertEqual(voice, "alena")  # Default
 
     def test_default_voice_english(self):
         """Test default voice for English"""
@@ -50,11 +50,17 @@ class TestVoiceManager(unittest.TestCase):
         definitions = self.manager.get_voice_definitions()
         ru_voice_ids = {voice["id"] for voice in definitions["ru-RU"]["voices"]}
 
-        self.assertIn("ermil", ru_voice_ids)
+        self.assertIn("alena", ru_voice_ids)
+        self.assertIn("marina", ru_voice_ids)
+        self.assertIn("dasha", ru_voice_ids)
+        self.assertIn("kirill", ru_voice_ids)
+        self.assertIn("alexander", ru_voice_ids)
+        self.assertIn("masha", ru_voice_ids)
+        self.assertIn("lera", ru_voice_ids)
         self.assertIn("filipp", ru_voice_ids)
-        self.assertIn("jane", ru_voice_ids)
+        self.assertNotIn("jane", ru_voice_ids)
         self.assertNotIn("oksana", ru_voice_ids)
-        self.assertNotIn("alena", ru_voice_ids)
+        self.assertNotIn("ermil", ru_voice_ids)
 
 
 if __name__ == "__main__":

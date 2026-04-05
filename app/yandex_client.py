@@ -274,9 +274,6 @@ class YandexClient:
         return {"containerAudio": {"containerAudioType": container_type}}
 
     def _should_use_v3(self, normalized_voice: str, effective_role: str) -> bool:
-        # Keep API key flow on v1 for now to avoid changing auth contract.
-        if settings.yandex_api_key:
-            return False
         if not effective_role:
             return False
         return normalized_voice in self._VOICE_ROLE_CAPABILITIES
@@ -310,8 +307,16 @@ class YandexClient:
         else:
             body["text"] = text
 
+        if settings.yandex_api_key:
+            api_key_auth_type = self._resolve_api_key_auth_type(
+                os.environ.get("YANDEX_API_KEY_HEADER", "Api-Key")
+            )
+            auth_val = f"{api_key_auth_type} {settings.yandex_api_key}"
+        else:
+            auth_val = f"Bearer {iam_token}"
+
         headers = {
-            "Authorization": f"Bearer {iam_token}",
+            "Authorization": auth_val,
             "Content-Type": "application/json",
             "x-client-request-id": str(uuid.uuid4()),
         }
