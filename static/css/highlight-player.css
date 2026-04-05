@@ -22,30 +22,32 @@
     width: 48px;
     height: 48px;
     border-radius: 50%;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     color: white;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: transform 0.2s, box-shadow 0.2s;
+    transition: opacity 0.15s, box-shadow 0.2s;
     flex-shrink: 0;
 }
 
 .highlight-player .btn-play:hover {
-    transform: scale(1.05);
-    box-shadow: 0 4px 16px rgba(102, 126, 234, 0.4);
+    opacity: 0.9;
+    box-shadow: 0 4px 16px rgba(124, 106, 240, 0.35);
 }
 
 .highlight-player .btn-play:active {
-    transform: scale(0.95);
+    opacity: 0.8;
 }
 
 .highlight-player .progress-bar {
     flex: 1;
-    height: 6px;
-    background: var(--border-color, #30363d);
+    height: 2px;
+    background: rgba(255, 255, 255, 0.08);
     border-radius: 3px;
     position: relative;
     cursor: pointer;
@@ -53,7 +55,7 @@
 
 .highlight-player .progress-fill {
     height: 100%;
-    background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+    background: var(--mag-accent, #7c6af0);
     border-radius: 3px;
     width: 0%;
     transition: width 0.1s linear;
@@ -129,43 +131,23 @@
     background: rgba(255, 255, 255, 0.07);
 }
 
-/* RU words: warm yellow highlight */
-.highlight-player .text-display .word.lang-ru.active {
-    background: rgba(255, 200, 60, 0.2);
-    color: #ffd54f;
-    border-bottom-color: rgba(255, 200, 60, 0.55);
+.highlight-player .text-display .word.active {
+    background: rgba(124, 106, 240, 0.18);
+    color: inherit;
+    border-bottom-color: rgba(124, 106, 240, 0.5);
 }
 
-/* EN words: cool blue highlight */
+.highlight-player .text-display .word.lang-ru.active,
 .highlight-player .text-display .word.lang-en.active {
-    background: rgba(88, 166, 255, 0.18);
-    color: #82b4ff;
-    border-bottom-color: rgba(88, 166, 255, 0.5);
+    background: rgba(124, 106, 240, 0.18);
+    color: inherit;
+    border-bottom-color: rgba(124, 106, 240, 0.5);
 }
 
 .highlight-player .text-display .no-segments {
     text-align: center;
     color: var(--text-secondary, #8b949e);
     font-style: italic;
-}
-
-/* Scrollbar styling */
-.highlight-player .text-display::-webkit-scrollbar {
-    width: 8px;
-}
-
-.highlight-player .text-display::-webkit-scrollbar-track {
-    background: var(--border-color, #30363d);
-    border-radius: 4px;
-}
-
-.highlight-player .text-display::-webkit-scrollbar-thumb {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    border-radius: 4px;
-}
-
-.highlight-player .text-display::-webkit-scrollbar-thumb:hover {
-    background: linear-gradient(135deg, #764ba2 0%, #667eea 100%);
 }
 
 /* Light theme adjustments */

@@ -2,7 +2,7 @@
         :root, [data-theme="dark"] {
             --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-            --dark-bg: #0a0b0f;
+            --dark-bg: #000000;
             --card-bg: #161b22;
             --hover-bg: #21262d;
             --border-color: #30363d;
@@ -66,34 +66,6 @@
         input,
         textarea {
             transition: background-color 0.15s ease, border-color 0.15s ease;
-        }
-
-        /* Animated background */
-        .bg-animation {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: -1;
-            opacity: 0.1;
-        }
-
-        .bg-animation::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: radial-gradient(circle at 25% 25%, #667eea 0%, transparent 50%),
-                        radial-gradient(circle at 75% 75%, #764ba2 0%, transparent 50%);
-            animation: float 20s ease-in-out infinite;
-        }
-
-        @keyframes float {
-            0%, 100% { transform: translateY(0px) rotate(0deg); }
-            50% { transform: translateY(-20px) rotate(5deg); }
         }
 
         /* Header */
@@ -176,10 +148,8 @@
             align-items: center;
             gap: 0.5rem;
             font-size: 2.5rem;
-            font-weight: 700;
-            background: var(--primary-gradient);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            font-weight: 600;
+            color: var(--mag-text-1, var(--text-primary));
             margin-bottom: 0.5rem;
         }
 
@@ -214,8 +184,8 @@
         }
 
         .theme-toggle-btn:hover {
-            transform: scale(1.1) rotate(20deg);
-            box-shadow: 0 6px 16px rgba(102, 126, 234, 0.3);
+            opacity: 0.7;
+            box-shadow: 0 4px 12px rgba(124, 106, 240, 0.25);
         }
 
         .theme-toggle-btn .fa-sun {
@@ -247,16 +217,15 @@
             border-radius: 20px;
             border: 1px solid rgba(255, 255, 255, 0.11);
             padding: 2.5rem;
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
             backdrop-filter: blur(14px) saturate(130%);
             -webkit-backdrop-filter: blur(14px) saturate(130%);
             margin-bottom: 2rem;
-            transition: transform 0.35s ease, box-shadow 0.35s ease, border-color 0.35s ease;
+            transition: box-shadow 0.35s ease, border-color 0.35s ease;
         }
 
         .main-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 24px 52px rgba(0, 0, 0, 0.35);
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12);
             border-color: rgba(165, 166, 255, 0.35);
         }
 
@@ -298,7 +267,6 @@
 
         .upload-btn:hover {
             background: var(--accent-purple);
-            transform: translateY(-1px);
         }
 
         .upload-btn:disabled {
@@ -347,12 +315,11 @@
             font-size: 0.8125rem;
             font-weight: 600;
             cursor: pointer;
-            transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
         }
 
         .preset-card:hover {
             border-color: rgba(165, 166, 255, 0.45);
-            transform: translateY(-1px);
         }
 
         .preset-card.preset-card--active {
@@ -441,7 +408,7 @@
 
         .progress-fill {
             height: 100%;
-            background: var(--primary-gradient);
+            background: var(--mag-accent, #7c6af0);
             width: 0%;
             transition: width 0.3s ease;
             border-radius: 4px;
@@ -874,13 +841,6 @@
             border-radius: 10px;
             padding: 0.6rem 0.75rem;
             text-align: left;
-        }
-
-        .preflight-panel__title {
-            display: block;
-            font-size: 0.78rem;
-            color: #fde68a;
-            margin-bottom: 0.35rem;
         }
 
         .preflight-panel__list {

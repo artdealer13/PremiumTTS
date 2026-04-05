@@ -1,0 +1,21 @@
+:root {
+    --mag-bg: #000000;
+    --mag-surface-1: rgba(255, 255, 255, 0.04);
+    --mag-surface-2: rgba(255, 255, 255, 0.07);
+    --mag-surface-3: rgba(255, 255, 255, 0.11);
+    --mag-border: rgba(255, 255, 255, 0.08);
+    --mag-border-hi: rgba(255, 255, 255, 0.14);
+    --mag-text-1: #f5f5f7;
+    --mag-text-2: rgba(245, 245, 247, 0.56);
+    --mag-text-3: rgba(245, 245, 247, 0.28);
+    --mag-accent: #7c6af0;
+    --mag-accent-bg: rgba(124, 106, 240, 0.12);
+    --mag-accent-border: rgba(124, 106, 240, 0.3);
+    --mag-success: #30d158;
+    --mag-warning: #ff9f0a;
+    --mag-error: #ff453a;
+    --mag-radius-sm: 8px;
+    --mag-radius-md: 12px;
+    --mag-radius-lg: 16px;
+    --mag-blur: blur(20px) saturate(180%);
+}

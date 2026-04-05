@@ -14,12 +14,12 @@
     <link rel="stylesheet" href="/static/css/tailwind.min.css?v={{ css_tw }}">
     <link rel="stylesheet" href="/static/css/highlight-player.css?v={{ css_v2 }}">
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
+    <link rel="stylesheet" href="/static/css/magnolia-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/salute-standard.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
     <div id="offlineBar" role="status" aria-live="polite">Нет подключения к интернету</div>
-    <div class="bg-animation"></div>
     <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
     <header class="header header--visual">
@@ -115,7 +115,6 @@
                 </div>
 
                 <div id="preflightPanel" class="preflight-panel hidden" role="status" aria-live="polite" hidden>
-                    <strong class="preflight-panel__title">Preflight-проверки</strong>
                     <ul id="preflightList" class="preflight-panel__list"></ul>
                 </div>
 
@@ -221,7 +220,7 @@
         <section id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-6">
             <h3 class="mb-4 flex items-center gap-2">
                 <i class="fas fa-volume-up text-indigo-400"></i>
-                <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Готовое аудио</span>
+                <span class="text-slate-100">Готовое аудио</span>
             </h3>
             <div id="synthesisResultCard" class="synthesis-result-card mb-4" role="status" aria-live="polite">
                 <div class="synthesis-result-card__head">
@@ -287,7 +286,7 @@
         <!-- Block E: Reader mode (V1.1 — одна точка входа) -->
         <section class="form-section mt-6 ui-section hidden">
             <div id="readerPanel" class="reader-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-4">
-                <div class="reader-section-header bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-t-2xl">
+                <div class="reader-section-header rounded-t-2xl">
                     <div class="reader-section-title"><i class="fas fa-highlighter"></i> Режим чтения</div>
                     <div class="reader-stats" id="readerStats"></div>
                 </div>
