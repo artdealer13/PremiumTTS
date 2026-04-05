@@ -44,9 +44,9 @@
 
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: var(--dark-bg);
+            background: #000000;
             color: var(--text-primary);
-            line-height: 1.68;
+            line-height: 1.5;
             font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;
             -webkit-font-smoothing: antialiased;
             text-rendering: optimizeLegibility;
@@ -72,7 +72,7 @@
         .header {
             text-align: center;
             padding: 2rem 0 3rem;
-            background: linear-gradient(180deg, rgba(102, 126, 234, 0.1) 0%, transparent 100%);
+            background: transparent;
         }
 
         .header--visual {
@@ -661,30 +661,6 @@
             gap: 0.5rem;
         }
 
-        .synthesis-btn--quiet {
-            background: #1f2937;
-            border: 1px solid #475569;
-            color: #e2e8f0;
-            border-radius: 8px;
-            padding: 12px 32px;
-            font-size: 1rem;
-            font-weight: 400;
-            box-shadow: none;
-            min-height: 44px;
-        }
-
-        .synthesis-btn--quiet:hover {
-            background: #334155;
-            border-color: #64748b;
-            transform: none;
-            box-shadow: none;
-        }
-
-        .synthesis-btn--quiet:active {
-            transform: scale(0.98);
-            background: #111827;
-        }
-
         .quick-settings-btn {
             width: 34px;
             height: 34px;
@@ -726,8 +702,7 @@
         }
 
         .synthesis-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 12px 30px rgba(102, 126, 234, 0.4);
+            box-shadow: 0 8px 22px rgba(102, 126, 234, 0.32);
         }
 
         .synthesis-btn:disabled {
@@ -1136,12 +1111,12 @@
             border-color: var(--accent-purple);
             background: rgba(165, 166, 255, 0.1);
             box-shadow: 0 8px 20px rgba(165, 166, 255, 0.2);
-            transform: translateY(-2px);
+            transform: none;
         }
 
         .option-card:hover {
             border-color: var(--accent-blue);
-            transform: translateY(-1px);
+            transform: none;
         }
 
         .output-option input[type="radio"]:checked + .option-card::before {
@@ -1325,9 +1300,7 @@
         .shortcuts-title {
             font-size: 1.5rem;
             font-weight: 600;
-            background: var(--primary-gradient);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            color: var(--text-primary);
         }
 
         .close-modal {
@@ -1347,7 +1320,7 @@
         .close-modal:hover {
             background: var(--border-color);
             color: var(--text-primary);
-            transform: rotate(90deg);
+            transform: none;
         }
 
         .shortcut-section {
@@ -2190,10 +2163,6 @@ body {
     font-size: var(--font-size-body);
 }
 
-.bg-animation {
-    display: none;
-}
-
 .container {
     max-width: 980px;
 }
@@ -2292,35 +2261,6 @@ body {
 .text-links-row {
     margin-top: 6px;
     color: var(--text-secondary);
-}
-
-/* F1 — нейтральная CTA (не яркий акцент) */
-.synthesis-btn--quiet.synthesis-btn--neutral-cta {
-    background: #2a2a2e !important;
-    border: 1px solid #3f3f46 !important;
-    color: #d4d4d8 !important;
-    border-radius: 8px;
-    padding: 12px 32px;
-    min-height: 44px;
-    font-size: 16px;
-    font-weight: 400;
-    width: auto;
-    max-width: max-content;
-    box-shadow: none;
-}
-
-.synthesis-btn--quiet.synthesis-btn--neutral-cta:hover:not(:disabled) {
-    background: #333338 !important;
-    border-color: #52525b !important;
-}
-
-.synthesis-btn--quiet.synthesis-btn--neutral-cta:active:not(:disabled) {
-    background: #1a1a1e !important;
-    transform: scale(0.98);
-}
-
-.synthesis-btn--quiet.synthesis-btn--neutral-cta:disabled {
-    opacity: 0.3;
 }
 
 .synthesis-primary-slot {
