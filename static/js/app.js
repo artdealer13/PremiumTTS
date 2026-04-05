@@ -25,12 +25,14 @@ import {
 
 const fallbackVoices = {
     "ru-RU": [
-        { id: "jane", name: "Джейн", emoji: "👩" },
-        { id: "filipp", name: "Филипп", emoji: "👨" },
-        { id: "ermil", name: "Ермил", emoji: "👨" },
+        { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
+        { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
+        { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
+        { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["neutral", "whisper", "friendly"], backup: false },
+        { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
     ],
     "en-US": [
-        { id: "john", name: "John", emoji: "👨" },
+        { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
     ],
 };
 /** Sprint S1.1/S1.2 — до ответа API показываем skeleton (пустые списки) */
@@ -103,7 +105,7 @@ export class PremiumApp {
             mixedLanguagePayload: false,
             readerModeActive: false,
             selectedVoice: null,
-            selectedVoiceRu: localStorage.getItem("pref_voice_ru") || "jane",
+            selectedVoiceRu: localStorage.getItem("pref_voice_ru") || "alena",
             selectedVoiceEn: localStorage.getItem("pref_voice_en") || "john",
             isProcessing: false,
             activePreset: "custom",
@@ -624,12 +626,18 @@ export class PremiumApp {
                         id: voice.id,
                         name: voice.name || voice.id,
                         emoji: voice.gender === "male" ? "👨" : "👩",
+                        tier: voice.tier || "standard",
+                        roles: Array.isArray(voice.roles) ? voice.roles : [],
+                        backup: Boolean(voice.backup),
                     })),
                 "en-US": (definitions["en-US"]?.voices || fallbackVoices["en-US"])
                     .map((voice) => ({
                         id: voice.id,
                         name: voice.name || voice.id,
                         emoji: voice.gender === "male" ? "👨" : "👩",
+                        tier: voice.tier || "standard",
+                        roles: Array.isArray(voice.roles) ? voice.roles : [],
+                        backup: Boolean(voice.backup),
                     })),
             };
             this.state.voiceLoadAttempts = 0;

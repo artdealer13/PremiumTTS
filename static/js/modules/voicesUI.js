@@ -35,11 +35,31 @@ export function renderVoiceSelects(elements, state, voicesByLanguage) {
         const label = state.voicesFallbackActive
             ? '<option value="" disabled>Голоса по умолчанию (сервер недоступен)</option>'
             : "";
+
+        const withGroups = selectEl.id === "voiceSelectRu";
+        const primary = list.filter((v) => !v.backup);
+        const backup = list.filter((v) => v.backup);
+
+        const renderOption = (v) => {
+            const roleHint = Array.isArray(v.roles) && v.roles.length ? ` · ${v.roles.join("/")}` : "";
+            const backupHint = v.backup ? " (запасной)" : "";
+            return `<option value="${v.id}">${v.name}${roleHint}${backupHint}</option>`;
+        };
+
+        const groupedHtml = withGroups
+            ? [
+                primary.length
+                    ? `<optgroup label="Лучшие голоса">${primary.map(renderOption).join("")}</optgroup>`
+                    : "",
+                backup.length
+                    ? `<optgroup label="Запасной надёжный">${backup.map(renderOption).join("")}</optgroup>`
+                    : "",
+            ].join("")
+            : list.map(renderOption).join("");
+
         selectEl.innerHTML =
             label +
-            list
-                .map((v) => `<option value="${v.id}">${v.name}</option>`)
-                .join("");
+            groupedHtml;
         const fallbackId = list[0]?.id || "";
         selectEl.value =
             selectedId && list.some((v) => v.id === selectedId) ? selectedId : fallbackId;

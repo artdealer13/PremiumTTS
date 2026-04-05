@@ -46,21 +46,26 @@ class TestVoiceManager(unittest.TestCase):
         self.assertGreater(len(definitions["en-US"]["voices"]), 0)
 
     def test_voice_definitions_include_extended_ru_catalog(self):
-        """Curated RU catalog should expose modern high-quality voices in API/UI."""
+        """RU catalog should expose best voices with one reliable backup."""
         definitions = self.manager.get_voice_definitions()
         ru_voice_ids = {voice["id"] for voice in definitions["ru-RU"]["voices"]}
+        ru_backup_by_id = {
+            voice["id"]: bool(voice.get("backup")) for voice in definitions["ru-RU"]["voices"]
+        }
 
         self.assertIn("alena", ru_voice_ids)
-        self.assertIn("marina", ru_voice_ids)
         self.assertIn("dasha", ru_voice_ids)
         self.assertIn("kirill", ru_voice_ids)
-        self.assertIn("alexander", ru_voice_ids)
-        self.assertIn("masha", ru_voice_ids)
-        self.assertIn("lera", ru_voice_ids)
+        self.assertIn("marina", ru_voice_ids)
         self.assertIn("filipp", ru_voice_ids)
+        self.assertTrue(ru_backup_by_id["filipp"])
+        self.assertFalse(ru_backup_by_id["alena"])
         self.assertNotIn("jane", ru_voice_ids)
         self.assertNotIn("oksana", ru_voice_ids)
         self.assertNotIn("ermil", ru_voice_ids)
+        self.assertNotIn("alexander", ru_voice_ids)
+        self.assertNotIn("masha", ru_voice_ids)
+        self.assertNotIn("lera", ru_voice_ids)
 
 
 if __name__ == "__main__":

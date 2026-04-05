@@ -49,7 +49,7 @@ class VoiceManager:
         return self.DEFAULT_VOICES.get(language, "jane" if language == "ru-RU" else "john")
 
     def get_voice_definitions(self) -> Dict[str, Any]:
-        """Get voice definitions for RU/EN with curated priorities."""
+        """Get voice definitions for RU/EN with best-by-default voice list."""
         return {
             "ru-RU": {
                 "voices": [
@@ -59,15 +59,8 @@ class VoiceManager:
                         "gender": "female",
                         "tier": "premium",
                         "roles": ["neutral", "good"],
+                        "backup": False,
                         "description": "Нейросетевой голос, универсален для учебных текстов",
-                    },
-                    {
-                        "id": "marina",
-                        "name": "Марина",
-                        "gender": "female",
-                        "tier": "premium",
-                        "roles": ["neutral", "whisper", "friendly"],
-                        "description": "Нейросетевой голос с мягкой подачей",
                     },
                     {
                         "id": "dasha",
@@ -75,6 +68,7 @@ class VoiceManager:
                         "gender": "female",
                         "tier": "premium",
                         "roles": ["neutral", "cheerful", "friendly"],
+                        "backup": False,
                         "description": "Нейросетевой голос с живой интонацией",
                     },
                     {
@@ -83,31 +77,17 @@ class VoiceManager:
                         "gender": "male",
                         "tier": "premium",
                         "roles": ["neutral", "strict", "cheerful"],
+                        "backup": False,
                         "description": "Нейросетевой голос для технических текстов",
                     },
                     {
-                        "id": "alexander",
-                        "name": "Александр",
-                        "gender": "male",
-                        "tier": "premium",
-                        "roles": ["neutral", "cheerful"],
-                        "description": "Нейросетевой мужской голос с ровной подачей",
-                    },
-                    {
-                        "id": "masha",
-                        "name": "Маша",
+                        "id": "marina",
+                        "name": "Марина",
                         "gender": "female",
                         "tier": "premium",
-                        "roles": ["cheerful", "strict", "friendly"],
-                        "description": "Нейросетевой голос для эмоциональной подачи",
-                    },
-                    {
-                        "id": "lera",
-                        "name": "Лера",
-                        "gender": "female",
-                        "tier": "premium",
-                        "roles": ["neutral", "friendly"],
-                        "description": "Нейросетевой голос для нейтральных сценариев",
+                        "roles": ["neutral", "whisper", "friendly"],
+                        "backup": False,
+                        "description": "Нейросетевой голос с мягкой подачей",
                     },
                     {
                         "id": "filipp",
@@ -115,7 +95,8 @@ class VoiceManager:
                         "gender": "male",
                         "tier": "standard",
                         "roles": [],
-                        "description": "Спокойный мужской голос для длинных текстов",
+                        "backup": True,
+                        "description": "Запасной надёжный голос (legacy совместимость)",
                     },
                 ]
             },
@@ -127,6 +108,7 @@ class VoiceManager:
                         "gender": "male",
                         "tier": "standard",
                         "roles": [],
+                        "backup": False,
                         "description": "Classic American male voice",
                     },
                 ]
