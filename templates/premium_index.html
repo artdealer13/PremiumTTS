@@ -16,7 +16,6 @@
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/magnolia-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/salute-standard.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
     <div id="offlineBar" role="status" aria-live="polite">Нет подключения к интернету</div>
@@ -179,12 +178,12 @@
             <section class="form-section synthesis-action-wrap synthesis-action-wrap--minimal">
                 <div class="synthesis-primary-slot">
                     <button type="submit" id="synthesisBtn"
-                        class="synthesis-btn synthesis-btn--quiet synthesis-btn--neutral-cta"
+                        class="btn-primary"
                         aria-label="Запустить синтез речи"
                         title="Синтезировать (Ctrl+Enter или ⌘+Enter)">
                         Синтезировать
                     </button>
-                    <button type="button" id="cancelBtn" class="synthesis-btn synthesis-btn--quiet synthesis-btn--neutral-cta hidden" hidden aria-label="Отменить синтез">
+                    <button type="button" id="cancelBtn" class="btn-secondary hidden" hidden aria-label="Отменить синтез">
                         Отменить
                     </button>
                 </div>
