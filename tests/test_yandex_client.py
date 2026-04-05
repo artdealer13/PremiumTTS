@@ -567,6 +567,80 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_premium_voice_with_default_style_uses_v3_endpoint(self):
+        """Premium voice should use v3 even with default style and neutral emotion."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alena",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="default",
+                        emotion="neutral",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 1)
+            self.assertEqual(mock_post.call_args.args[0], self.client.TTS_URL_V3)
+
+        asyncio.run(run())
+
+    def test_masha_default_style_gets_fallback_role_and_uses_v3(self):
+        """Voice without neutral role should still go through v3 with deterministic fallback role."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="masha",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="default",
+                        emotion="neutral",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            self.assertEqual(mock_post.call_count, 1)
+            call = mock_post.call_args
+            self.assertEqual(call.args[0], self.client.TTS_URL_V3)
+            hints = call.kwargs["json"].get("hints", [])
+            role_hints = [h.get("role") for h in hints if "role" in h]
+            self.assertEqual(role_hints, ["cheerful"])
+
+        asyncio.run(run())
+
     def test_v3_payload_includes_pitch_shift_hint_when_set(self):
         """Non-zero pitch_shift should be forwarded into v3 hints."""
 

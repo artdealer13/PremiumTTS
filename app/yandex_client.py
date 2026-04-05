@@ -260,6 +260,20 @@ class YandexClient:
 
         return ""
 
+    @classmethod
+    def _pick_default_role_for_voice(cls, voice: str) -> str:
+        voice_norm = (voice or "").strip().lower()
+        available_roles = cls._VOICE_ROLE_CAPABILITIES.get(voice_norm)
+        if not available_roles:
+            return ""
+
+        preferred_order = ("neutral", "cheerful", "friendly", "strict", "good", "whisper")
+        for role in preferred_order:
+            if role in available_roles:
+                return role
+
+        return sorted(available_roles)[0]
+
     @staticmethod
     def _build_v3_audio_spec(format: str, sample_rate: str) -> Dict[str, Any]:
         if format == "lpcm":
@@ -274,8 +288,6 @@ class YandexClient:
         return {"containerAudio": {"containerAudioType": container_type}}
 
     def _should_use_v3(self, normalized_voice: str, effective_role: str) -> bool:
-        if not effective_role:
-            return False
         return normalized_voice in self._VOICE_ROLE_CAPABILITIES
 
     async def _synthesize_v3(
@@ -480,6 +492,8 @@ class YandexClient:
                 effective_role = style
             else:
                 effective_role = self._pick_role_from_emotion(voice, effective_emotion)
+                if not effective_role:
+                    effective_role = self._pick_default_role_for_voice(voice)
             if effective_emotion != "neutral":
                 logger.info(
                     "Voice '{}' does not support v1 emotion='{}'; using role='{}' and neutral emotion",
