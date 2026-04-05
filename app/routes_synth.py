@@ -1,5 +1,5 @@
 import time
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 from urllib.parse import quote
 
 import httpx
@@ -17,7 +17,15 @@ from .middleware.rate_limit import limiter
 from .services.synthesis_engine import build_partial_synthesis_status
 
 
+AUTO_SSML_CHARS_THRESHOLD = 300
+
+
 def register_synth_routes(app, service: Any) -> None:
+    def _resolve_effective_ssml(text: str, use_ssml: bool) -> Tuple[bool, bool]:
+        text_len = len((text or "").strip())
+        auto_enabled = (not use_ssml) and text_len > AUTO_SSML_CHARS_THRESHOLD
+        return use_ssml or auto_enabled, auto_enabled
+
     def _augment_tts_user_message(message: str, voice: str, style: str) -> str:
         if not message:
             return message
@@ -156,8 +164,9 @@ def register_synth_routes(app, service: Any) -> None:
         voice_ru = request_ctx["voice_ru"]
         voice_en = request_ctx["voice_en"]
         output_type = request_ctx["output_type"]
+        effective_use_ssml, ssml_auto_enabled = _resolve_effective_ssml(text, useSsml)
         logger.info(
-            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={useSsml}, pitch_shift={pitchShift}, output_type={output_type}"
+            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={effective_use_ssml}, ssml_auto={ssml_auto_enabled}, pitch_shift={pitchShift}, output_type={output_type}"
         )
 
         try:
@@ -170,7 +179,7 @@ def register_synth_routes(app, service: Any) -> None:
                 speed=speed,
                 emotion=emotion,
                 style=style,
-                use_ssml=useSsml,
+                use_ssml=effective_use_ssml,
                 pitch_shift=pitchShift,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
@@ -208,6 +217,8 @@ def register_synth_routes(app, service: Any) -> None:
             resp.headers["x-saved-files-count"] = "1"
             resp.headers["x-partial"] = "true" if bool(errors) else "false"
             resp.headers["x-partial-message"] = quote(partial_status["partial_message"], safe="")
+            resp.headers["x-ssml-enabled"] = "true" if effective_use_ssml else "false"
+            resp.headers["x-ssml-auto"] = "true" if ssml_auto_enabled else "false"
             set_session_cookie(resp, session_id)
             return resp
 
@@ -330,6 +341,7 @@ def register_synth_routes(app, service: Any) -> None:
         voice_ru = request_ctx["voice_ru"]
         voice_en = request_ctx["voice_en"]
         output_type = request_ctx["output_type"]
+        effective_use_ssml, ssml_auto_enabled = _resolve_effective_ssml(text, useSsml)
 
         try:
             output_path, filename, timed_segments, errors = await _run_pipeline(
@@ -341,7 +353,7 @@ def register_synth_routes(app, service: Any) -> None:
                 speed=speed,
                 emotion=emotion,
                 style=style,
-                use_ssml=useSsml,
+                use_ssml=effective_use_ssml,
                 pitch_shift=pitchShift,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
@@ -380,6 +392,8 @@ def register_synth_routes(app, service: Any) -> None:
                 partial_message=partial_status["partial_message"],
             )
             response["warnings"] = errors[:3] if errors else []
+            response["ssml_enabled"] = effective_use_ssml
+            response["ssml_auto"] = ssml_auto_enabled
             resp = JSONResponse(content=response)
             set_session_cookie(resp, session_id)
             return resp

@@ -11,6 +11,10 @@ function formatSize(bytes) {
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function parseBoolFlag(raw) {
+    return String(raw || "").trim().toLowerCase() === "true";
+}
+
 /** Синхронно с app/constants.py и static/js/app.js (TEXT_MAX_LENGTH) */
 const TEXT_MAX_LENGTH = 50_000;
 
@@ -24,6 +28,7 @@ export class SynthesisModule {
         this.resources = options.resources || {};
         this.onAudioReady = options.onAudioReady;
         this.onDone = options.onDone;
+        this.onSynthesisMeta = options.onSynthesisMeta;
         /** Sprint S3.2 — единая валидация из PremiumApp */
         this.validateBeforeSynthesis = options.validateBeforeSynthesis;
         this.applyValidationFailure = options.applyValidationFailure;
@@ -153,6 +158,8 @@ export class SynthesisModule {
             const outputType = response.headers.get("x-output-type") || "combined";
             const filesCount = Number.parseInt(response.headers.get("x-saved-files-count") || "1", 10);
             const isPartial = (response.headers.get("x-partial") || "false").toLowerCase() === "true";
+            const ssmlEnabled = parseBoolFlag(response.headers.get("x-ssml-enabled"));
+            const ssmlAuto = parseBoolFlag(response.headers.get("x-ssml-auto"));
             const encodedPartialMessage = response.headers.get("x-partial-message") || "";
             let partialMessage = "";
             if (encodedPartialMessage) {
@@ -167,6 +174,7 @@ export class SynthesisModule {
             this.resources.currentAudioUrl = audioUrl;
             this.resources.lastAudioBlob = blob;
             this.resources.lastAudioFilename = filename;
+            this.onSynthesisMeta?.({ ssmlEnabled, ssmlAuto });
             this.onAudioReady?.({
                 audioUrl,
                 filename,
@@ -174,6 +182,8 @@ export class SynthesisModule {
                 blob,
                 partial: isPartial,
                 partialMessage,
+                ssmlEnabled,
+                ssmlAuto,
             });
 
             const details = outputType === "separate" && filesCount > 1
@@ -265,6 +275,10 @@ export class SynthesisModule {
         this.onPartialSynthesisUi?.({
             active: Boolean(data.partial),
             message: String(data.partial_message || ""),
+        });
+        this.onSynthesisMeta?.({
+            ssmlEnabled: Boolean(data.ssml_enabled),
+            ssmlAuto: Boolean(data.ssml_auto),
         });
         if (data.warnings?.length) {
             console.warn("Synthesis warnings:", data.warnings);

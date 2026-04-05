@@ -112,6 +112,7 @@ export class PremiumApp {
             voicesLoadError: false,
             voicesFallbackActive: false,
             voiceLoadAttempts: 0,
+            lastSynthesisMeta: { ssmlEnabled: false, ssmlAuto: false },
             /** Sprint P2.3 / S5 — пакет по разделителю --- */
         };
         /** Sprint S3.3 — принудительный сброс «залипшего» синтеза */
@@ -226,6 +227,12 @@ export class PremiumApp {
             validateBeforeSynthesis: () => this.validateBeforeSynthesis(),
             applyValidationFailure: (g) => this.applyValidationFailure(g),
             onSetProcessing: (v) => this.setProcessing(v),
+            onSynthesisMeta: (meta) => {
+                this.state.lastSynthesisMeta = {
+                    ssmlEnabled: Boolean(meta?.ssmlEnabled),
+                    ssmlAuto: Boolean(meta?.ssmlAuto),
+                };
+            },
             onSynthesisTelemetryStart: (d) => this.onSynthesisTelemetryStart(d),
             onSynthAudioWaiting: () => this.showAudioWaitingState(),
             onSynthesisErrorRecovery: createSynthesisErrorHandler(this),
@@ -509,6 +516,7 @@ export class PremiumApp {
     setProcessing(value) {
         this.state.isProcessing = value;
         if (value) {
+            this.state.lastSynthesisMeta = { ssmlEnabled: false, ssmlAuto: false };
             clearTimeout(this._statusSuccessTimer);
             this._statusSuccessTimer = null;
             clearTimeout(this._processingSafetyTimer);
@@ -1779,9 +1787,15 @@ export class PremiumApp {
             this.elements.audioFileSize.textContent = `${Math.round(fileSize / 1024)} KB`;
         }
         this.resources.currentAudioUrl = url;
+        const meta = this.state.lastSynthesisMeta || { ssmlEnabled: false, ssmlAuto: false };
+        const ssmlHint = meta.ssmlAuto
+            ? " · Улучшенная просодия (auto SSML)"
+            : meta.ssmlEnabled
+                ? " · Улучшенная просодия (SSML)"
+                : "";
         this.updateResultCard({
             status: "success",
-            message: `Файл готов: ${filename}`,
+            message: `Файл готов: ${filename}${ssmlHint}`,
         });
         this.elements.audioPlayer.play().catch(() => null);
     }

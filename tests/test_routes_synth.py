@@ -208,6 +208,27 @@ async def test_synthesize_premium_partial_response_sets_warning_headers(
     )
 
 
+async def test_synthesize_premium_auto_ssml_sets_headers_and_pipeline_flag(
+    client, tts_app_module, tmp_path
+):
+    tts_service, _ = tts_app_module
+    output_path = tmp_path / "auto_ssml.mp3"
+    output_path.write_bytes(AUDIO_BYTES)
+    long_text = "абвгд " * 80
+
+    run_mock = AsyncMock(return_value=(output_path, output_path.name, [], []))
+    with patch.object(tts_service.service.pipeline, "run", run_mock):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(long_text),
+        )
+
+    assert response.status_code == 200
+    assert response.headers.get("x-ssml-enabled") == "true"
+    assert response.headers.get("x-ssml-auto") == "true"
+    assert run_mock.await_args.kwargs["use_ssml"] is True
+
+
 async def test_synthesize_premium_with_mocked_yandex_429_returns_structured_error(
     client, tts_app_module
 ):
@@ -318,6 +339,28 @@ async def test_synthesize_v2_partial_response_contains_partial_flags(
     assert payload["partial"] is True
     assert payload["partial_message"] == "Синтезировано 1 из 3 сегментов"
     assert payload["warnings"] == ["seg-2 failed", "seg-3 failed"]
+
+
+async def test_synthesize_v2_auto_ssml_includes_effective_flags_and_pipeline_flag(
+    client, tts_app_module, tmp_path
+):
+    tts_service, _ = tts_app_module
+    output_path = tmp_path / "auto_ssml_v2.mp3"
+    output_path.write_bytes(AUDIO_BYTES)
+    long_text = "пример текста " * 40
+
+    run_mock = AsyncMock(return_value=(output_path, output_path.name, [], []))
+    with patch.object(tts_service.service.pipeline, "run", run_mock):
+        response = await client.post(
+            "/synthesize_v2",
+            data=_synthesize_payload(long_text),
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ssml_enabled"] is True
+    assert payload["ssml_auto"] is True
+    assert run_mock.await_args.kwargs["use_ssml"] is True
 
 
 async def test_voice_preview_invalid_language_returns_400(client):
