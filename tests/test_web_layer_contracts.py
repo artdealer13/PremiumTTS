@@ -110,6 +110,19 @@ class TestWebLayerContracts(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(routes))
 
+    def test_offline_shell_contract_is_present(self):
+        root = Path(__file__).parent.parent
+        template = (root / "templates" / "premium_index.html").read_text(encoding="utf-8")
+        sw = (root / "static" / "sw.js").read_text(encoding="utf-8")
+        offline = (root / "templates" / "offline.html").read_text(encoding="utf-8")
+
+        self.assertIn('id="offlineShell"', template)
+        self.assertIn('id="onlineAppShell"', template)
+        self.assertIn("/static/js/app.js?v=20260314-modules3", sw)
+        self.assertIn("/static/js/modules/history.js", sw)
+        self.assertIn("Приложение работает из кэша", offline)
+        self.assertNotIn("cdn.tailwindcss.com", offline)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,8 @@ import HistoryModule, { HISTORY_TEXT_KEY, HISTORY_VOICE_KEY } from "./modules/hi
 import SynthesisModule from "./modules/synthesis.js";
 import { installKeyboardShortcuts, formatShortcut } from "./modules/shortcuts.js";
 import { installGlobalDragDrop } from "./modules/dragDrop.js";
+import { installAppShell } from "./modules/appShell.js";
+import { copyTextToClipboard, tryWebShareFile } from "./modules/shareUi.js";
 import * as quickActions from "./modules/quickActions.js";
 import * as settingsPersistence from "./modules/settingsPersistence.js";
 import { createSynthesisErrorHandler } from "./modules/synthesisErrorRecovery.js";
@@ -13,6 +15,7 @@ import {
     getResultCardLanguageLabel,
     getResultCardVoiceLabel,
     updateResultCard as updateResultCardView,
+    createResultCardManager,
 } from "./modules/resultCard.js";
 import {
     collectPreflightWarnings as collectPreflightWarningsView,
@@ -22,6 +25,9 @@ import {
     ensureValidVoiceSelection as ensureValidVoiceSelectionView,
     renderVoiceSelects as renderVoiceSelectsView,
 } from "./modules/voicesUI.js";
+import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
+import { createPreflightManager } from "./modules/preflightManager.js";
+import { createWaveformManager } from "./modules/waveformManager.js";
 
 const fallbackVoices = {
     "ru-RU": [
@@ -101,6 +107,7 @@ export class PremiumApp {
         };
         this.state = {
             currentLanguage: localStorage.getItem("pref_language") || "ru-RU",
+            isOffline: typeof navigator === "undefined" ? false : !navigator.onLine,
             mixedLanguageUI: false,
             mixedLanguagePayload: false,
             readerModeActive: false,
@@ -148,6 +155,12 @@ export class PremiumApp {
 
             // === Уведомления ===
             toastContainer: byId("toastContainer"),
+
+            // === App shells ===
+            appShell: byId("appShell"),
+            onlineAppShell: byId("onlineAppShell"),
+            offlineShell: byId("offlineShell"),
+            offlineShellStatus: byId("offlineShellStatus"),
 
             // === Выбор голосов ===
             voiceSelectRu: byId("voiceSelectRu"),
@@ -227,6 +240,14 @@ export class PremiumApp {
         } catch (err) {
             console.error("[History] Init failed:", err);
             this.frontendHealth.modules.history = "failed";
+        }
+        try {
+            this.voiceSelection = createVoiceSelectionManager(this, voices);
+            this.resultCard = createResultCardManager(this, api, (opts) => this.openConfirmModal(opts));
+            this.preflight = createPreflightManager(this, detectMixedLanguageContent, TEXT_MAX_LENGTH);
+            this.waveform = createWaveformManager(this);
+        } catch (err) {
+            console.error("[VoiceSelection/ResultCard/Preflight/Waveform] Init failed:", err);
         }
         try {
             this.synthesis = new SynthesisModule({
@@ -316,12 +337,15 @@ export class PremiumApp {
         }
 
         this.setupFrontendDiagnostics();
+        this.appShell = installAppShell(this, this.elements, this.notify);
         this.reportAbandonedSynthesisIfAny();
         this.bindEvents();
         this.loadVoices();
         try {
             this.history?.bind();
-            this.history?.loadAll();
+            if (!this.state.isOffline) {
+                this.history?.loadAll();
+            }
         } catch (err) {
             console.error("[History] bind/load failed:", err);
         }
@@ -337,7 +361,6 @@ export class PremiumApp {
         this.setStatus("idle", "Готово к синтезу");
         this.updateCharCount();
         this.syncMixedLanguagePayloadFromText();
-        this.setupVisualChrome();
         this.updateSynthesisHint();
         this.updateReaderEntryState();
         this.updatePreflightPanel();
@@ -622,6 +645,16 @@ export class PremiumApp {
         const voiceErr = document.getElementById("voiceLoadError");
         if (voiceErr) voiceErr.classList.add("hidden");
         this.renderVoices();
+
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+            voices = { ...fallbackVoices };
+            this.state.voicesLoading = false;
+            this.state.voicesFallbackActive = true;
+            this.frontendHealth.modules.voices = "offline";
+            this.ensureValidVoiceSelection();
+            this.renderVoices();
+            return;
+        }
 
         const VOICE_LOAD_MS = 10_000;
         const controller = new AbortController();
@@ -1206,19 +1239,7 @@ export class PremiumApp {
     }
 
     updateResultCard({ status = "idle", message = "" } = {}) {
-        updateResultCardView(this.elements, this.state, { status, message });
-    }
-
-    setupVisualChrome() {
-        this.renderHealthIndicatorUI();
-        window.addEventListener("online", () => this.renderHealthIndicatorUI());
-        window.addEventListener("offline", () => this.renderHealthIndicatorUI());
-        const mq = window.matchMedia("(max-width: 767px)");
-        const syncPad = () => {
-            document.body.classList.toggle("synthesis-sticky-pad", mq.matches);
-        };
-        syncPad();
-        mq.addEventListener?.("change", syncPad);
+        return this.resultCard ? updateResultCardView(this.elements, this.state, { status, message }) : null;
     }
 
     /** D2.3 — подстрока пресета для подсказки синтеза */
@@ -1283,32 +1304,11 @@ export class PremiumApp {
     }
 
     setResultRuntimeWarnings(warnings = []) {
-        this.state.resultCardWarnings.runtime = (warnings || []).filter(Boolean);
-        this.renderResultCardWarnings();
+        return this.resultCard?.setResultRuntimeWarnings(warnings);
     }
 
     renderResultCardWarnings() {
-        const wrap = this.elements.resultCardWarnings;
-        const list = this.elements.resultCardWarningsList;
-        if (!wrap || !list) return;
-
-        const merged = Array.from(
-            new Set([
-                ...(this.state.resultCardWarnings.preflight || []),
-                ...(this.state.resultCardWarnings.runtime || []),
-            ].filter(Boolean))
-        );
-
-        if (!merged.length) {
-            wrap.classList.add("hidden");
-            wrap.setAttribute("hidden", "");
-            list.innerHTML = "";
-            return;
-        }
-
-        list.innerHTML = merged.map((msg) => `<li>${msg}</li>`).join("");
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("hidden");
+        return this.resultCard?.renderResultCardWarnings();
     }
 
     updatePreflightPanel() {
@@ -1332,42 +1332,25 @@ export class PremiumApp {
     }
 
     selectVoice(id) {
-        const previousVoice = this.state.selectedVoice;
-        this.state.selectedVoice = id;
-        this.log("voice_selected", {
-            voice_id: id,
-            lang: this.state.currentLanguage,
-            mode: this.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: this.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        this.renderVoices();
+        return this.voiceSelection?.selectVoice(id);
     }
     selectVoiceRu(id) {
-        const previousVoice = this.state.selectedVoiceRu;
-        this.state.selectedVoiceRu = id;
-        this.log("voice_selected", {
-            voice_id: id,
-            lang: "ru-RU",
-            mode: this.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: this.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        localStorage.setItem("pref_voice_ru", id);
-        this.renderVoices();
+        return this.voiceSelection?.selectVoiceRu(id);
     }
     selectVoiceEn(id) {
-        const previousVoice = this.state.selectedVoiceEn;
-        this.state.selectedVoiceEn = id;
-        this.log("voice_selected", {
-            voice_id: id,
-            lang: "en-US",
-            mode: this.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: this.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        localStorage.setItem("pref_voice_en", id);
-        this.renderVoices();
+        return this.voiceSelection?.selectVoiceEn(id);
+    }
+
+    ensureValidVoiceSelection() {
+        return this.voiceSelection?.ensureValidVoiceSelection();
+    }
+
+    renderVoiceSelects() {
+        return this.voiceSelection?.renderVoiceSelects();
+    }
+
+    renderVoices() {
+        return this.voiceSelection?.renderVoices();
     }
 
     syncMixedLanguagePayloadFromText() {
@@ -1649,11 +1632,15 @@ export class PremiumApp {
             drop.classList.add("hidden");
             btn.setAttribute("aria-expanded", "false");
         });
-        window.addEventListener("online", () => this.renderHealthIndicatorUI());
-        window.addEventListener("offline", () => this.renderHealthIndicatorUI());
     }
 
     async pingApiHealth() {
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+            this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
+            this.renderHealthIndicatorUI();
+            return;
+        }
+
         try {
             await api.getHealth();
             this.frontendHealth.lastHealthPing = { ok: true, at: new Date().toISOString() };
@@ -1741,7 +1728,7 @@ export class PremiumApp {
         sec.classList.add("block", "audio-section--waiting");
         wait?.classList.remove("hidden");
         if (this.elements.audioPlayer) this.elements.audioPlayer.classList.add("hidden");
-        this.elements.resultWaveform?.classList.add("result-waveform--waiting");
+        this.waveform?.markAsWaiting();
         if (this.elements.resultTextPreview) {
             const text = (this.elements.text?.value || "").trim();
             this.elements.resultTextPreview.textContent = text
@@ -1762,21 +1749,10 @@ export class PremiumApp {
 
         const title = "Magnolia TTS";
         const text = `Готовое аудио: ${this.elements.audioFileName?.textContent || "audio"}`;
+        const filename = this.resources.lastAudioFilename || "audio.mp3";
 
         try {
-            if (navigator.share) {
-                if (this.resources.lastAudioBlob) {
-                    const ext = (this.resources.lastAudioFilename || "audio.mp3").split(".").pop() || "mp3";
-                    const mime = ext === "ogg" ? "audio/ogg" : ext === "wav" ? "audio/wav" : "audio/mpeg";
-                    const file = new File(
-                        [this.resources.lastAudioBlob],
-                        this.resources.lastAudioFilename || "audio.mp3",
-                        { type: mime }
-                    );
-                    await navigator.share({ title, text, files: [file] });
-                } else {
-                    await navigator.share({ title, text, url: this.resources.currentAudioUrl });
-                }
+            if (this.resources.lastAudioBlob && await tryWebShareFile(this.resources.lastAudioBlob, filename, title)) {
                 this.notify?.show("Файл отправлен", "success");
                 return;
             }
@@ -1785,7 +1761,17 @@ export class PremiumApp {
         }
 
         try {
-            await navigator.clipboard.writeText(this.resources.currentAudioUrl);
+            if (navigator.share) {
+                await navigator.share({ title, text, url: this.resources.currentAudioUrl });
+                this.notify?.show("Ссылка отправлена", "success");
+                return;
+            }
+        } catch {
+            /* continue to fallback */
+        }
+
+        try {
+            await copyTextToClipboard(this.resources.currentAudioUrl);
             this.notify?.show("Ссылка скопирована", "success");
         } catch {
             this.notify?.show("Поделиться не удалось", "warning");
@@ -1793,56 +1779,7 @@ export class PremiumApp {
     }
 
     async deleteCurrentAudio() {
-        if (!this.resources.currentAudioUrl && !this.resources.lastAudioFilename) {
-            this.notify?.show("Нет аудио для удаления", "info");
-            return;
-        }
-
-        const confirmed = await this.openConfirmModal({
-            title: "Удалить текущее аудио?",
-            message: "Карточка результата будет очищена.",
-            confirmText: "Удалить",
-        });
-        if (!confirmed) return;
-
-        if (this.resources.lastAudioFilename) {
-            try {
-                await api.delete(this.resources.lastAudioFilename);
-            } catch {
-                /* file may already be deleted, keep UI cleanup */
-            }
-        }
-
-        if (this.resources.currentAudioUrl?.startsWith("blob:")) {
-            URL.revokeObjectURL(this.resources.currentAudioUrl);
-        }
-
-        this.resources.currentAudioUrl = null;
-        this.resources.lastAudioBlob = null;
-        this.resources.lastAudioFilename = null;
-        if (this.resources.resultWaveform) {
-            try {
-                this.resources.resultWaveform.destroy();
-            } catch {
-                /* ignore */
-            }
-            this.resources.resultWaveform = null;
-        }
-
-        if (this.elements.audioPlayer) {
-            this.elements.audioPlayer.pause();
-            this.elements.audioPlayer.removeAttribute("src");
-            this.elements.audioPlayer.load();
-            this.elements.audioPlayer.classList.add("hidden");
-        }
-
-        this.elements.audioSection?.classList.add("hidden");
-        this.elements.audioFileName && (this.elements.audioFileName.textContent = "audio.mp3");
-        this.elements.audioFileSize && (this.elements.audioFileSize.textContent = "0 KB");
-        this.elements.resultTextPreview && (this.elements.resultTextPreview.textContent = "Текст превью появится после синтеза");
-        this.updateResultCard({ status: "idle", message: "Ожидание синтеза" });
-        this.notify?.show("Текущее аудио удалено", "success");
-        this.history?.loadAll();
+        return this.resultCard?.deleteCurrentAudio();
     }
 
     initSprint4Features() {
@@ -1854,9 +1791,6 @@ export class PremiumApp {
         }
         const hint = document.getElementById("synthesisShortcutHint");
         if (hint) hint.textContent = formatShortcut();
-        window.addEventListener("online", () => {
-            this.notify?.show("Подключение восстановлено", "success");
-        });
         const savedSpeed = settingsPersistence.loadSetting("speed", null);
         if (savedSpeed && this.elements.speed) this.elements.speed.value = String(savedSpeed);
         ["speed", "format", "sampleRate"].forEach((key) => {
@@ -1865,146 +1799,16 @@ export class PremiumApp {
         });
     }
 
-    /** Sprint S3 — бейдж частичного синтеза у блока аудио */
     updatePartialSynthesisBadge(active, message = "") {
-        const wrap = document.getElementById("partialSynthesisBadge");
-        const details = document.getElementById("partialSynthesisDetails");
-        const detailsText = document.getElementById("partialSynthesisDetailsText");
-        const toggle = document.getElementById("partialSynthesisDetailsToggle");
-        if (!wrap) return;
-
-        if (!active) {
-            this.setResultRuntimeWarnings([]);
-            wrap.classList.add("hidden");
-            wrap.setAttribute("hidden", "");
-            details?.classList.add("hidden");
-            details?.setAttribute("hidden", "");
-            toggle?.classList.add("hidden");
-            toggle?.setAttribute("hidden", "");
-            toggle?.setAttribute("aria-expanded", "false");
-            if (detailsText) detailsText.textContent = "";
-            return;
-        }
-
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("hidden");
-        this.setResultRuntimeWarnings([
-            message || "Синтез частично завершён, проверьте детали.",
-        ]);
-        this.updateResultCard({
-            status: "partial",
-            message: message || "Синтез частично завершён, проверьте детали.",
-        });
-        const detailMsg = (message || "").trim();
-        if (detailsText) {
-            detailsText.textContent = detailMsg || "Сервер сообщил о частичном синтезе без деталей.";
-        }
-        if (toggle && details) {
-            if (detailMsg) {
-                toggle.classList.remove("hidden");
-                toggle.removeAttribute("hidden");
-            } else {
-                toggle.classList.add("hidden");
-                toggle.setAttribute("hidden", "");
-            }
-            details.classList.add("hidden");
-            details.setAttribute("hidden", "");
-            toggle.setAttribute("aria-expanded", "false");
-        }
+        return this.resultCard?.updatePartialSynthesisBadge(active, message);
     }
 
     setupPartialSynthesisBadgeToggle() {
-        document.getElementById("partialSynthesisDetailsToggle")?.addEventListener("click", (e) => {
-            e.preventDefault();
-            const details = document.getElementById("partialSynthesisDetails");
-            const toggle = document.getElementById("partialSynthesisDetailsToggle");
-            if (!details || !toggle || toggle.classList.contains("hidden")) return;
-            const isOpen = !details.classList.contains("hidden");
-            if (isOpen) {
-                details.classList.add("hidden");
-                details.setAttribute("hidden", "");
-                toggle.setAttribute("aria-expanded", "false");
-            } else {
-                details.classList.remove("hidden");
-                details.removeAttribute("hidden");
-                toggle.setAttribute("aria-expanded", "true");
-            }
-        });
+        return this.resultCard?.setupPartialSynthesisBadgeToggle();
     }
 
     playAudio(url, filename = "audio_file", fileSize = null) {
-        document.getElementById("audioWaitingBlock")?.classList.add("hidden");
-        if (this.elements.audioPlayer) this.elements.audioPlayer.classList.remove("hidden");
-        this.elements.audioSection?.classList.remove("audio-section--waiting");
-        this.elements.resultWaveform?.classList.remove("result-waveform--waiting");
-        if (!this.elements.audioPlayer || !this.elements.audioSection) return;
-
-        if (this.resources.currentAudioUrl && this.resources.currentAudioUrl !== url && this.resources.currentAudioUrl.startsWith("blob:")) {
-            URL.revokeObjectURL(this.resources.currentAudioUrl);
-        }
-
-        this.elements.audioPlayer.src = url;
-        this.elements.audioPlayer.load();
-        this.elements.audioFileName && (this.elements.audioFileName.textContent = filename);
-        this.elements.audioDownloadBtn && (this.elements.audioDownloadBtn.href = url);
-        this.elements.audioSection.classList.remove("hidden");
-        this.elements.audioSection.classList.add("block");
-        this.elements.audioSection.classList.remove("audio-reveal");
-        void this.elements.audioSection.offsetWidth;
-        this.elements.audioSection.classList.add("audio-reveal");
-        if (fileSize && this.elements.audioFileSize) {
-            this.elements.audioFileSize.textContent = `${Math.round(fileSize / 1024)} KB`;
-        }
-        if (this.elements.resultTextPreview) {
-            const raw = (this.elements.text?.value || "").trim();
-            this.elements.resultTextPreview.textContent = raw
-                ? `${raw.slice(0, 160)}${raw.length > 160 ? "..." : ""}`
-                : "Текст не найден";
-        }
-        this.resources.currentAudioUrl = url;
-
-        if (this.resources.resultWaveform) {
-            try {
-                this.resources.resultWaveform.destroy();
-            } catch {
-                /* ignore */
-            }
-            this.resources.resultWaveform = null;
-        }
-
-        const waveContainer = this.elements.resultWaveform;
-        if (waveContainer && window.WaveSurfer && typeof window.WaveSurfer.create === "function") {
-            try {
-                const wave = window.WaveSurfer.create({
-                    container: waveContainer,
-                    media: this.elements.audioPlayer,
-                    waveColor: "rgba(148, 163, 184, 0.44)",
-                    progressColor: "rgba(248, 250, 252, 0.95)",
-                    cursorColor: "rgba(248, 250, 252, 0.7)",
-                    barWidth: 2,
-                    barGap: 2,
-                    barRadius: 2,
-                    height: 46,
-                    normalize: true,
-                });
-                wave.load(url);
-                this.resources.resultWaveform = wave;
-            } catch {
-                this.resources.resultWaveform = null;
-            }
-        }
-
-        const meta = this.state.lastSynthesisMeta || { ssmlEnabled: false, ssmlAuto: false };
-        const ssmlHint = meta.ssmlAuto
-            ? " · Улучшенная просодия (auto SSML)"
-            : meta.ssmlEnabled
-                ? " · Улучшенная просодия (SSML)"
-                : "";
-        this.updateResultCard({
-            status: "success",
-            message: `Файл готов: ${filename}${ssmlHint}`,
-        });
-        this.elements.audioPlayer.play().catch(() => null);
+        return this.resultCard?.playAudio(url, filename, fileSize);
     }
 
     async cleanupFiles(days) {

@@ -4,19 +4,169 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0b0f" />
-  <title>MAgNOlia TTS — Offline</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>Magnolia TTS — Offline</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050816;
+      --panel: rgba(15, 23, 42, 0.9);
+      --panel-border: rgba(96, 165, 250, 0.18);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --success: #22c55e;
+      --warning: #f59e0b;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:
+        radial-gradient(circle at top, rgba(96, 165, 250, 0.18), transparent 34%),
+        radial-gradient(circle at 20% 80%, rgba(34, 197, 94, 0.1), transparent 26%),
+        var(--bg);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    .offline-shell {
+      width: min(100%, 760px);
+      padding: 28px;
+      border-radius: 28px;
+      border: 1px solid var(--panel-border);
+      background: var(--panel);
+      box-shadow: 0 30px 80px rgba(2, 6, 23, 0.4);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      border: 1px solid rgba(96, 165, 250, 0.25);
+      background: var(--accent-soft);
+      color: #bfdbfe;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 16px 0 10px;
+      font-size: clamp(2rem, 4vw, 3rem);
+      line-height: 1.05;
+    }
+
+    p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .lead { max-width: 60ch; font-size: 1rem; }
+
+    .grid {
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      padding: 18px;
+      border-radius: 20px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(2, 6, 23, 0.26);
+    }
+
+    .card strong {
+      display: block;
+      margin-bottom: 12px;
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 8px;
+    }
+
+    li { color: var(--text); }
+
+    .actions {
+      margin-top: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 0.7rem 1.1rem;
+      border-radius: 999px;
+      border: 1px solid rgba(96, 165, 250, 0.25);
+      background: rgba(96, 165, 250, 0.16);
+      color: #eff6ff;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .note { max-width: 42ch; font-size: 0.92rem; }
+
+    @media (max-width: 720px) {
+      .offline-shell { padding: 20px; border-radius: 22px; }
+      .grid { grid-template-columns: 1fr; }
+      .actions { align-items: stretch; }
+      .button { width: 100%; }
+    }
+  </style>
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-  <main class="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900/80 shadow-2xl p-8">
-    <h1 class="text-2xl font-bold tracking-tight mb-3">Вы офлайн</h1>
-    <p class="text-slate-300 mb-5">Интерфейс доступен из кэша. Ранее сгенерированные аудиофайлы в браузерном кэше продолжают воспроизводиться без интернета.</p>
-    <ul class="space-y-2 text-sm text-slate-300 mb-6">
-      <li>• Откройте историю и выберите уже скачанный файл</li>
-      <li>• Новый синтез требует подключение к интернету</li>
-      <li>• После восстановления сети страница обновится автоматически</li>
-    </ul>
-    <button onclick="location.href='/'" class="inline-flex items-center rounded-xl bg-indigo-500 px-4 py-2 font-semibold text-white hover:bg-indigo-400 transition">Вернуться в приложение</button>
+<body>
+  <main class="offline-shell">
+    <span class="badge">Офлайн-состояние</span>
+    <h1>Приложение работает из кэша</h1>
+    <p class="lead">Новый синтез, обновление голосов и серверная история недоступны. Локальные действия продолжают работать, а после восстановления сети приложение вернётся в обычный режим.</p>
+
+    <div class="grid">
+      <section class="card">
+        <strong>Доступно без сети</strong>
+        <ul>
+          <li>Ввод и редактирование текста</li>
+          <li>Импорт локальных файлов</li>
+          <li>Режим чтения</li>
+          <li>Воспроизведение уже загруженного аудио</li>
+        </ul>
+      </section>
+      <section class="card">
+        <strong>Недоступно без сети</strong>
+        <ul>
+          <li>Синтез речи</li>
+          <li>Обновление голосов</li>
+          <li>Серверная история</li>
+          <li>Удаление и очистка на сервере</li>
+        </ul>
+      </section>
+    </div>
+
+    <div class="actions">
+      <a class="button" href="/">Обновить приложение</a>
+      <p class="note">После восстановления сети достаточно открыть приложение снова или нажать обновление.</p>
+    </div>
   </main>
 </body>
 </html>

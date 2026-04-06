@@ -1,15 +1,32 @@
-const APP_CACHE = 'magnolia-app-v2';
-const AUDIO_CACHE = 'magnolia-audio-v2';
-const RUNTIME_CACHE = 'magnolia-runtime-v2';
+const APP_CACHE = 'magnolia-app-v3';
+const AUDIO_CACHE = 'magnolia-audio-v3';
+const RUNTIME_CACHE = 'magnolia-runtime-v3';
 
 const APP_SHELL = [
   '/',
   '/offline.html',
   '/manifest.webmanifest',
-  '/static/js/premium-app.js?v=20260219-polish1',
+  '/static/js/app.js?v=20260314-modules3',
   '/static/js/highlight-player.js?v=20260219-polish1',
+  '/static/js/modules/api.js',
+  '/static/js/modules/notifications.js',
+  '/static/js/modules/presets.js',
+  '/static/js/modules/reader.js',
+  '/static/js/modules/history.js',
+  '/static/js/modules/synthesis.js',
+  '/static/js/modules/shortcuts.js',
+  '/static/js/modules/dragDrop.js',
+  '/static/js/modules/quickActions.js',
+  '/static/js/modules/settingsPersistence.js',
+  '/static/js/modules/synthesisErrorRecovery.js',
+  '/static/js/modules/resultCard.js',
+  '/static/js/modules/preflight.js',
+  '/static/js/modules/voicesUI.js',
   '/static/css/highlight-player.css?v=20260219-polish1',
-  '/static/css/premium-main.css?v=20260219-polish1'
+  '/static/css/premium-main.css?v=20260219-polish1',
+  '/static/css/ui-visual-tokens.css',
+  '/static/css/magnolia-tokens.css',
+  '/static/css/tailwind.min.css'
 ];
 
 self.addEventListener('install', (event) => {
@@ -93,7 +110,7 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(async () => {
-        const cached = await caches.match(request);
+        const cached = await caches.match(request, { ignoreSearch: true });
         if (cached) return cached;
 
         if (request.mode === 'navigate') {

@@ -22,7 +22,7 @@
     <header class="header header--visual">
         <div class="container">
             <div class="header__inner header__inner--bar flex items-center justify-between gap-3 flex-wrap">
-                <span class="header-brand">Magnolia TTS</span>
+                <span class="header-brand">Magnolia</span>
                 <div class="flex items-center gap-3 flex-wrap justify-end header-actions">
                     <div class="quick-settings-wrap relative header-quick-settings">
                         <button type="button" id="quickSettingsBtn" class="quick-settings-btn quick-settings-btn--header" aria-expanded="false" aria-controls="quickSettingsPopover" aria-label="Дополнительные настройки синтеза">
@@ -58,7 +58,42 @@
         </div>
     </header>
 
-    <main class="container">
+    <main id="appShell" class="container app-shell">
+        <section id="offlineShell" class="offline-shell hidden" hidden aria-live="polite">
+            <div class="offline-shell__hero">
+                <span class="offline-shell__badge">Офлайн-состояние</span>
+                <h1 class="offline-shell__title">Приложение работает из кэша</h1>
+                <p id="offlineShellStatus" class="offline-shell__lead">
+                    Синтез, обновление голосов и серверная история недоступны. Локальные действия продолжают работать.
+                </p>
+            </div>
+            <div class="offline-shell__grid">
+                <article class="offline-shell__card offline-shell__card--available">
+                    <p class="offline-shell__card-label">Доступно без сети</p>
+                    <ul class="offline-shell__list">
+                        <li>Ввод и редактирование текста</li>
+                        <li>Импорт локальных файлов</li>
+                        <li>Режим чтения</li>
+                        <li>Воспроизведение уже загруженного аудио</li>
+                    </ul>
+                </article>
+                <article class="offline-shell__card offline-shell__card--limited">
+                    <p class="offline-shell__card-label">Недоступно без сети</p>
+                    <ul class="offline-shell__list">
+                        <li>Синтез речи</li>
+                        <li>Обновление списка голосов</li>
+                        <li>Серверная история</li>
+                        <li>Удаление и очистка на сервере</li>
+                    </ul>
+                </article>
+            </div>
+            <div class="offline-shell__actions">
+                <button type="button" class="offline-shell__button" onclick="window.location.reload()">Обновить приложение</button>
+                <p class="offline-shell__note">После восстановления сети приложение вернётся в обычный режим автоматически.</p>
+            </div>
+        </section>
+
+        <div id="onlineAppShell" class="online-app-shell">
         <form id="ttsForm" class="main-card rounded-3xl shadow-premium ring-1 ring-white/10">
             <!-- Block A: Text Input -->
             <section class="form-section form-section--text-hero">
@@ -250,7 +285,6 @@
                 <div class="synthesis-result-card__actions">
                     <button type="button" id="resultOpenReaderBtn" class="result-card-btn" aria-label="Открыть режим чтения">Читать</button>
                     <a id="audioDownloadBtn" href="#" download class="result-card-btn">Скачать</a>
-                    <button type="button" id="resultShareBtn" class="result-card-btn" aria-label="Поделиться аудио">Поделиться</button>
                     <button type="button" id="resultDeleteBtn" class="result-card-btn result-card-btn--danger" aria-label="Удалить аудио">Удалить</button>
                 </div>
 
@@ -338,6 +372,7 @@
                 </article>
             </template>
         </section>
+        </div>
     </main>
 
     <script>

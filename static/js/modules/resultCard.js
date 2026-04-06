@@ -54,3 +54,224 @@ export function updateResultCard(elements, state, { status = "idle", message = "
     formatEl.textContent = (elements.format?.value || "mp3").toUpperCase();
     messageEl.textContent = message || "Ожидание синтеза";
 }
+
+/**
+ * Factory function to create result card manager
+ * @param {Object} app - PremiumApp instance with state, elements, resources, notify, history
+ * @param {Object} api - API client for file deletion
+ * @param {Function} openConfirmModal - Modal confirmation function
+ * @returns {Object} Result card API
+ */
+export function createResultCardManager(app, api, openConfirmModal) {
+    const setResultRuntimeWarnings = (warnings = []) => {
+        app.state.resultCardWarnings.runtime = (warnings || []).filter(Boolean);
+        renderResultCardWarnings();
+    };
+
+    const renderResultCardWarnings = () => {
+        const wrap = app.elements.resultCardWarnings;
+        const list = app.elements.resultCardWarningsList;
+        if (!wrap || !list) return;
+
+        const merged = Array.from(
+            new Set(
+                [
+                    ...(app.state.resultCardWarnings.preflight || []),
+                    ...(app.state.resultCardWarnings.runtime || []),
+                ].filter(Boolean)
+            )
+        );
+
+        if (!merged.length) {
+            wrap.classList.add("hidden");
+            wrap.setAttribute("hidden", "");
+            list.innerHTML = "";
+            return;
+        }
+
+        list.innerHTML = merged.map((msg) => `<li>${msg}</li>`).join("");
+        wrap.classList.remove("hidden");
+        wrap.removeAttribute("hidden");
+    };
+
+    const playAudio = (url, filename = "audio_file", fileSize = null) => {
+        document.getElementById("audioWaitingBlock")?.classList.add("hidden");
+        if (app.elements.audioPlayer) app.elements.audioPlayer.classList.remove("hidden");
+        app.elements.audioSection?.classList.remove("audio-section--waiting");
+        app.elements.resultWaveform?.classList.remove("result-waveform--waiting");
+        if (!app.elements.audioPlayer || !app.elements.audioSection) return;
+
+        if (
+            app.resources.currentAudioUrl &&
+            app.resources.currentAudioUrl !== url &&
+            app.resources.currentAudioUrl.startsWith("blob:")
+        ) {
+            URL.revokeObjectURL(app.resources.currentAudioUrl);
+        }
+
+        app.elements.audioPlayer.src = url;
+        app.elements.audioPlayer.load();
+        app.elements.audioFileName &&
+            (app.elements.audioFileName.textContent = filename);
+        app.elements.audioDownloadBtn &&
+            (app.elements.audioDownloadBtn.href = url);
+        app.elements.audioSection.classList.remove("hidden");
+        app.elements.audioSection.classList.add("block");
+        app.elements.audioSection.classList.remove("audio-reveal");
+        void app.elements.audioSection.offsetWidth;
+        app.elements.audioSection.classList.add("audio-reveal");
+        if (fileSize && app.elements.audioFileSize) {
+            app.elements.audioFileSize.textContent = `${Math.round(fileSize / 1024)} KB`;
+        }
+        if (app.elements.resultTextPreview) {
+            const raw = (app.elements.text?.value || "").trim();
+            app.elements.resultTextPreview.textContent = raw
+                ? `${raw.slice(0, 160)}${raw.length > 160 ? "..." : ""}`
+                : "Текст не найден";
+        }
+        app.resources.currentAudioUrl = url;
+
+        // Delegate waveform creation to manager
+        app.waveform?.createWaveform(url);
+
+        const meta = app.state.lastSynthesisMeta || { ssmlEnabled: false, ssmlAuto: false };
+        const ssmlHint = meta.ssmlAuto
+            ? " · Улучшенная просодия (auto SSML)"
+            : meta.ssmlEnabled
+                ? " · Улучшенная просодия (SSML)"
+                : "";
+        updateResultCard(app.elements, app.state, {
+            status: "success",
+            message: `Файл готов: ${filename}${ssmlHint}`,
+        });
+        app.elements.audioPlayer.play().catch(() => null);
+    };
+
+    const deleteCurrentAudio = async () => {
+        if (!app.resources.currentAudioUrl && !app.resources.lastAudioFilename) {
+            app.notify?.show("Нет аудио для удаления", "info");
+            return;
+        }
+
+        const confirmed = await openConfirmModal?.({
+            title: "Удалить текущее аудио?",
+            message: "Карточка результата будет очищена.",
+            confirmText: "Удалить",
+        });
+        if (!confirmed) return;
+
+        if (app.resources.lastAudioFilename) {
+            try {
+                await api.delete(app.resources.lastAudioFilename);
+            } catch {
+                /* file may already be deleted, keep UI cleanup */
+            }
+        }
+
+        if (app.resources.currentAudioUrl?.startsWith("blob:")) {
+            URL.revokeObjectURL(app.resources.currentAudioUrl);
+        }
+
+        app.resources.currentAudioUrl = null;
+        app.resources.lastAudioBlob = null;
+        app.resources.lastAudioFilename = null;
+        
+        // Delegate waveform destruction to manager
+        app.waveform?.destroy();
+
+        if (app.elements.audioPlayer) {
+            app.elements.audioPlayer.pause();
+            app.elements.audioPlayer.removeAttribute("src");
+            app.elements.audioPlayer.load();
+            app.elements.audioPlayer.classList.add("hidden");
+        }
+
+        app.elements.audioSection?.classList.add("hidden");
+        app.elements.audioFileName &&
+            (app.elements.audioFileName.textContent = "audio.mp3");
+        app.elements.audioFileSize &&
+            (app.elements.audioFileSize.textContent = "0 KB");
+        app.elements.resultTextPreview &&
+            (app.elements.resultTextPreview.textContent =
+                "Текст превью появится после синтеза");
+        updateResultCard(app.elements, app.state, { status: "idle", message: "Ожидание синтеза" });
+        app.notify?.show("Текущее аудио удалено", "success");
+        app.history?.loadAll?.();
+    };
+
+    const updatePartialSynthesisBadge = (active, message = "") => {
+        const wrap = document.getElementById("partialSynthesisBadge");
+        const details = document.getElementById("partialSynthesisDetails");
+        const detailsText = document.getElementById("partialSynthesisDetailsText");
+        const toggle = document.getElementById("partialSynthesisDetailsToggle");
+        if (!wrap) return;
+
+        if (!active) {
+            setResultRuntimeWarnings([]);
+            wrap.classList.add("hidden");
+            wrap.setAttribute("hidden", "");
+            details?.classList.add("hidden");
+            details?.setAttribute("hidden", "");
+            toggle?.classList.add("hidden");
+            toggle?.setAttribute("hidden", "");
+            toggle?.setAttribute("aria-expanded", "false");
+            if (detailsText) detailsText.textContent = "";
+            return;
+        }
+
+        wrap.classList.remove("hidden");
+        wrap.removeAttribute("hidden");
+        setResultRuntimeWarnings([message || "Синтез частично завершён, проверьте детали."]);
+        updateResultCard(app.elements, app.state, {
+            status: "partial",
+            message: message || "Синтез частично завершён, проверьте детали.",
+        });
+        const detailMsg = (message || "").trim();
+        if (detailsText) {
+            detailsText.textContent =
+                detailMsg || "Сервер сообщил о частичном синтезе без деталей.";
+        }
+        if (toggle && details) {
+            if (detailMsg) {
+                toggle.classList.remove("hidden");
+                toggle.removeAttribute("hidden");
+            } else {
+                toggle.classList.add("hidden");
+                toggle.setAttribute("hidden", "");
+            }
+            details.classList.add("hidden");
+            details.setAttribute("hidden", "");
+            toggle.setAttribute("aria-expanded", "false");
+        }
+    };
+
+    const setupPartialSynthesisBadgeToggle = () => {
+        document
+            .getElementById("partialSynthesisDetailsToggle")
+            ?.addEventListener("click", (e) => {
+                e.preventDefault();
+                const details = document.getElementById("partialSynthesisDetails");
+                const toggle = document.getElementById("partialSynthesisDetailsToggle");
+                if (!details || !toggle || toggle.classList.contains("hidden")) return;
+                const isOpen = !details.classList.contains("hidden");
+                if (isOpen) {
+                    details.classList.add("hidden");
+                    details.setAttribute("hidden", "");
+                    toggle.setAttribute("aria-expanded", "false");
+                } else {
+                    details.classList.remove("hidden");
+                    details.removeAttribute("hidden");
+                    toggle.setAttribute("aria-expanded", "true");
+                }
+            });
+    };
+
+    return {
+        setResultRuntimeWarnings,
+        renderResultCardWarnings,
+        playAudio,
+        deleteCurrentAudio,
+        updatePartialSynthesisBadge,
+        setupPartialSynthesisBadgeToggle,
+    };
+}
