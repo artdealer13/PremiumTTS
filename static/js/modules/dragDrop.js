@@ -11,7 +11,7 @@ export function installGlobalDragDrop(app) {
     overlay.className = "sprint4-drag-overlay";
     overlay.setAttribute("aria-hidden", "true");
     overlay.innerHTML =
-        '<div class="sprint4-drag-overlay__inner"><div class="text-4xl mb-2">📄</div><div>Бросьте .txt, .srt, .ssml, .md сюда</div></div>';
+        '<div class="sprint4-drag-overlay__inner"><div class="sprint4-drag-overlay__icon" aria-hidden="true">⬇</div><div class="sprint4-drag-overlay__title">Импорт текста</div><div class="sprint4-drag-overlay__subtitle">Перетащите файл или вставьте содержимое</div></div>';
     document.body.appendChild(overlay);
 
     const show = () => overlay.classList.add("is-active");

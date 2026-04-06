@@ -195,18 +195,19 @@
                 </div>
 
                 <div id="progressSection" class="progress-section hidden mt-4">
-                    <div class="progress-container">
-                        <div class="progress-bar">
+                    <div class="synth-loading-card" role="status" aria-live="polite">
+                        <div class="synth-loading-card__head">
+                            <span class="synth-loading-card__title">Синтез...</span>
+                            <span id="progressPercent" class="synth-loading-card__percent">0%</span>
+                        </div>
+                        <div class="synth-loading-card__bar">
                             <div class="progress-fill" id="progressFill"></div>
                         </div>
-                        <div class="progress-info">
-                            <span id="progressText">Подготовка фрагментов...</span>
-                            <span id="progressPercent">0%</span>
-                        </div>
-                        <div class="progress-details">
-                            <span>Фрагмент <span id="currentChunk">0</span> из <span id="totalChunks">0</span></span>
+                        <div class="synth-loading-card__meta">
+                            <span id="progressText">Подготавливаем аудио</span>
                             <span id="estimatedTime">Оценка времени...</span>
                         </div>
+                        <div class="synth-loading-card__chunks">Фрагмент <span id="currentChunk">0</span> / <span id="totalChunks">0</span></div>
                     </div>
                 </div>
             </section>
@@ -214,44 +215,48 @@
         </form>
 
         <!-- Block D: Result -->
-        <section id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-6">
-            <h3 class="mb-4 flex items-center gap-2">
-                <span aria-hidden="true" class="text-indigo-400">♪</span>
-                <span class="text-slate-100">Готовое аудио</span>
-            </h3>
-            <div id="synthesisResultCard" class="synthesis-result-card mb-4" role="status" aria-live="polite">
+        <section id="audioSection" class="audio-section hidden mt-6">
+            <div id="synthesisResultCard" class="synthesis-result-card" role="status" aria-live="polite">
                 <div class="synthesis-result-card__head">
-                    <strong id="resultCardTitle">Результат синтеза</strong>
-                    <span id="resultCardStatus" class="synthesis-result-card__status synthesis-result-card__status--idle">idle</span>
+                    <div class="synthesis-result-card__status-row">
+                        <span id="resultStatusDot" class="synthesis-result-card__dot synthesis-result-card__dot--idle" aria-hidden="true"></span>
+                        <span id="resultCardStatus" class="synthesis-result-card__status synthesis-result-card__status--idle">Ожидание</span>
+                    </div>
+                    <span class="synthesis-result-card__meta-line">
+                        <span id="resultCardVoice">—</span> · <span id="resultCardLanguage">—</span> · <span id="resultCardFormat">—</span> · <span id="audioFileSize">0 KB</span>
+                    </span>
                 </div>
-                <div class="synthesis-result-card__meta">
-                    <span><b>Голос:</b> <span id="resultCardVoice">—</span></span>
-                    <span><b>Язык:</b> <span id="resultCardLanguage">—</span></span>
-                    <span><b>Формат:</b> <span id="resultCardFormat">—</span></span>
-                </div>
+
                 <p id="resultCardMessage" class="synthesis-result-card__message">Ожидание синтеза</p>
+                <p id="resultTextPreview" class="synthesis-result-card__preview">Текст превью появится после синтеза</p>
+
+                <div id="audioWaitingBlock" class="audio-waiting hidden" role="progressbar" aria-label="Идёт синтез аудио">
+                    <span class="audio-waiting__bar"></span>
+                </div>
+
+                <div id="resultWaveform" class="result-waveform" aria-hidden="true">
+                    <div class="result-waveform__fallback">
+                        <span></span><span></span><span></span><span></span><span></span><span></span>
+                        <span></span><span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                </div>
+
+                <audio id="audioPlayer" class="audio-player" controls></audio>
+
                 <div id="resultCardWarnings" class="synthesis-result-card__warnings hidden" hidden>
                     <ul id="resultCardWarningsList"></ul>
                 </div>
+
                 <div class="synthesis-result-card__actions">
-                    <button type="button" id="resultOpenReaderBtn" class="btn-secondary" aria-label="Открыть режим чтения">
-                        Читать
-                    </button>
+                    <button type="button" id="resultOpenReaderBtn" class="result-card-btn" aria-label="Открыть режим чтения">Читать</button>
+                    <a id="audioDownloadBtn" href="#" download class="result-card-btn">Скачать</a>
+                    <button type="button" id="resultShareBtn" class="result-card-btn" aria-label="Поделиться аудио">Поделиться</button>
+                    <button type="button" id="resultDeleteBtn" class="result-card-btn result-card-btn--danger" aria-label="Удалить аудио">Удалить</button>
                 </div>
-            </div>
-            <div id="audioWaitingBlock" class="hidden mb-3">
-                <div class="audio-waiting-pulse rounded-lg" role="progressbar" aria-label="Ожидание аудио"></div>
-                <p class="text-xs text-slate-400 mt-2">Подготовка аудио…</p>
-            </div>
-            <audio id="audioPlayer" class="audio-player" controls></audio>
-            <div class="audio-download-row">
-                <div class="audio-info" style="margin:0;border:none;padding:0;">
-                    <span id="audioFileName">filename.mp3</span>
-                    <span id="audioFileSize">0 MB</span>
+
+                <div class="synthesis-result-card__fileline">
+                    <span id="audioFileName">audio.mp3</span>
                 </div>
-                <a id="audioDownloadBtn" href="#" download class="audio-download-btn btn-secondary">
-                    ↓ Скачать
-                </a>
             </div>
             <!-- Sprint S3: устойчивый бейдж до следующего полного синтеза -->
             <div

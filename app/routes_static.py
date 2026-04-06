@@ -146,6 +146,8 @@ def register_static_routes(app, service: Any) -> None:
             files = []
             for file_path in service._iter_safe_audio_files():
                 stat = file_path.stat()
+                if stat.st_size <= 0:
+                    continue
                 created_dt = datetime.fromtimestamp(stat.st_mtime)
                 files.append(
                     {
@@ -235,6 +237,9 @@ def register_static_routes(app, service: Any) -> None:
 
             file_path = (audio_dir / filename).resolve()
             if file_path.parent != audio_dir or not file_path.is_file():
+                continue
+
+            if file_path.stat().st_size <= 0:
                 continue
 
             item = dict(row)

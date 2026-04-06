@@ -14,10 +14,18 @@ export function getResultCardVoiceLabel(state) {
 
 export function updateResultCard(elements, state, { status = "idle", message = "" } = {}) {
     const statusEl = elements.resultCardStatus;
+    const dotEl = elements.resultStatusDot;
     const voiceEl = elements.resultCardVoice;
     const langEl = elements.resultCardLanguage;
     const formatEl = elements.resultCardFormat;
     const messageEl = elements.resultCardMessage;
+    const statusMap = {
+        idle: "Ожидание",
+        processing: "Синтез",
+        success: "Готово",
+        partial: "Частично",
+        error: "Ошибка",
+    };
     if (!statusEl || !voiceEl || !langEl || !formatEl || !messageEl) return;
 
     statusEl.classList.remove(
@@ -28,7 +36,18 @@ export function updateResultCard(elements, state, { status = "idle", message = "
         "synthesis-result-card__status--error",
     );
     statusEl.classList.add(`synthesis-result-card__status--${status}`);
-    statusEl.textContent = status;
+    statusEl.textContent = statusMap[status] || status;
+
+    if (dotEl) {
+        dotEl.classList.remove(
+            "synthesis-result-card__dot--idle",
+            "synthesis-result-card__dot--processing",
+            "synthesis-result-card__dot--success",
+            "synthesis-result-card__dot--partial",
+            "synthesis-result-card__dot--error",
+        );
+        dotEl.classList.add(`synthesis-result-card__dot--${status}`);
+    }
 
     voiceEl.textContent = getResultCardVoiceLabel(state);
     langEl.textContent = getResultCardLanguageLabel(state);

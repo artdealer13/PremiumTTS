@@ -132,6 +132,7 @@ export class PremiumApp {
             currentController: null,
             lastAudioBlob: null,
             lastAudioFilename: null,
+            resultWaveform: null,
         };
         this.elements = {
             // === Форма синтеза ===
@@ -189,6 +190,11 @@ export class PremiumApp {
             audioFileName: byId("audioFileName"),
             audioFileSize: byId("audioFileSize"),
             audioDownloadBtn: byId("audioDownloadBtn"),
+            resultShareBtn: byId("resultShareBtn"),
+            resultDeleteBtn: byId("resultDeleteBtn"),
+            resultWaveform: byId("resultWaveform"),
+            resultTextPreview: byId("resultTextPreview"),
+            resultStatusDot: byId("resultStatusDot"),
             resultCardStatus: byId("resultCardStatus"),
             resultCardVoice: byId("resultCardVoice"),
             resultCardLanguage: byId("resultCardLanguage"),
@@ -787,6 +793,12 @@ export class PremiumApp {
                 return;
             }
             this.reader?.toggle();
+        });
+        this.elements.resultShareBtn?.addEventListener("click", () => {
+            this.shareCurrentAudio();
+        });
+        this.elements.resultDeleteBtn?.addEventListener("click", () => {
+            this.deleteCurrentAudio();
         });
         this.elements.qualityPreset?.addEventListener("change", (event) => {
             this.presets.apply(event.target.value);
@@ -1729,10 +1741,108 @@ export class PremiumApp {
         sec.classList.add("block", "audio-section--waiting");
         wait?.classList.remove("hidden");
         if (this.elements.audioPlayer) this.elements.audioPlayer.classList.add("hidden");
+        this.elements.resultWaveform?.classList.add("result-waveform--waiting");
+        if (this.elements.resultTextPreview) {
+            const text = (this.elements.text?.value || "").trim();
+            this.elements.resultTextPreview.textContent = text
+                ? `${text.slice(0, 140)}${text.length > 140 ? "..." : ""}`
+                : "Подготавливаем итоговое аудио";
+        }
         this.updateResultCard({
             status: "processing",
             message: "Идёт синтез аудио...",
         });
+    }
+
+    async shareCurrentAudio() {
+        if (!this.resources.currentAudioUrl) {
+            this.notify?.show("Сначала создайте аудио", "info");
+            return;
+        }
+
+        const title = "Magnolia TTS";
+        const text = `Готовое аудио: ${this.elements.audioFileName?.textContent || "audio"}`;
+
+        try {
+            if (navigator.share) {
+                if (this.resources.lastAudioBlob) {
+                    const ext = (this.resources.lastAudioFilename || "audio.mp3").split(".").pop() || "mp3";
+                    const mime = ext === "ogg" ? "audio/ogg" : ext === "wav" ? "audio/wav" : "audio/mpeg";
+                    const file = new File(
+                        [this.resources.lastAudioBlob],
+                        this.resources.lastAudioFilename || "audio.mp3",
+                        { type: mime }
+                    );
+                    await navigator.share({ title, text, files: [file] });
+                } else {
+                    await navigator.share({ title, text, url: this.resources.currentAudioUrl });
+                }
+                this.notify?.show("Файл отправлен", "success");
+                return;
+            }
+        } catch {
+            /* continue to fallback */
+        }
+
+        try {
+            await navigator.clipboard.writeText(this.resources.currentAudioUrl);
+            this.notify?.show("Ссылка скопирована", "success");
+        } catch {
+            this.notify?.show("Поделиться не удалось", "warning");
+        }
+    }
+
+    async deleteCurrentAudio() {
+        if (!this.resources.currentAudioUrl && !this.resources.lastAudioFilename) {
+            this.notify?.show("Нет аудио для удаления", "info");
+            return;
+        }
+
+        const confirmed = await this.openConfirmModal({
+            title: "Удалить текущее аудио?",
+            message: "Карточка результата будет очищена.",
+            confirmText: "Удалить",
+        });
+        if (!confirmed) return;
+
+        if (this.resources.lastAudioFilename) {
+            try {
+                await api.delete(this.resources.lastAudioFilename);
+            } catch {
+                /* file may already be deleted, keep UI cleanup */
+            }
+        }
+
+        if (this.resources.currentAudioUrl?.startsWith("blob:")) {
+            URL.revokeObjectURL(this.resources.currentAudioUrl);
+        }
+
+        this.resources.currentAudioUrl = null;
+        this.resources.lastAudioBlob = null;
+        this.resources.lastAudioFilename = null;
+        if (this.resources.resultWaveform) {
+            try {
+                this.resources.resultWaveform.destroy();
+            } catch {
+                /* ignore */
+            }
+            this.resources.resultWaveform = null;
+        }
+
+        if (this.elements.audioPlayer) {
+            this.elements.audioPlayer.pause();
+            this.elements.audioPlayer.removeAttribute("src");
+            this.elements.audioPlayer.load();
+            this.elements.audioPlayer.classList.add("hidden");
+        }
+
+        this.elements.audioSection?.classList.add("hidden");
+        this.elements.audioFileName && (this.elements.audioFileName.textContent = "audio.mp3");
+        this.elements.audioFileSize && (this.elements.audioFileSize.textContent = "0 KB");
+        this.elements.resultTextPreview && (this.elements.resultTextPreview.textContent = "Текст превью появится после синтеза");
+        this.updateResultCard({ status: "idle", message: "Ожидание синтеза" });
+        this.notify?.show("Текущее аудио удалено", "success");
+        this.history?.loadAll();
     }
 
     initSprint4Features() {
@@ -1826,7 +1936,13 @@ export class PremiumApp {
         document.getElementById("audioWaitingBlock")?.classList.add("hidden");
         if (this.elements.audioPlayer) this.elements.audioPlayer.classList.remove("hidden");
         this.elements.audioSection?.classList.remove("audio-section--waiting");
+        this.elements.resultWaveform?.classList.remove("result-waveform--waiting");
         if (!this.elements.audioPlayer || !this.elements.audioSection) return;
+
+        if (this.resources.currentAudioUrl && this.resources.currentAudioUrl !== url && this.resources.currentAudioUrl.startsWith("blob:")) {
+            URL.revokeObjectURL(this.resources.currentAudioUrl);
+        }
+
         this.elements.audioPlayer.src = url;
         this.elements.audioPlayer.load();
         this.elements.audioFileName && (this.elements.audioFileName.textContent = filename);
@@ -1839,7 +1955,45 @@ export class PremiumApp {
         if (fileSize && this.elements.audioFileSize) {
             this.elements.audioFileSize.textContent = `${Math.round(fileSize / 1024)} KB`;
         }
+        if (this.elements.resultTextPreview) {
+            const raw = (this.elements.text?.value || "").trim();
+            this.elements.resultTextPreview.textContent = raw
+                ? `${raw.slice(0, 160)}${raw.length > 160 ? "..." : ""}`
+                : "Текст не найден";
+        }
         this.resources.currentAudioUrl = url;
+
+        if (this.resources.resultWaveform) {
+            try {
+                this.resources.resultWaveform.destroy();
+            } catch {
+                /* ignore */
+            }
+            this.resources.resultWaveform = null;
+        }
+
+        const waveContainer = this.elements.resultWaveform;
+        if (waveContainer && window.WaveSurfer && typeof window.WaveSurfer.create === "function") {
+            try {
+                const wave = window.WaveSurfer.create({
+                    container: waveContainer,
+                    media: this.elements.audioPlayer,
+                    waveColor: "rgba(148, 163, 184, 0.44)",
+                    progressColor: "rgba(248, 250, 252, 0.95)",
+                    cursorColor: "rgba(248, 250, 252, 0.7)",
+                    barWidth: 2,
+                    barGap: 2,
+                    barRadius: 2,
+                    height: 46,
+                    normalize: true,
+                });
+                wave.load(url);
+                this.resources.resultWaveform = wave;
+            } catch {
+                this.resources.resultWaveform = null;
+            }
+        }
+
         const meta = this.state.lastSynthesisMeta || { ssmlEnabled: false, ssmlAuto: false };
         const ssmlHint = meta.ssmlAuto
             ? " · Улучшенная просодия (auto SSML)"

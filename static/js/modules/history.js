@@ -157,6 +157,8 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
     for (const file of disk) {
         const storageName = file.name || "audio";
         const displayName = file.display_name || storageName;
+        const sizeValue = Number.parseFloat(String(file.size || "0").replace(/[^0-9.]/g, ""));
+        if (Number.isFinite(sizeValue) && sizeValue <= 0) continue;
         const url = `/audio/${encodeURIComponent(storageName || "")}`;
         rows.push({
             key: (storageName || "").toLowerCase(),
@@ -180,6 +182,7 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
         const displayName = file.display_name || storageName;
         const fileUrl = file.file_url || `/audio/${encodeURIComponent(storageName)}`;
         const sizeRaw = file.file_size ?? file.size;
+        if (Number.isFinite(Number(sizeRaw)) && Number(sizeRaw) <= 0) continue;
         rows.push({
             key: (storageName || "").toLowerCase(),
             name: storageName,
