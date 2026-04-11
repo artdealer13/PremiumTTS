@@ -27,7 +27,31 @@ import {
 } from "./modules/voicesUI.js";
 import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
 import { createPreflightManager } from "./modules/preflightManager.js";
-import { createWaveformManager } from "./modules/waveformManager.js";
+
+if (
+    SynthesisModule?.prototype?.applyRealtimeProgress &&
+    !SynthesisModule.prototype.__premiumttsProgressLabelPatched
+) {
+    const originalApplyRealtimeProgress = SynthesisModule.prototype.applyRealtimeProgress;
+    SynthesisModule.prototype.applyRealtimeProgress = function applyRealtimeProgressPatched(data = {}) {
+        const result = originalApplyRealtimeProgress.call(this, data);
+        const elapsedSec = Math.max(0, Number(data.seconds_elapsed) || 0);
+        const remainingSec = Math.max(0, Number(data.estimated_remaining) || 0);
+        const progressText = document.getElementById("progressText");
+        if (progressText?.textContent) {
+            progressText.textContent = progressText.textContent.replace(
+                /•\s*(\d+\s*сек)\s*•/,
+                (_match, elapsedText) => `• прошло ${elapsedText} •`,
+            );
+        }
+        const estimatedTime = document.getElementById("estimatedTime");
+        if (estimatedTime && !estimatedTime.textContent.includes("прошло")) {
+            estimatedTime.textContent = `${this._formatEta(remainingSec)} · прошло ${elapsedSec} сек`;
+        }
+        return result;
+    };
+    SynthesisModule.prototype.__premiumttsProgressLabelPatched = true;
+}
 
 const fallbackVoices = {
     "ru-RU": [
@@ -84,6 +108,10 @@ const PRESET_LABELS = {
     expressive: "Expressive",
     fast: "Fast",
 };
+
+function isBootQuietActive() {
+    return typeof window !== "undefined" && Number(window.__magnoliaBootQuietUntil || 0) > Date.now();
+}
 
 export class PremiumApp {
     constructor() {
@@ -239,7 +267,13 @@ export class PremiumApp {
             console.error("[Presets] Init failed:", err);
         }
         try {
-            this.history = new HistoryModule({ api, elements: this.elements, notify: this.notify, onPlayFile: (url, name) => this.playAudio(url, name) });
+            this.history = new HistoryModule({
+                api,
+                elements: this.elements,
+                notify: this.notify,
+                onPlayFile: (url, name) => this.playAudio(url, name),
+                onRetrySynthesis: async (item) => this.retrySynthesisFromHistory(item),
+            });
         } catch (err) {
             console.error("[History] Init failed:", err);
             this.frontendHealth.modules.history = "failed";
@@ -248,9 +282,8 @@ export class PremiumApp {
             this.voiceSelection = createVoiceSelectionManager(this, voices);
             this.resultCard = createResultCardManager(this, api, (opts) => this.openConfirmModal(opts));
             this.preflight = createPreflightManager(this, detectMixedLanguageContent, TEXT_MAX_LENGTH);
-            this.waveform = createWaveformManager(this);
         } catch (err) {
-            console.error("[VoiceSelection/ResultCard/Preflight/Waveform] Init failed:", err);
+            console.error("[VoiceSelection/ResultCard/Preflight] Init failed:", err);
         }
         try {
             this.synthesis = new SynthesisModule({
@@ -348,12 +381,8 @@ export class PremiumApp {
         this.appShell = installAppShell(this, this.elements, this.notify);
         this.reportAbandonedSynthesisIfAny();
         this.bindEvents();
-        this.loadVoices();
         try {
             this.history?.bind();
-            if (!this.state.isOffline) {
-                this.history?.loadAll();
-            }
         } catch (err) {
             console.error("[History] bind/load failed:", err);
         }
@@ -366,7 +395,7 @@ export class PremiumApp {
                 url: window.location.href,
             },
         });
-        this.setStatus("idle", "Готово к синтезу");
+        this.setStatus("processing", "Загрузка...");
         this.updateCharCount();
         this.syncMixedLanguagePayloadFromText();
         this.updateSynthesisHint();
@@ -380,9 +409,33 @@ export class PremiumApp {
         this.initQuickSettingsPopover();
         this.syncSynthesisMetaSummary();
         this.setupFrontendHealthIndicator();
-        this.pingApiHealth();
-        setInterval(() => this.pingApiHealth(), 30_000);
+        window.__magnoliaBootQuietUntil = Date.now() + 6_000;
+        this._bootWarmupTimer = setTimeout(async () => {
+            await this.runBootSequence();
+            this._healthPingInterval = setInterval(() => this.pingApiHealth(), 30_000);
+        }, 400);
         this.initSprint4Features();
+    }
+
+    async runBootSequence() {
+        if (this._bootSequencePromise) {
+            return this._bootSequencePromise;
+        }
+        const silentRequest = { silent: true };
+        this._bootSequencePromise = (async () => {
+            await this.pingApiHealth({ silent: true, skipStatus: true });
+            await this.loadVoices({ silent: true });
+            await api.getFiles(silentRequest).catch(() => []);
+            await api.getHistory(silentRequest).catch(() => ({ files: [] }));
+            await this.history?.loadAll();
+            await this.refreshFrontendStatus({ silent: true });
+            if (!this.state.isProcessing) {
+                this.setStatus("idle", "Готово к синтезу");
+            }
+        })().finally(() => {
+            this._bootSequencePromise = null;
+        });
+        return this._bootSequencePromise;
     }
 
     setupFrontendDiagnostics() {
@@ -646,7 +699,9 @@ export class PremiumApp {
         }
     }
 
-    async loadVoices() {
+    async loadVoices(options = {}) {
+        const silent = Boolean(options?.silent);
+        const bootQuiet = silent || isBootQuietActive();
         this.state.voicesLoading = true;
         this.state.voicesLoadError = false;
         this.state.voicesFallbackActive = false;
@@ -709,17 +764,21 @@ export class PremiumApp {
         } catch (err) {
             clearTimeout(timeoutId);
             this.state.voiceLoadAttempts = Number(this.state.voiceLoadAttempts || 0) + 1;
-            this.showVoiceLoadError(err);
-            if (this.state.voiceLoadAttempts >= 2) {
+            if (bootQuiet) {
                 this.applyFallbackVoices();
             } else {
-                voices["ru-RU"] = [];
-                voices["en-US"] = [];
+                this.showVoiceLoadError(err);
+                if (this.state.voiceLoadAttempts >= 2) {
+                    this.applyFallbackVoices();
+                } else {
+                    voices["ru-RU"] = [];
+                    voices["en-US"] = [];
+                }
+                this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
+                    reason: err?.message || String(err),
+                    attempts: this.state.voiceLoadAttempts,
+                });
             }
-            this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
-                reason: err?.message || String(err),
-                attempts: this.state.voiceLoadAttempts,
-            });
             this.frontendHealth.modules.voices = "degraded";
         } finally {
             this.state.voicesLoading = false;
@@ -761,6 +820,34 @@ export class PremiumApp {
 
     ensureValidVoiceSelection() {
         ensureValidVoiceSelectionView(this.state, voices);
+    }
+
+    async retrySynthesisFromHistory(item) {
+        const text = String(item?.textPreview || item?._textFromStorage || "").trim();
+        if (!text) {
+            this.notify?.show("Нет текста для повтора синтеза", "warning");
+            return;
+        }
+
+        if (this.elements.text) {
+            this.elements.text.value = text;
+            this.updateCharCount();
+        }
+
+        const voiceRaw = String(item?.voiceLabel || item?._voiceFromStorage || "").trim();
+        if (voiceRaw.includes("|")) {
+            const [ruVoice, enVoice] = voiceRaw.split("|");
+            this.applyMixedLanguageUI(true);
+            if (ruVoice) this.selectVoiceRu(ruVoice, { render: false });
+            if (enVoice) this.selectVoiceEn(enVoice, { render: false });
+        } else if (voiceRaw) {
+            this.applyMixedLanguageUI(false);
+            this.selectVoice(voiceRaw, { render: false });
+        }
+
+        this.renderVoices();
+        this.notify?.show("Запущен повторный синтез", "info");
+        this.elements.ttsForm?.requestSubmit();
     }
 
     bindEvents() {
@@ -906,7 +993,6 @@ export class PremiumApp {
                 window.app?.reportFrontendEvent?.({
                     ...eventPayload,
                 });
-                console.warn("[DIAG] Click on disabled button:", eventPayload);
             }
         }, { capture: true });
 
@@ -1231,7 +1317,11 @@ export class PremiumApp {
 
     onSynthesisSuccess() {
         this.frontendHealth.lastSynthesisError = null;
-        this.setResultRuntimeWarnings([]);
+        if (typeof this.setResultRuntimeWarnings === "function") {
+            this.setResultRuntimeWarnings([]);
+        } else if (this.state?.resultCardWarnings) {
+            this.state.resultCardWarnings.runtime = [];
+        }
         this.renderHealthIndicatorUI();
         clearTimeout(this._statusSuccessTimer);
         this.setStatus("success", "Готово!");
@@ -1246,7 +1336,11 @@ export class PremiumApp {
     onSynthesisError(humanMessage) {
         clearTimeout(this._statusSuccessTimer);
         this._statusSuccessTimer = null;
-        this.setResultRuntimeWarnings([humanMessage]);
+        if (typeof this.setResultRuntimeWarnings === "function") {
+            this.setResultRuntimeWarnings([humanMessage]);
+        } else if (this.state?.resultCardWarnings) {
+            this.state.resultCardWarnings.runtime = [humanMessage];
+        }
         this.frontendHealth.lastSynthesisError = {
             message: humanMessage,
             ts: new Date().toISOString(),
@@ -1269,7 +1363,7 @@ export class PremiumApp {
     }
 
     updateResultCard({ status = "idle", message = "" } = {}) {
-        return this.resultCard ? updateResultCardView(this.elements, this.state, { status, message }) : null;
+        return updateResultCardView(this.elements, this.state, { status, message });
     }
 
     /** D2.3 — подстрока пресета для подсказки синтеза */
@@ -1334,31 +1428,67 @@ export class PremiumApp {
     }
 
     setResultRuntimeWarnings(warnings = []) {
-        return this.resultCard?.setResultRuntimeWarnings(warnings);
+        if (this.resultCard?.setResultRuntimeWarnings) {
+            return this.resultCard.setResultRuntimeWarnings(warnings);
+        }
+        if (!this.state.resultCardWarnings) {
+            this.state.resultCardWarnings = { preflight: [], runtime: [] };
+        }
+        this.state.resultCardWarnings.runtime = (warnings || []).filter(Boolean);
+        return null;
     }
 
     renderResultCardWarnings() {
-        return this.resultCard?.renderResultCardWarnings();
+        return this.resultCard?.renderResultCardWarnings?.();
     }
 
     updatePreflightPanel() {
         const warnings = this.collectPreflightWarnings();
+        if (!this.state.resultCardWarnings) {
+            this.state.resultCardWarnings = { preflight: [], runtime: [] };
+        }
         this.state.resultCardWarnings.preflight = warnings;
-        this.renderResultCardWarnings();
+        this.renderResultCardWarnings?.();
         renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
     }
 
-    renderVoices() {
-        this.ensureValidVoiceSelection();
-        this.renderVoiceSelects();
-        if (!this.state.selectedVoice) {
-            this.state.selectedVoice = (voices[this.state.currentLanguage] || [])[0]?.id || null;
-        }
-        this.updateSynthesisHint();
+    syncBatchModeCheckboxFromState() {
+        if (!this.elements?.batchModeCheckbox) return;
+        this.elements.batchModeCheckbox.checked = Boolean(this.state.batchMode);
     }
 
-    renderVoiceSelects() {
-        renderVoiceSelectsView(this.elements, this.state, voices);
+    updateBatchFragmentCountUI() {
+        const wrap = this.elements?.batchFragmentCountWrap;
+        const countEl = this.elements?.batchFragmentCount;
+        if (!wrap || !countEl) return;
+
+        if (!this.state?.batchMode) {
+            wrap.classList.add("hidden");
+            wrap.setAttribute("hidden", "");
+            countEl.textContent = "0";
+            return;
+        }
+
+        const raw = String(this.elements?.text?.value || "");
+        const parts = raw
+            .split(/\n\s*---\s*\n/g)
+            .map((chunk) => chunk.trim())
+            .filter(Boolean);
+        countEl.textContent = String(Math.max(1, parts.length));
+        wrap.classList.remove("hidden");
+        wrap.removeAttribute("hidden");
+    }
+
+    applyBatchMode(enabled) {
+        this.state.batchMode = Boolean(enabled);
+        try {
+            localStorage.setItem("pref_batch_mode", this.state.batchMode ? "1" : "0");
+        } catch {
+            /* ignore storage errors */
+        }
+        this.syncBatchModeCheckboxFromState();
+        this.updateBatchFragmentCountUI();
+        this.updateSynthesisHint?.();
     }
 
     selectVoice(id, options) {
@@ -1376,11 +1506,23 @@ export class PremiumApp {
     }
 
     renderVoiceSelects() {
-        return this.voiceSelection?.renderVoiceSelects();
+        if (this.voiceSelection?.renderVoiceSelects) {
+            return this.voiceSelection.renderVoiceSelects();
+        }
+        return renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
     renderVoices() {
-        return this.voiceSelection?.renderVoices();
+        if (this.voiceSelection?.renderVoices) {
+            return this.voiceSelection.renderVoices();
+        }
+        ensureValidVoiceSelectionView(this.state, voices);
+        renderVoiceSelectsView(this.elements, this.state, voices);
+        if (!this.state.selectedVoice) {
+            this.state.selectedVoice = (voices[this.state.currentLanguage] || [])[0]?.id || null;
+        }
+        this.updateSynthesisHint?.();
+        return null;
     }
 
     syncMixedLanguagePayloadFromText() {
@@ -1664,7 +1806,9 @@ export class PremiumApp {
         });
     }
 
-    async pingApiHealth() {
+    async pingApiHealth(options = {}) {
+        const silent = Boolean(options?.silent);
+        const skipStatus = Boolean(options?.skipStatus);
         if (typeof navigator !== "undefined" && !navigator.onLine) {
             this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
             this.renderHealthIndicatorUI();
@@ -1686,23 +1830,30 @@ export class PremiumApp {
                 this._serverUnavailableToastShown = false;
                 this.notify?.show("Подключение восстановлено", "success");
             }
-            try {
-                const st = await api.getFrontendStatus();
-                const fe = st?.frontend;
-                if (fe && typeof fe.broken === "boolean") {
-                    this.frontendHealth.lastAuthHint = fe.broken ? "диагностика: broken" : "ok";
-                }
-            } catch {
-                this.frontendHealth.lastAuthHint = "—";
+            if (!skipStatus) {
+                await this.refreshFrontendStatus({ silent });
             }
         } catch {
             this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
-            if (!this._serverUnavailableToastShown) {
+            if (!silent && !this._serverUnavailableToastShown) {
                 this._serverUnavailableToastShown = true;
                 this.notify?.show("Сервер недоступен", "error");
             }
         }
         this.renderHealthIndicatorUI();
+    }
+
+    async refreshFrontendStatus(options = {}) {
+        const silent = Boolean(options?.silent);
+        try {
+            const st = await api.getFrontendStatus({ silent });
+            const fe = st?.frontend;
+            if (fe && typeof fe.broken === "boolean") {
+                this.frontendHealth.lastAuthHint = fe.broken ? "диагностика: broken" : "ok";
+            }
+        } catch {
+            this.frontendHealth.lastAuthHint = "—";
+        }
     }
 
     applyMixedLanguageUI(enabled) {
@@ -1758,7 +1909,7 @@ export class PremiumApp {
         sec.classList.add("block", "audio-section--waiting");
         wait?.classList.remove("hidden");
         if (this.elements.audioPlayer) this.elements.audioPlayer.classList.add("hidden");
-        this.waveform?.markAsWaiting();
+        this.elements.resultWaveform?.classList.add("result-waveform--waiting");
         if (this.elements.resultTextPreview) {
             const text = (this.elements.text?.value || "").trim();
             this.elements.resultTextPreview.textContent = text
@@ -1830,7 +1981,20 @@ export class PremiumApp {
     }
 
     updatePartialSynthesisBadge(active, message = "") {
-        return this.resultCard?.updatePartialSynthesisBadge(active, message);
+        if (this.resultCard?.updatePartialSynthesisBadge) {
+            return this.resultCard.updatePartialSynthesisBadge(active, message);
+        }
+        const badge = document.getElementById("partialSynthesisBadge");
+        if (!badge) return null;
+        if (active) {
+            badge.classList.remove("hidden");
+            badge.removeAttribute("hidden");
+            this.updateResultCard({ status: "partial", message: message || "Синтез частично завершен" });
+        } else {
+            badge.classList.add("hidden");
+            badge.setAttribute("hidden", "");
+        }
+        return null;
     }
 
     setupPartialSynthesisBadgeToggle() {

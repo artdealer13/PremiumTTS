@@ -24,6 +24,20 @@ const ERROR_CODE_MESSAGES = {
     SYNTHESIS_ERROR: "Synthesis failed.",
 };
 
+const BOOT_SILENT_PATHS = ["/health", "/voices", "/files", "/api/history", "/api/stats", "/api/frontend/status"];
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isBootSilentPath(path) {
+    return BOOT_SILENT_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}?`));
+}
+
+function isBootQuietActive() {
+    return typeof window !== "undefined" && Number(window.__magnoliaBootQuietUntil || 0) > Date.now();
+}
+
 function buildUrl(path, query = {}) {
     const url = new URL(path, window.location.origin);
 
@@ -107,73 +121,113 @@ export class ApiClient {
             signal,
             responseType = "json",
             credentials = this.credentials,
+            retry,
+            retryDelayMs = 180,
+            retryBackoff = 1.8,
+            silent = false,
         } = options;
 
+        const requestMethod = String(method || "GET").toUpperCase();
         const url = `${this.baseUrl}${buildUrl(path, query)}`;
         const requestHeaders = { ...DEFAULT_HEADERS, ...headers };
+        const bootSilent = isBootSilentPath(path) && isBootQuietActive();
+        const isSilent = Boolean(silent || bootSilent);
+        const explicitRetry = retry === undefined || retry === null ? null : Number(retry);
+        const retryByDefault = ["GET", "HEAD", "OPTIONS"].includes(requestMethod);
+        const maxAttempts = Math.max(0, Number.isFinite(explicitRetry) ? explicitRetry : (retryByDefault ? 2 : 0));
 
-        let response;
-        try {
-            response = await fetch(url, {
-                method,
-                headers: requestHeaders,
-                body,
-                signal,
-                credentials,
+        const shouldRetryStatus = (status) => {
+            if (isSilent) {
+                return [404, 408, 425, 429, 500, 502, 503, 504].includes(status);
+            }
+            return [408, 425, 429, 500, 502, 503, 504].includes(status);
+        };
+
+        const notifyHealth = (kind, payload) => {
+            if (isSilent) return;
+            window.app?.notifyFrontendHealth?.(kind, payload);
+        };
+
+        const reportApiError = (event, payload) => {
+            if (path === "/api/frontend/log" || isSilent) return;
+            if (event === "api_network_error") {
+                this.log(event, payload);
+                return;
+            }
+            window.__lastApiError = {
+                ...payload,
+                message: `${payload.status || "ERR"} ${payload.statusText || "Request failed"}`,
+                code: null,
+                ts: new Date().toISOString(),
+            };
+            window.app?.reportFrontendEvent?.({
+                event,
+                severity: "error",
+                data: payload,
             });
-        } catch (err) {
-            if (path !== "/api/frontend/log") {
-                this.log("api_network_error", {
-                    method,
+        };
+
+        const attemptRequest = async (attempt = 0) => {
+            let response;
+            try {
+                response = await fetch(url, {
+                    method: requestMethod,
+                    headers: requestHeaders,
+                    body,
+                    signal,
+                    credentials,
+                });
+            } catch (err) {
+                if (attempt < maxAttempts) {
+                    await sleep(retryDelayMs * Math.pow(retryBackoff, attempt));
+                    return attemptRequest(attempt + 1);
+                }
+                const networkPayload = {
+                    method: requestMethod,
                     path,
                     error_name: err?.name || "Error",
                     error_message: err?.message || "Network request failed",
                     online: typeof navigator !== "undefined" ? navigator.onLine : null,
                     ts: Date.now(),
+                };
+                reportApiError("api_network_error", networkPayload);
+                notifyHealth("network", {
+                    path,
+                    message: err?.message || "Network request failed",
                 });
+                throw err;
             }
-            window.app?.notifyFrontendHealth?.("network", {
-                path,
-                message: err?.message || "Network request failed",
-            });
-            throw err;
-        }
 
-        if (!response.ok) {
-            if (!url.includes("/api/frontend/log")) {
-                const apiErrorPayload = {
+            if (!response.ok) {
+                if (attempt < maxAttempts && shouldRetryStatus(response.status)) {
+                    await sleep(retryDelayMs * Math.pow(retryBackoff, attempt));
+                    return attemptRequest(attempt + 1);
+                }
+
+                reportApiError("api_error", {
                     path: response.url,
                     status: response.status,
                     statusText: response.statusText,
-                    requestId: response.headers.get("X-Request-Id") || null,
-                };
-                window.__lastApiError = {
-                    ...apiErrorPayload,
-                    message: `${response.status} ${response.statusText}`,
-                    code: null,
-                    ts: new Date().toISOString(),
-                };
-                window.app?.reportFrontendEvent?.({
-                    event: "api_error",
-                    severity: "error",
-                    data: apiErrorPayload,
+                    requestId: response.headers.get("x-request-id") || null,
+                });
+                notifyHealth("http_error", {
+                    path,
+                    status: response.status,
+                });
+                throw await buildApiError(response);
+            }
+
+            if (!path.includes("/api/frontend/log") && !isSilent) {
+                notifyHealth("ok", {
+                    path,
+                    status: response.status,
                 });
             }
-            window.app?.notifyFrontendHealth?.("http_error", {
-                path,
-                status: response.status,
-            });
-            throw await buildApiError(response);
-        }
 
-        if (!path.includes("/api/frontend/log")) {
-            window.app?.notifyFrontendHealth?.("ok", {
-                path,
-                status: response.status,
-            });
-        }
+            return parseResponseBody(response, responseType);
+        };
 
-        return parseResponseBody(response, responseType);
+        return attemptRequest();
     }
 
     get(path, options = {}) {
@@ -233,16 +287,20 @@ export class ApiClient {
         });
     }
 
-    getFiles() {
-        return this.get("/files", { credentials: "same-origin" });
+    getFiles(options = {}) {
+        return this.get("/files", { credentials: "same-origin", ...options });
     }
 
-    getHistory() {
-        return this.get("/api/history");
+    getHistory(options = {}) {
+        return this.get("/api/history", options);
     }
 
-    getStats() {
-        return this.get("/api/stats");
+    repairHistory() {
+        return this.post("/history/repair", { credentials: "same-origin" });
+    }
+
+    getStats(options = {}) {
+        return this.get("/api/stats", options);
     }
 
     cleanupFiles(days) {
@@ -256,8 +314,8 @@ export class ApiClient {
         return this.del("/files/all", { credentials: "same-origin" });
     }
 
-    getHealth() {
-        return this.get("/health", { credentials: "same-origin" });
+    getHealth(options = {}) {
+        return this.get("/health", { credentials: "same-origin", ...options });
     }
 
     getVoices(options = {}) {
@@ -270,8 +328,8 @@ export class ApiClient {
         });
     }
 
-    getFrontendStatus() {
-        return this.get("/api/frontend/status", { credentials: "same-origin" });
+    getFrontendStatus(options = {}) {
+        return this.get("/api/frontend/status", { credentials: "same-origin", ...options });
     }
 }
 
