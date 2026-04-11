@@ -162,6 +162,33 @@ class TestAPI(unittest.TestCase):
 
         _run(_test())
 
+    def test_post_synthesize_premium_cancels_when_client_disconnected(self):
+        async def _test():
+            async def _slow_run(*args, **kwargs):
+                await asyncio.sleep(1.0)
+                return (Path("/tmp/fake.mp3"), "fake.mp3", [], [])
+
+            with (
+                patch("starlette.requests.Request.is_disconnected", AsyncMock(return_value=True)),
+                patch("app.tts_service.service.pipeline.run", AsyncMock(side_effect=_slow_run)),
+            ):
+                r = await self.client.post(
+                    "/synthesize_premium",
+                    data={
+                        "text": "Привет",
+                        "voice": "oksana",
+                        "format": "mp3",
+                        "sampleRate": "48000",
+                        "language": "ru-RU",
+                    },
+                )
+
+            self.assertEqual(r.status_code, 499)
+            detail = r.json().get("detail") or {}
+            self.assertEqual(detail.get("code"), "CLIENT_DISCONNECTED")
+
+        _run(_test())
+
     def test_post_synthesize_accepts_style_and_ssml_flags(self):
         """synthesize_premium should accept style/useSsml/pitchShift form fields without 4xx."""
 
@@ -362,7 +389,10 @@ class TestAPI(unittest.TestCase):
         async def _test():
             cases = [
                 # Short EN fragments can be smoothed into RU depending on splitter heuristics.
-                ("Это называется machine learning и deep neural networks", {"ru-RU", "ru-RU→en-US"}),
+                (
+                    "Это называется machine learning и deep neural networks",
+                    {"ru-RU", "ru-RU→en-US"},
+                ),
                 ("convolutional layers дают результат", {"ru-RU", "en-US→ru-RU"}),
                 ("API вызов через HTTP endpoint", {"ru-RU", "ru-RU→en-US"}),
                 ("Используем API и SDK", {"ru-RU"}),
@@ -588,79 +618,104 @@ class TestAPI(unittest.TestCase):
         _run(_test())
 
     def test_get_api_history_without_cookie(self):
-        """Без cookie — пустой список."""
+        """Без cookie endpoint должен работать через global fallback и отдавать источник."""
 
         async def _test():
-            r = await self.client.get("/api/history")
+            with patch(
+                "app.routes_static.async_get_recent_audio_files",
+                AsyncMock(return_value=[]),
+            ):
+                r = await self.client.get("/api/history")
             self.assertEqual(r.status_code, 200)
             data = r.json()
             self.assertEqual(data.get("files"), [])
+            self.assertEqual(data.get("source"), "global_fallback")
 
         _run(_test())
 
-        def test_get_api_history_filters_missing_files_and_adds_file_url(self):
-            async def _test():
-                from app.tts_service import service
+    def test_get_api_history_marks_missing_and_ready_status(self):
+        async def _test():
+            from app.tts_service import service
 
-                audio_dir = service.config.audio_dir
-                audio_dir.mkdir(parents=True, exist_ok=True)
-                existing_name = "history_existing_test.mp3"
-                existing_path = audio_dir / existing_name
-                existing_path.write_bytes(b"ID3" + b"\x00" * 64)
+            audio_dir = service.config.audio_dir
+            audio_dir.mkdir(parents=True, exist_ok=True)
+            existing_name = "history_existing_test.mp3"
+            existing_path = audio_dir / existing_name
+            existing_path.write_bytes(b"ID3" + b"\x00" * 64)
 
-                fake_rows = [
-                    {
-                        "id": 1,
-                        "user_id": 1,
-                        "filename": existing_name,
-                        "text_preview": "ok",
-                        "voice": "jane",
-                        "language": "ru-RU",
-                        "format": "mp3",
-                        "file_size": 67,
-                        "duration_ms": None,
-                        "created_at": "2026-03-07 10:00:00",
-                        "output_type": "combined",
-                    },
-                    {
-                        "id": 2,
-                        "user_id": 1,
-                        "filename": "history_missing_test.mp3",
-                        "text_preview": "missing",
-                        "voice": "jane",
-                        "language": "ru-RU",
-                        "format": "mp3",
-                        "file_size": 67,
-                        "duration_ms": None,
-                        "created_at": "2026-03-07 10:00:01",
-                        "output_type": "combined",
-                    },
-                ]
+            fake_rows = [
+                {
+                    "id": 1,
+                    "user_id": 1,
+                    "filename": existing_name,
+                    "text_preview": "ok",
+                    "voice": "jane",
+                    "language": "ru-RU",
+                    "format": "mp3",
+                    "file_size": 67,
+                    "duration_ms": None,
+                    "created_at": "2026-03-07 10:00:00",
+                    "output_type": "combined",
+                    "status": "ready",
+                },
+                {
+                    "id": 2,
+                    "user_id": 1,
+                    "filename": "history_missing_test.mp3",
+                    "text_preview": "missing",
+                    "voice": "jane",
+                    "language": "ru-RU",
+                    "format": "mp3",
+                    "file_size": 67,
+                    "duration_ms": None,
+                    "created_at": "2026-03-07 10:00:01",
+                    "output_type": "combined",
+                    "status": "ready",
+                },
+            ]
 
-                try:
-                    with (
-                        patch(
-                            "app.routes_static.async_get_or_create_user", AsyncMock(return_value=1)
-                        ),
-                        patch(
-                            "app.routes_static.async_get_user_files",
-                            AsyncMock(return_value=fake_rows),
-                        ),
-                    ):
-                        r = await self.client.get(
-                            "/api/history", cookies={"session_id": "session-test"}
-                        )
+            try:
+                with (
+                    patch("app.routes_static.async_get_or_create_user", AsyncMock(return_value=1)),
+                    patch(
+                        "app.routes_static.async_get_user_files", AsyncMock(return_value=fake_rows)
+                    ),
+                ):
+                    self.client.cookies.set("session_id", "session-test")
+                    try:
+                        r = await self.client.get("/api/history")
+                    finally:
+                        self.client.cookies.delete("session_id")
 
-                    self.assertEqual(r.status_code, 200)
-                    files = (r.json() or {}).get("files", [])
-                    self.assertEqual(len(files), 1)
-                    self.assertEqual(files[0]["filename"], existing_name)
-                    self.assertEqual(files[0]["file_url"], f"/audio/{existing_name}")
-                finally:
-                    if existing_path.exists():
-                        existing_path.unlink()
+                self.assertEqual(r.status_code, 200)
+                payload = r.json() or {}
+                self.assertEqual(payload.get("source"), "session")
+                files = payload.get("files", [])
+                by_name = {f.get("filename"): f for f in files}
 
-            _run(_test())
+                self.assertEqual(by_name[existing_name]["status"], "ready")
+                self.assertEqual(by_name[existing_name]["file_url"], f"/audio/{existing_name}")
+                self.assertEqual(by_name["history_missing_test.mp3"]["status"], "missing")
+                self.assertIsNone(by_name["history_missing_test.mp3"]["file_url"])
+            finally:
+                if existing_path.exists():
+                    existing_path.unlink()
+
+        _run(_test())
+
+    def test_history_repair_endpoint(self):
+        async def _test():
+            with patch(
+                "app.routes_static.async_get_recent_audio_files",
+                AsyncMock(return_value=[]),
+            ):
+                r = await self.client.post("/history/repair")
+            self.assertEqual(r.status_code, 200)
+            payload = r.json() or {}
+            self.assertTrue(payload.get("ok"))
+            self.assertIn("stats", payload)
+
+        _run(_test())
 
     def test_get_api_stats_without_cookie(self):
         """Без cookie — пустая статистика."""

@@ -23,6 +23,7 @@ from app.exceptions import (
     YandexServerError,
     YandexTimeoutError,
 )
+from app.constants import TTSReasonCode
 
 
 class TestYandexClient(unittest.TestCase):
@@ -657,21 +658,21 @@ class TestYandexClient(unittest.TestCase):
                         style="friendly",
                         allow_quality_degradation=False,
                     )
-            self.assertIn("QUALITY_DEGRADATION_BLOCKED", str(ctx.exception))
+            self.assertIn("FALLBACK_POLICY_BLOCKED", str(ctx.exception))
 
         asyncio.run(run())
 
     def test_pop_degradation_reasons_collects_codes(self):
         self.client._record_degradation_reason(
             "req-deg-1",
-            "ROLE_REJECT",
+            TTSReasonCode.ROLE_REJECT,
             "quality",
             "sess-deg-1",
             "test reason",
         )
         self.client._record_degradation_reason(
             "req-deg-1",
-            "TEXT_TOO_LONG",
+            TTSReasonCode.TEXT_TOO_LONG,
             "quality",
             "sess-deg-1",
             "test reason",
@@ -680,6 +681,43 @@ class TestYandexClient(unittest.TestCase):
         reasons = self.client.pop_degradation_reasons("req-deg-1")
         self.assertEqual(reasons, ["ROLE_REJECT", "TEXT_TOO_LONG"])
         self.assertEqual(self.client.pop_degradation_reasons("req-deg-1"), [])
+
+    def test_resolve_fallback_policy_with_all_keyword(self):
+        policy = self.client._resolve_fallback_policy("all")
+        self.assertTrue(all(policy.values()))
+
+    def test_resolve_fallback_policy_supports_deny_tokens(self):
+        policy = self.client._resolve_fallback_policy("all,-EMPTY_UTTERANCE,-VOICE_REJECTED")
+
+        self.assertFalse(policy[TTSReasonCode.EMPTY_UTTERANCE])
+        self.assertFalse(policy[TTSReasonCode.VOICE_REJECTED])
+        self.assertTrue(policy[TTSReasonCode.ROLE_REJECT])
+
+    def test_fallback_allowed_returns_false_when_policy_blocks_reason(self):
+        self.client._fallback_policy = self.client._resolve_fallback_policy("all,-EMPTY_UTTERANCE")
+
+        is_allowed = self.client._is_fallback_allowed(
+            TTSReasonCode.EMPTY_UTTERANCE,
+            category="quality",
+            allow_quality_degradation=True,
+            request_id="req-policy-1",
+            session_id="sess-policy-1",
+        )
+
+        self.assertFalse(is_allowed)
+
+    def test_fallback_allowed_respects_allow_quality_degradation_flag(self):
+        self.client._fallback_policy = self.client._resolve_fallback_policy("all")
+
+        is_allowed = self.client._is_fallback_allowed(
+            TTSReasonCode.ROLE_REJECT,
+            category="quality",
+            allow_quality_degradation=False,
+            request_id="req-policy-2",
+            session_id="sess-policy-2",
+        )
+
+        self.assertFalse(is_allowed)
 
     def test_premium_role_uses_v3_endpoint_with_iam_mode(self):
         """Role-capable premium voices should use v3 endpoint in IAM mode."""
@@ -795,8 +833,8 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_masha_default_style_gets_fallback_role_and_uses_v3(self):
-        """Voice without neutral role should still go through v3 with deterministic fallback role."""
+    def test_marina_default_style_selects_profile_role_and_uses_v3(self):
+        """Default style should use deterministic profile role for curated premium voice."""
 
         async def run():
             ok = Mock()
@@ -814,7 +852,7 @@ class TestYandexClient(unittest.TestCase):
                     mock_settings.yandex_api_key = ""
                     out = await self.client.synthesize(
                         text="test",
-                        voice="masha",
+                        voice="marina",
                         language="ru-RU",
                         format="mp3",
                         sample_rate="48000",
@@ -830,7 +868,7 @@ class TestYandexClient(unittest.TestCase):
             self.assertEqual(call.args[0], self.client.TTS_URL_V3)
             hints = call.kwargs["json"].get("hints", [])
             role_hints = [h.get("role") for h in hints if "role" in h]
-            self.assertIn(role_hints[0], {"friendly", "cheerful"})
+            self.assertIn(role_hints[0], {"friendly", "neutral", "whisper"})
 
         asyncio.run(run())
 

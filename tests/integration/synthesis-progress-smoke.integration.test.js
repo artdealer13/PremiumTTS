@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SynthesisModule } from "../../static/js/modules/synthesis.js";
+import eventBus from "../../static/js/core/EventBus.js";
 
 function mountProgressDom() {
     document.body.innerHTML = `
@@ -43,6 +44,46 @@ describe("Synthesis progress smoke", () => {
     beforeEach(() => {
         mountProgressDom();
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        
+        // Subscribe to synthesis events and apply to DOM
+        eventBus.on("synthesis:progress", (payload) => {
+            const progressPercent = document.getElementById("progressPercent");
+            const progressText = document.getElementById("progressText");
+            const currentChunk = document.getElementById("currentChunk");
+            const totalChunks = document.getElementById("totalChunks");
+            
+            if (progressPercent) {
+                progressPercent.textContent = `${Math.round(payload.progress)}%`;
+            }
+            if (progressText) {
+                const progress = Math.round(payload.progress);
+                const elapsed = payload.secondsElapsed || 0;
+                const remaining = payload.estimatedRemaining || 0;
+                const done = payload.chunkDone || 0;
+                const total = payload.totalChunks || 0;
+                progressText.textContent = `Синтез... ${progress}% • ${elapsed} сек • ~${remaining} сек осталось • ${done}/${total} фрагмент`;
+            }
+            if (currentChunk) currentChunk.textContent = String(payload.chunkDone || 0);
+            if (totalChunks) totalChunks.textContent = String(payload.totalChunks || 0);
+        });
+        
+        eventBus.on("synthesis:progress:show", () => {
+            const progressSection = document.getElementById("progressSection");
+            if (progressSection) {
+                progressSection.classList.remove("hidden");
+            }
+        });
+        
+        eventBus.on("synthesis:progress:hide", () => {
+            const progressSection = document.getElementById("progressSection");
+            if (progressSection && !progressSection.classList.contains("hidden")) {
+                progressSection.classList.add("progress-section--fadeout");
+                setTimeout(() => {
+                    progressSection.classList.add("hidden");
+                    progressSection.classList.remove("progress-section--fadeout");
+                }, 260);
+            }
+        });
     });
 
     afterEach(() => {
@@ -50,6 +91,7 @@ describe("Synthesis progress smoke", () => {
         vi.useRealTimers();
         vi.restoreAllMocks();
         document.body.innerHTML = "";
+        eventBus.listeners.clear();
     });
 
     it("shows realtime progress line in expected format", () => {

@@ -31,6 +31,13 @@ from .exceptions import (
     YandexTimeoutError,
 )
 from .circuit_breaker import CircuitBreaker
+from .constants import (
+    TTSReasonCode,
+    TTS_ALL_FALLBACK_REASON_CODES,
+    TTS_AVAILABILITY_REASON_CODES,
+    TTS_QUALITY_REASON_CODES,
+    parse_tts_reason_code,
+)
 from .settings import settings
 from .voice_roles import VOICE_ROLE_CAPABILITIES
 
@@ -571,96 +578,75 @@ class YandexClient:
         "marina": ("friendly", "neutral", "whisper"),
         "dasha": ("cheerful", "friendly", "neutral"),
         "kirill": ("cheerful", "strict", "neutral"),
-        "masha": ("cheerful", "friendly", "strict"),
         "alexander": ("cheerful", "neutral"),
-        "lera": ("friendly", "neutral"),
         "alena": ("good", "neutral"),
     }
     _VOICE_ULTRA_PROFILES = {
         "default": {
             "dialog": {
-                "speed_mult": 1.05,
-                "pitch_delta": 35,
+                "speed_mult": 1.07,
+                "pitch_delta": 45,
                 "roles": ("cheerful", "friendly", "neutral"),
             },
             "narrative": {
-                "speed_mult": 0.98,
-                "pitch_delta": 12,
+                "speed_mult": 0.99,
+                "pitch_delta": 18,
                 "roles": ("friendly", "neutral"),
             },
         },
         "dasha": {
             "dialog": {
-                "speed_mult": 1.10,
-                "pitch_delta": 80,
+                "speed_mult": 1.13,
+                "pitch_delta": 96,
                 "roles": ("cheerful", "friendly", "neutral"),
             },
             "narrative": {
-                "speed_mult": 1.00,
-                "pitch_delta": 40,
+                "speed_mult": 1.01,
+                "pitch_delta": 48,
                 "roles": ("friendly", "neutral"),
             },
         },
         "marina": {
             "dialog": {
-                "speed_mult": 1.08,
-                "pitch_delta": 70,
-                "roles": ("friendly", "cheerful", "neutral"),
-            },
-            "narrative": {
-                "speed_mult": 0.99,
-                "pitch_delta": 36,
-                "roles": ("friendly", "neutral", "whisper"),
-            },
-        },
-        "masha": {
-            "dialog": {
-                "speed_mult": 1.09,
-                "pitch_delta": 74,
-                "roles": ("cheerful", "friendly", "strict"),
+                "speed_mult": 1.11,
+                "pitch_delta": 86,
+                "roles": ("friendly", "neutral", "cheerful"),
             },
             "narrative": {
                 "speed_mult": 1.00,
-                "pitch_delta": 30,
-                "roles": ("friendly", "cheerful", "strict"),
+                "pitch_delta": 42,
+                "roles": ("friendly", "neutral", "whisper"),
             },
         },
         "kirill": {
             "dialog": {
-                "speed_mult": 1.07,
-                "pitch_delta": 52,
-                "roles": ("cheerful", "strict", "neutral"),
+                "speed_mult": 1.09,
+                "pitch_delta": 64,
+                "roles": ("strict", "cheerful", "neutral"),
             },
             "narrative": {
-                "speed_mult": 0.98,
-                "pitch_delta": 24,
+                "speed_mult": 0.99,
+                "pitch_delta": 30,
                 "roles": ("strict", "neutral"),
             },
         },
         "alena": {
             "dialog": {
-                "speed_mult": 1.04,
-                "pitch_delta": 28,
+                "speed_mult": 1.06,
+                "pitch_delta": 42,
                 "roles": ("good", "neutral"),
             },
             "narrative": {
-                "speed_mult": 0.97,
-                "pitch_delta": 12,
+                "speed_mult": 0.98,
+                "pitch_delta": 18,
                 "roles": ("good", "neutral"),
             },
         },
     }
-    _QUALITY_FALLBACK_CODES = {
-        "ROLE_REJECT",
-        "EMPTY_UTTERANCE",
-        "TEXT_TOO_LONG",
-        "EMOTION_UNSUPPORTED",
-        "VOICE_UNSUPPORTED",
-    }
-    _AVAILABILITY_FALLBACK_CODES = {
-        "V3_UNAVAILABLE",
-        "TRANSPORT_RETRY_EXHAUSTED",
-    }
+    _QUALITY_FALLBACK_CODES = set(TTS_QUALITY_REASON_CODES)
+    _AVAILABILITY_FALLBACK_CODES = set(TTS_AVAILABILITY_REASON_CODES)
+    _ALL_FALLBACK_CODES = set(TTS_ALL_FALLBACK_REASON_CODES)
+    _DEFAULT_FALLBACK_POLICY = {code: True for code in _ALL_FALLBACK_CODES}
 
     @classmethod
     def _alternate_api_key_auth_type(cls, auth_type: str) -> str:
@@ -684,6 +670,9 @@ class YandexClient:
         )
         self._ssml_builder = AdvancedSSMLBuilder()
         self._degradation_by_request: Dict[str, list[str]] = {}
+        self._fallback_policy = self._resolve_fallback_policy(
+            os.environ.get("YANDEX_FALLBACK_POLICY", "all")
+        )
 
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=10.0),
@@ -903,9 +892,10 @@ class YandexClient:
         for candidate in profile:
             if candidate in available_roles and candidate != requested:
                 logger.info(
-                    "[TTS:{}|sess:{}] reason_code=ROLE_REJECT -> SAFE_ROLE_SELECTED voice='{}' requested_role='{}' selected_role='{}'",
+                    "[TTS:{}|sess:{}] reason_code={} -> SAFE_ROLE_SELECTED voice='{}' requested_role='{}' selected_role='{}'",
                     request_id,
                     session_id,
+                    TTSReasonCode.ROLE_REJECT.value,
                     voice_norm,
                     requested,
                     candidate,
@@ -915,9 +905,10 @@ class YandexClient:
         fallback_role = cls._pick_default_role_for_voice(voice)
         if fallback_role and fallback_role != requested:
             logger.info(
-                "[TTS:{}|sess:{}] reason_code=ROLE_REJECT -> SAFE_ROLE_SELECTED voice='{}' requested_role='{}' selected_role='{}'",
+                "[TTS:{}|sess:{}] reason_code={} -> SAFE_ROLE_SELECTED voice='{}' requested_role='{}' selected_role='{}'",
                 request_id,
                 session_id,
+                TTSReasonCode.ROLE_REJECT.value,
                 voice_norm,
                 requested,
                 fallback_role,
@@ -929,7 +920,7 @@ class YandexClient:
     def _record_degradation_reason(
         self,
         request_id: str,
-        reason_code: str,
+        reason_code: TTSReasonCode,
         category: str,
         session_id: str,
         message: str,
@@ -937,15 +928,78 @@ class YandexClient:
         rid = request_id or "no-id"
         sid = session_id or "no-session"
         bucket = self._degradation_by_request.setdefault(rid, [])
-        if reason_code not in bucket:
-            bucket.append(reason_code)
+        if reason_code.value not in bucket:
+            bucket.append(reason_code.value)
         logger.warning(
             "[TTS:{}|sess:{}] category={} reason_code={} {}",
             rid,
             sid,
             category,
-            reason_code,
+            reason_code.value,
             message,
+        )
+
+    @classmethod
+    def _resolve_fallback_policy(cls, raw_policy: Optional[str]) -> Dict[TTSReasonCode, bool]:
+        policy = dict(cls._DEFAULT_FALLBACK_POLICY)
+        source = (raw_policy or "all").strip()
+        if not source:
+            return policy
+
+        normalized = source.lower()
+        if normalized == "all":
+            return {code: True for code in cls._ALL_FALLBACK_CODES}
+        if normalized in {"none", "off"}:
+            return {code: False for code in cls._ALL_FALLBACK_CODES}
+
+        for token in [part.strip() for part in source.split(",") if part.strip()]:
+            sign = "+"
+            code_token = token
+            if token[0] in {"+", "-"}:
+                sign = token[0]
+                code_token = token[1:].strip()
+
+            reason_code = parse_tts_reason_code(code_token)
+            if reason_code is None or reason_code not in cls._ALL_FALLBACK_CODES:
+                logger.warning("Unknown fallback policy token ignored: '{}'", token)
+                continue
+            policy[reason_code] = sign != "-"
+
+        return policy
+
+    def _is_fallback_allowed(
+        self,
+        reason_code: TTSReasonCode,
+        *,
+        category: str,
+        allow_quality_degradation: bool,
+        request_id: str,
+        session_id: str,
+    ) -> bool:
+        if category == "quality" and not allow_quality_degradation:
+            logger.warning(
+                "[TTS:{}|sess:{}] reason_code={} fallback=blocked source=allow_quality_degradation",
+                request_id,
+                session_id,
+                reason_code.value,
+            )
+            return False
+
+        allowed = self._fallback_policy.get(reason_code, False)
+        if not allowed:
+            logger.warning(
+                "[TTS:{}|sess:{}] reason_code={} fallback=blocked source=policy",
+                request_id,
+                session_id,
+                reason_code.value,
+            )
+        return allowed
+
+    @staticmethod
+    def _blocked_fallback_error(reason_code: TTSReasonCode, detail: str = "") -> YandexAPIError:
+        suffix = f" ({detail})" if detail else ""
+        return YandexAPIError(
+            f"{TTSReasonCode.FALLBACK_POLICY_BLOCKED.value}: {reason_code.value}{suffix}"
         )
 
     def pop_degradation_reasons(self, request_id: str) -> list[str]:
@@ -1132,13 +1186,20 @@ class YandexClient:
             and role
             and any(marker in error_text.lower() for marker in self._ROLE_UNSUPPORTED_MARKERS)
         ):
-            if not allow_quality_degradation:
-                raise YandexAPIError(
-                    "QUALITY_DEGRADATION_BLOCKED: ROLE_REJECT (v3 rejected role/style)"
+            if not self._is_fallback_allowed(
+                TTSReasonCode.ROLE_REJECT,
+                category="quality",
+                allow_quality_degradation=allow_quality_degradation,
+                request_id=request_id,
+                session_id=session_id,
+            ):
+                raise self._blocked_fallback_error(
+                    TTSReasonCode.ROLE_REJECT,
+                    "v3 rejected role/style",
                 )
             self._record_degradation_reason(
                 request_id,
-                "ROLE_REJECT",
+                TTSReasonCode.ROLE_REJECT,
                 "quality",
                 session_id,
                 f"v3 rejected role '{role}', retrying once without role",
@@ -1162,13 +1223,20 @@ class YandexClient:
                 or 'empty "utterance"' in error_text.lower()
             )
         ):
-            if not allow_quality_degradation:
-                raise YandexAPIError(
-                    "QUALITY_DEGRADATION_BLOCKED: EMPTY_UTTERANCE (v3 rejected SSML payload)"
+            if not self._is_fallback_allowed(
+                TTSReasonCode.EMPTY_UTTERANCE,
+                category="quality",
+                allow_quality_degradation=allow_quality_degradation,
+                request_id=request_id,
+                session_id=session_id,
+            ):
+                raise self._blocked_fallback_error(
+                    TTSReasonCode.EMPTY_UTTERANCE,
+                    "v3 rejected SSML payload",
                 )
             self._record_degradation_reason(
                 request_id,
-                "EMPTY_UTTERANCE",
+                TTSReasonCode.EMPTY_UTTERANCE,
                 "quality",
                 session_id,
                 "v3 returned empty utterance for SSML payload, retrying once with plain text",
@@ -1349,7 +1417,7 @@ class YandexClient:
                 self._breaker.record_failure()
                 self._record_degradation_reason(
                     rid,
-                    "TRANSPORT_RETRY_EXHAUSTED",
+                    TTSReasonCode.TRANSPORT_RETRY_EXHAUSTED,
                     "availability",
                     sid,
                     f"transport retries exhausted after {max_transport_retries} attempts",
@@ -1507,17 +1575,33 @@ class YandexClient:
                     if v3_server_error.user_message and any(
                         marker in (v3_server_error.user_message or "") for marker in ("404", "503")
                     ):
+                        if not self._is_fallback_allowed(
+                            TTSReasonCode.V3_UNAVAILABLE,
+                            category="availability",
+                            allow_quality_degradation=allow_quality_degradation,
+                            request_id=request_id,
+                            session_id=session_id,
+                        ):
+                            raise
                         self._record_degradation_reason(
                             request_id,
-                            "V3_UNAVAILABLE",
+                            TTSReasonCode.V3_UNAVAILABLE,
                             "availability",
                             session_id,
                             f"v3 unavailable ({v3_server_error.user_message}), fallback to v1",
                         )
                     elif "404" in str(v3_server_error) or "503" in str(v3_server_error):
+                        if not self._is_fallback_allowed(
+                            TTSReasonCode.V3_UNAVAILABLE,
+                            category="availability",
+                            allow_quality_degradation=allow_quality_degradation,
+                            request_id=request_id,
+                            session_id=session_id,
+                        ):
+                            raise
                         self._record_degradation_reason(
                             request_id,
-                            "V3_UNAVAILABLE",
+                            TTSReasonCode.V3_UNAVAILABLE,
                             "availability",
                             session_id,
                             "v3 unavailable, fallback to v1",
@@ -1527,29 +1611,49 @@ class YandexClient:
                 except YandexAPIError as v3_error:
                     v3_err_text = str(v3_error).lower()
                     if "404" in v3_err_text or "503" in v3_err_text:
+                        if not self._is_fallback_allowed(
+                            TTSReasonCode.V3_UNAVAILABLE,
+                            category="availability",
+                            allow_quality_degradation=allow_quality_degradation,
+                            request_id=request_id,
+                            session_id=session_id,
+                        ):
+                            raise
                         self._record_degradation_reason(
                             request_id,
-                            "V3_UNAVAILABLE",
+                            TTSReasonCode.V3_UNAVAILABLE,
                             "availability",
                             session_id,
                             "v3 unavailable, fallback to v1",
                         )
                     elif "empty 'utterance'" in v3_err_text or 'empty "utterance"' in v3_err_text:
-                        if not allow_quality_degradation:
-                            raise YandexAPIError("QUALITY_DEGRADATION_BLOCKED: EMPTY_UTTERANCE")
+                        if not self._is_fallback_allowed(
+                            TTSReasonCode.EMPTY_UTTERANCE,
+                            category="quality",
+                            allow_quality_degradation=allow_quality_degradation,
+                            request_id=request_id,
+                            session_id=session_id,
+                        ):
+                            raise self._blocked_fallback_error(TTSReasonCode.EMPTY_UTTERANCE)
                         self._record_degradation_reason(
                             request_id,
-                            "EMPTY_UTTERANCE",
+                            TTSReasonCode.EMPTY_UTTERANCE,
                             "quality",
                             session_id,
                             "v3 returned empty utterance validation, fallback to v1",
                         )
                     elif "too long text" in v3_err_text:
-                        if not allow_quality_degradation:
-                            raise YandexAPIError("QUALITY_DEGRADATION_BLOCKED: TEXT_TOO_LONG")
+                        if not self._is_fallback_allowed(
+                            TTSReasonCode.TEXT_TOO_LONG,
+                            category="quality",
+                            allow_quality_degradation=allow_quality_degradation,
+                            request_id=request_id,
+                            session_id=session_id,
+                        ):
+                            raise self._blocked_fallback_error(TTSReasonCode.TEXT_TOO_LONG)
                         self._record_degradation_reason(
                             request_id,
-                            "TEXT_TOO_LONG",
+                            TTSReasonCode.TEXT_TOO_LONG,
                             "quality",
                             session_id,
                             "v3 rejected text length, fallback to v1",
@@ -1596,13 +1700,19 @@ class YandexClient:
                     marker in error_text.lower() for marker in self._EMOTION_UNSUPPORTED_MARKERS
                 )
             ):
-                if not allow_quality_degradation:
-                    raise YandexAPIError("QUALITY_DEGRADATION_BLOCKED: EMOTION_UNSUPPORTED")
+                if not self._is_fallback_allowed(
+                    TTSReasonCode.EMOTION_UNSUPPORTED,
+                    category="quality",
+                    allow_quality_degradation=allow_quality_degradation,
+                    request_id=request_id,
+                    session_id=session_id,
+                ):
+                    raise self._blocked_fallback_error(TTSReasonCode.EMOTION_UNSUPPORTED)
                 neutral_data = dict(request_data)
                 neutral_data["emotion"] = "neutral"
                 self._record_degradation_reason(
                     request_id,
-                    "EMOTION_UNSUPPORTED",
+                    TTSReasonCode.EMOTION_UNSUPPORTED,
                     "quality",
                     session_id,
                     f"v1 rejected emotion '{emotion}', retrying with neutral emotion",
@@ -1627,13 +1737,19 @@ class YandexClient:
                 and data.get("role")
                 and any(marker in error_text.lower() for marker in self._ROLE_UNSUPPORTED_MARKERS)
             ):
-                if not allow_quality_degradation:
-                    raise YandexAPIError("QUALITY_DEGRADATION_BLOCKED: ROLE_REJECT")
+                if not self._is_fallback_allowed(
+                    TTSReasonCode.ROLE_REJECT,
+                    category="quality",
+                    allow_quality_degradation=allow_quality_degradation,
+                    request_id=request_id,
+                    session_id=session_id,
+                ):
+                    raise self._blocked_fallback_error(TTSReasonCode.ROLE_REJECT)
                 role_data = dict(request_data)
                 dropped_role = role_data.pop("role", None)
                 self._record_degradation_reason(
                     request_id,
-                    "ROLE_REJECT",
+                    TTSReasonCode.ROLE_REJECT,
                     "quality",
                     session_id,
                     f"v1 rejected role/style '{dropped_role}', retrying without role",
@@ -1658,8 +1774,14 @@ class YandexClient:
                 and "unsupported voice" in error_text.lower()
                 and language in self._V1_SAFE_VOICE_BY_LANGUAGE
             ):
-                if not allow_quality_degradation:
-                    raise YandexAPIError("QUALITY_DEGRADATION_BLOCKED: VOICE_UNSUPPORTED")
+                if not self._is_fallback_allowed(
+                    TTSReasonCode.VOICE_REJECTED,
+                    category="quality",
+                    allow_quality_degradation=allow_quality_degradation,
+                    request_id=request_id,
+                    session_id=session_id,
+                ):
+                    raise self._blocked_fallback_error(TTSReasonCode.VOICE_REJECTED)
                 fallback_voice = self._V1_SAFE_VOICE_BY_LANGUAGE[language]
                 if fallback_voice != request_data.get("voice"):
                     voice_data = dict(request_data)
@@ -1667,7 +1789,7 @@ class YandexClient:
                     voice_data.pop("role", None)
                     self._record_degradation_reason(
                         request_id,
-                        "VOICE_UNSUPPORTED",
+                        TTSReasonCode.VOICE_REJECTED,
                         "quality",
                         session_id,
                         (

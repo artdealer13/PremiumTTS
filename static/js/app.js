@@ -27,31 +27,10 @@ import {
 } from "./modules/voicesUI.js";
 import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
 import { createPreflightManager } from "./modules/preflightManager.js";
-
-if (
-    SynthesisModule?.prototype?.applyRealtimeProgress &&
-    !SynthesisModule.prototype.__premiumttsProgressLabelPatched
-) {
-    const originalApplyRealtimeProgress = SynthesisModule.prototype.applyRealtimeProgress;
-    SynthesisModule.prototype.applyRealtimeProgress = function applyRealtimeProgressPatched(data = {}) {
-        const result = originalApplyRealtimeProgress.call(this, data);
-        const elapsedSec = Math.max(0, Number(data.seconds_elapsed) || 0);
-        const remainingSec = Math.max(0, Number(data.estimated_remaining) || 0);
-        const progressText = document.getElementById("progressText");
-        if (progressText?.textContent) {
-            progressText.textContent = progressText.textContent.replace(
-                /•\s*(\d+\s*сек)\s*•/,
-                (_match, elapsedText) => `• прошло ${elapsedText} •`,
-            );
-        }
-        const estimatedTime = document.getElementById("estimatedTime");
-        if (estimatedTime && !estimatedTime.textContent.includes("прошло")) {
-            estimatedTime.textContent = `${this._formatEta(remainingSec)} · прошло ${elapsedSec} сек`;
-        }
-        return result;
-    };
-    SynthesisModule.prototype.__premiumttsProgressLabelPatched = true;
-}
+import BootSequence from "./core/BootSequence.js";
+import eventBus from "./core/EventBus.js";
+import EVENTS from "./core/Events.js";
+import stateManager from "./core/StateManager.js";
 
 const fallbackVoices = {
     "ru-RU": [
@@ -113,6 +92,15 @@ function isBootQuietActive() {
     return typeof window !== "undefined" && Number(window.__magnoliaBootQuietUntil || 0) > Date.now();
 }
 
+const BOOT_PROGRESS_STEPS = ["health", "voices", "files", "ready"];
+
+const BOOT_PROGRESS_META = {
+    health: { percent: 25, label: "Проверяем доступность API (health)..." },
+    voices: { percent: 55, label: "Загружаем голоса (voices)..." },
+    files: { percent: 80, label: "Синхронизируем файлы и историю..." },
+    ready: { percent: 100, label: "Фронтенд готов к синтезу" },
+};
+
 export class PremiumApp {
     constructor() {
         this.frontendHealth = {
@@ -134,6 +122,7 @@ export class PremiumApp {
             language: null,
             completed: false,
         };
+        this.stateManager = stateManager;
         this.state = {
             currentLanguage: localStorage.getItem("pref_language") || "ru-RU",
             isOffline: typeof navigator === "undefined" ? false : !navigator.onLine,
@@ -178,6 +167,10 @@ export class PremiumApp {
             text: byId("text"),
             synthesisBtn: byId("synthesisBtn"),
             statusMessage: byId("statusMessage"),
+            bootProgress: byId("bootProgress"),
+            bootProgressFill: byId("bootProgressFill"),
+            bootProgressLabel: byId("bootProgressLabel"),
+            bootProgressPercent: byId("bootProgressPercent"),
 
             // === Управление языком и режимами ===
             mixedLanguageCheckbox: byId("mixedLanguageCheckbox"),
@@ -376,6 +369,7 @@ export class PremiumApp {
         }
 
         this.setupFrontendDiagnostics();
+        this.setupSynthesisEventBindings();
         window.__magnoliaFrontendBuild = FRONTEND_BUILD;
         console.info(`[Magnolia Frontend] build=${FRONTEND_BUILD}`);
         this.appShell = installAppShell(this, this.elements, this.notify);
@@ -421,21 +415,33 @@ export class PremiumApp {
         if (this._bootSequencePromise) {
             return this._bootSequencePromise;
         }
-        const silentRequest = { silent: true };
+        if (!this.bootSequence) {
+            this.bootSequence = new BootSequence({ api });
+        }
         this._bootSequencePromise = (async () => {
-            await this.pingApiHealth({ silent: true, skipStatus: true });
-            await this.loadVoices({ silent: true });
-            await api.getFiles(silentRequest).catch(() => []);
-            await api.getHistory(silentRequest).catch(() => ({ files: [] }));
-            await this.history?.loadAll();
-            await this.refreshFrontendStatus({ silent: true });
-            if (!this.state.isProcessing) {
-                this.setStatus("idle", "Готово к синтезу");
-            }
+            await this.bootSequence.run(this);
         })().finally(() => {
             this._bootSequencePromise = null;
         });
         return this._bootSequencePromise;
+    }
+
+    setupSynthesisEventBindings() {
+        if (this._synthesisEventBindingsReady) return;
+        this._synthesisEventBindingsReady = true;
+
+        eventBus.on(EVENTS.SYNTHESIS.START, (payload = {}) => {
+            this.reportFrontendEvent({
+                event: "synthesis_started",
+                source: "browser",
+                severity: "info",
+                data: {
+                    requestId: payload.requestId || null,
+                    readerMode: Boolean(payload.readerMode),
+                    textLength: payload.textLength || 0,
+                },
+            });
+        });
     }
 
     setupFrontendDiagnostics() {
@@ -1279,6 +1285,9 @@ export class PremiumApp {
             hideRows();
             panel.className = `hidden synthesis-status-panel-hidden ${base}`;
             panel.setAttribute("aria-hidden", "true");
+            if (typeof this.hideBootProgress === "function") {
+                this.hideBootProgress();
+            }
             if (idleEl) idleEl.textContent = "Готово к синтезу";
             if (statusMessageEl) statusMessageEl.textContent = "";
             return;
@@ -1301,6 +1310,40 @@ export class PremiumApp {
             if (errSpan) errSpan.textContent = plain || "—";
         }
         if (statusMessageEl) statusMessageEl.textContent = message || "";
+
+        if (type !== "processing" && typeof this.hideBootProgress === "function") {
+            this.hideBootProgress();
+        }
+    }
+
+    updateBootProgress(step) {
+        const wrap = this.elements.bootProgress;
+        const fill = this.elements.bootProgressFill;
+        const label = this.elements.bootProgressLabel;
+        const percentEl = this.elements.bootProgressPercent;
+        if (!wrap || !fill || !label || !percentEl) return;
+
+        const meta = BOOT_PROGRESS_META[step] || BOOT_PROGRESS_META.health;
+        wrap.classList.remove("hidden");
+        wrap.removeAttribute("aria-hidden");
+        fill.style.width = `${meta.percent}%`;
+        label.textContent = meta.label;
+        percentEl.textContent = `${meta.percent}%`;
+
+        const stepIndex = Math.max(0, BOOT_PROGRESS_STEPS.indexOf(step));
+        wrap.querySelectorAll("[data-boot-step]").forEach((node) => {
+            const nodeStep = node.getAttribute("data-boot-step");
+            const nodeIndex = BOOT_PROGRESS_STEPS.indexOf(nodeStep);
+            node.classList.toggle("is-active", nodeIndex === stepIndex);
+            node.classList.toggle("is-done", nodeIndex >= 0 && nodeIndex < stepIndex);
+        });
+    }
+
+    hideBootProgress() {
+        const wrap = this.elements.bootProgress;
+        if (!wrap) return;
+        wrap.classList.add("hidden");
+        wrap.setAttribute("aria-hidden", "true");
     }
 
     onProcessingStart() {

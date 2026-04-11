@@ -16,8 +16,10 @@ from loguru import logger
 from .database import async_log_synthesis, async_save_audio_file
 from .exceptions import TTSAppError, ValidationError
 from .http_presenters import build_error_detail, build_synthesize_v2_response
+from .http_models import SynthesizeV2Response
 from .http_session import prepare_synthesis_request_context, set_session_cookie
 from .http_validation import ensure_preview_language
+from .constants import serialize_tts_reason_codes
 from .settings import settings
 from .voice_roles import get_supported_roles
 from .middleware.rate_limit import limiter
@@ -202,6 +204,37 @@ def register_synth_routes(app, service: Any) -> None:
             progress_callback=lambda event: _upsert_progress_state(request_id, event),
         )
 
+    async def _run_pipeline_with_disconnect_guard(
+        request: Request,
+        request_id: str,
+        pipeline_coro,
+    ):
+        pipeline_task = asyncio.create_task(pipeline_coro)
+
+        while not pipeline_task.done():
+            if await request.is_disconnected():
+                pipeline_task.cancel()
+                try:
+                    await pipeline_task
+                except asyncio.CancelledError:
+                    pass
+                _upsert_progress_state(
+                    request_id,
+                    {
+                        "event": "failed",
+                        "progress": 100,
+                        "error": "client_disconnected",
+                        "success": False,
+                    },
+                )
+                raise HTTPException(
+                    status_code=499,
+                    detail=build_error_detail(499, "Клиент отключился. Синтез остановлен."),
+                )
+            await asyncio.sleep(0.1)
+
+        return await pipeline_task
+
     def _schedule_success_tasks(
         background_tasks: BackgroundTasks,
         user_id: int,
@@ -297,26 +330,36 @@ def register_synth_routes(app, service: Any) -> None:
         )
 
         try:
-            output_path, filename, timed_segments, errors = await _run_pipeline(
-                text=text,
-                voice=voice,
-                format=format,
-                sample_rate=sampleRate,
-                language=language,
-                speed=speed,
-                emotion=emotion,
-                style=style,
-                use_ssml=effective_use_ssml,
-                pitch_shift=pitchShift,
-                voice_ru=voice_ru,
-                voice_en=voice_en,
-                tts_client=tts_client,
+            (
+                output_path,
+                filename,
+                timed_segments,
+                errors,
+            ) = await _run_pipeline_with_disconnect_guard(
+                request=request,
                 request_id=request_id,
-                session_id=session_id,
-                allow_quality_degradation=settings.allow_quality_degradation,
+                pipeline_coro=_run_pipeline(
+                    text=text,
+                    voice=voice,
+                    format=format,
+                    sample_rate=sampleRate,
+                    language=language,
+                    speed=speed,
+                    emotion=emotion,
+                    style=style,
+                    use_ssml=effective_use_ssml,
+                    pitch_shift=pitchShift,
+                    voice_ru=voice_ru,
+                    voice_en=voice_en,
+                    tts_client=tts_client,
+                    request_id=request_id,
+                    session_id=session_id,
+                    allow_quality_degradation=settings.allow_quality_degradation,
+                ),
             )
             degradation_reasons = tts_client.pop_degradation_reasons(request_id)
-            degradation_reason = ",".join(degradation_reasons)
+            degradation_reason = serialize_tts_reason_codes(degradation_reasons)
+            degradation_message = service.pipeline.build_degradation_message(degradation_reason)
             prepared_segments = service.pipeline._prepare_segments(
                 text, language, voice_ru, voice_en
             )
@@ -379,6 +422,7 @@ def register_synth_routes(app, service: Any) -> None:
             resp.headers["x-ultra-intensity"] = settings.ultra_intensity
             resp.headers["x-request-id"] = request_id
             resp.headers["x-degradation-reason"] = quote(degradation_reason, safe="")
+            resp.headers["x-degradation-message"] = quote(degradation_message, safe="")
             resp.headers["x-provider-used"] = provider_used
             set_session_cookie(resp, session_id)
             return resp
@@ -509,7 +553,7 @@ def register_synth_routes(app, service: Any) -> None:
                 detail=build_error_detail(500, f"Ошибка синтеза речи: {error_msg}"),
             )
 
-    @app.post("/synthesize_v2")
+    @app.post("/synthesize_v2", response_model=SynthesizeV2Response)
     @limiter.limit("10/minute")
     async def synthesize_v2(
         background_tasks: BackgroundTasks,
@@ -560,26 +604,36 @@ def register_synth_routes(app, service: Any) -> None:
         provider_used, tts_client = service.resolve_provider_for_text(text)
 
         try:
-            output_path, filename, timed_segments, errors = await _run_pipeline(
-                text=text,
-                voice=voice,
-                format=format,
-                sample_rate=sampleRate,
-                language=language,
-                speed=speed,
-                emotion=emotion,
-                style=style,
-                use_ssml=effective_use_ssml,
-                pitch_shift=pitchShift,
-                voice_ru=voice_ru,
-                voice_en=voice_en,
-                tts_client=tts_client,
+            (
+                output_path,
+                filename,
+                timed_segments,
+                errors,
+            ) = await _run_pipeline_with_disconnect_guard(
+                request=request,
                 request_id=request_id,
-                session_id=session_id,
-                allow_quality_degradation=True,
+                pipeline_coro=_run_pipeline(
+                    text=text,
+                    voice=voice,
+                    format=format,
+                    sample_rate=sampleRate,
+                    language=language,
+                    speed=speed,
+                    emotion=emotion,
+                    style=style,
+                    use_ssml=effective_use_ssml,
+                    pitch_shift=pitchShift,
+                    voice_ru=voice_ru,
+                    voice_en=voice_en,
+                    tts_client=tts_client,
+                    request_id=request_id,
+                    session_id=session_id,
+                    allow_quality_degradation=True,
+                ),
             )
             degradation_reasons = tts_client.pop_degradation_reasons(request_id)
-            degradation_reason = ",".join(degradation_reasons)
+            degradation_reason = serialize_tts_reason_codes(degradation_reasons)
+            degradation_message = service.pipeline.build_degradation_message(degradation_reason)
             prepared_segments = service.pipeline._prepare_segments(
                 text, language, voice_ru, voice_en
             )
@@ -631,8 +685,10 @@ def register_synth_routes(app, service: Any) -> None:
             response["request_id"] = request_id
             response["provider_used"] = provider_used
             response["degradation_reason"] = degradation_reason
+            response["degradation_message"] = degradation_message
             resp = JSONResponse(content=response)
             resp.headers["x-ultra-intensity"] = settings.ultra_intensity
+            resp.headers["x-degradation-message"] = quote(degradation_message, safe="")
             set_session_cookie(resp, session_id)
             return resp
 

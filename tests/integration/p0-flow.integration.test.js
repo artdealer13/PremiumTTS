@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { setupSynthesisProgressDom, createSynthesisModule } from "../helpers/p0.js";
+import eventBus from "../../static/js/core/EventBus.js";
 
 describe("P0 integration flow", () => {
     beforeEach(() => {
@@ -12,19 +13,33 @@ describe("P0 integration flow", () => {
         document.body.innerHTML = "";
     });
 
-    it("синтез без текста -> notify error", async () => {
+    it("синтез без текста -> synthesis:error event", async () => {
         const mod = createSynthesisModule({ elements: { text: { value: "" } } });
+        const emitSpy = vi.spyOn(eventBus, "emit");
         await mod.handleSubmit({ preventDefault: vi.fn() });
-        expect(mod.notify.show).toHaveBeenCalledWith("Введите текст для синтеза.", "error");
+        expect(emitSpy).toHaveBeenCalledWith(
+            "synthesis:error",
+            expect.objectContaining({
+                message: "Введите текст для синтеза.",
+                errorType: "validation",
+            }),
+        );
     });
 
-    it("синтез без голоса -> notify error", async () => {
+    it("синтез без голоса -> synthesis:error event", async () => {
         const mod = createSynthesisModule({
             state: { selectedVoice: null },
             elements: { text: { value: "Тест" } },
         });
+        const emitSpy = vi.spyOn(eventBus, "emit");
         await mod.handleSubmit({ preventDefault: vi.fn() });
-        expect(mod.notify.show).toHaveBeenCalledWith("Выберите голос.", "error");
+        expect(emitSpy).toHaveBeenCalledWith(
+            "synthesis:error",
+            expect.objectContaining({
+                message: "Выберите голос.",
+                errorType: "validation",
+            }),
+        );
     });
 
     it("валидный сабмит -> включает processing и показывает прогресс", async () => {

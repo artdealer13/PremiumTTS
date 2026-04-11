@@ -68,7 +68,7 @@ describe("PremiumApp result card integration", () => {
 
         PremiumApp.prototype.updateResultCard.call(ctx, { status: "idle", message: "Ожидание синтеза" });
 
-        expect(ctx.elements.resultCardStatus.textContent).toBe("idle");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("Ожидание");
         expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--idle")).toBe(true);
         expect(ctx.elements.resultCardMessage.textContent).toBe("Ожидание синтеза");
     });
@@ -78,7 +78,7 @@ describe("PremiumApp result card integration", () => {
 
         PremiumApp.prototype.updateResultCard.call(ctx, { status: "processing", message: "Идёт синтез" });
 
-        expect(ctx.elements.resultCardStatus.textContent).toBe("processing");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("Синтез");
         expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--processing")).toBe(true);
         expect(ctx.elements.resultCardMessage.textContent).toBe("Идёт синтез");
     });
@@ -90,7 +90,7 @@ describe("PremiumApp result card integration", () => {
 
         expect(ctx.renderHealthIndicatorUI).toHaveBeenCalled();
         expect(ctx.setStatus).toHaveBeenCalledWith("success", "Готово!");
-        expect(ctx.elements.resultCardStatus.textContent).toBe("success");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("Готово");
         expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--success")).toBe(true);
         expect(ctx.elements.resultCardMessage.textContent).toBe("Синтез завершён успешно");
     });
@@ -102,7 +102,7 @@ describe("PremiumApp result card integration", () => {
 
         expect(ctx.renderHealthIndicatorUI).toHaveBeenCalled();
         expect(ctx.setStatus).toHaveBeenCalledWith("error", "Ошибка: Сеть недоступна");
-        expect(ctx.elements.resultCardStatus.textContent).toBe("error");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("Ошибка");
         expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--error")).toBe(true);
         expect(ctx.elements.resultCardMessage.textContent).toBe("Сеть недоступна");
     });
@@ -113,7 +113,7 @@ describe("PremiumApp result card integration", () => {
         PremiumApp.prototype.updatePartialSynthesisBadge.call(ctx, true, "1 из 3 сегментов");
 
         expect(document.getElementById("partialSynthesisBadge").classList.contains("hidden")).toBe(false);
-        expect(ctx.elements.resultCardStatus.textContent).toBe("partial");
+        expect(ctx.elements.resultCardStatus.textContent).toBe("Частично");
         expect(ctx.elements.resultCardStatus.classList.contains("synthesis-result-card__status--partial")).toBe(true);
         expect(ctx.elements.resultCardMessage.textContent).toBe("1 из 3 сегментов");
     });

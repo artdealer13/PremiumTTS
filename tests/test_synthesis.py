@@ -942,6 +942,17 @@ class TestSynthesisPipeline(unittest.TestCase):
 
         self.pipeline._map_errors_to_exception.assert_not_called()
 
+    def test_build_degradation_message_returns_empty_for_no_reasons(self):
+        self.assertEqual(self.pipeline.build_degradation_message(""), "")
+
+    def test_build_degradation_message_returns_human_readable_message(self):
+        message = self.pipeline.build_degradation_message("EMPTY_UTTERANCE,ROLE_REJECT")
+
+        self.assertIn("Аудио создано", message)
+        self.assertIn("безопасной адаптацией", message)
+        self.assertIn("SSML", message)
+        self.assertIn("роль", message)
+
     def test_run_propagates_auth_error_from_segment_failures(self):
         """Auth failure inside gather() must be surfaced as YandexAuthError (401), not 500."""
         self.pipeline.yandex_client.synthesize_with_retry = AsyncMock(side_effect=YandexAuthError())
@@ -961,8 +972,11 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_resolve_provider_context_uses_api_key_without_iam_fetch(self):
         """With API key configured, pipeline should skip IAM token retrieval."""
+        self.pipeline.yandex_client.needs_access_token = False
         with patch("app.synthesis.settings.yandex_api_key", "test_api_key"):
-            iam_token, folder_id = self._run(self.pipeline._resolve_provider_context())
+            iam_token, folder_id = self._run(
+                self.pipeline._resolve_provider_context(self.pipeline.yandex_client)
+            )
 
         self.assertEqual(iam_token, "")
         self.assertEqual(folder_id, "")
@@ -973,7 +987,9 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.pipeline._folder_id = "folder-123"
 
         with patch("app.synthesis.settings.yandex_api_key", ""):
-            iam_token, folder_id = self._run(self.pipeline._resolve_provider_context())
+            iam_token, folder_id = self._run(
+                self.pipeline._resolve_provider_context(self.pipeline.yandex_client)
+            )
 
         self.assertEqual(iam_token, "fake_token")
         self.assertEqual(folder_id, "folder-123")

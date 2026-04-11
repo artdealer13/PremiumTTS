@@ -15,6 +15,7 @@ from loguru import logger
 
 from .constants import (
     SYNTHESIS_BATCH_SIZE,
+    build_tts_degradation_message,
 )
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
@@ -77,6 +78,10 @@ class SynthesisPipeline:
         self._provider_semaphore = asyncio.Semaphore(max(1, max_provider_concurrency))
         self._inflight_lock = asyncio.Lock()
         self._inflight_requests: Dict[str, asyncio.Future] = {}
+
+    @classmethod
+    def build_degradation_message(cls, degradation_reason: str) -> str:
+        return build_tts_degradation_message(degradation_reason)
 
     @staticmethod
     def _normalize_for_hash(value: str) -> str:

@@ -3,9 +3,11 @@ import json
 import os
 import sys
 import uuid
+import tempfile
 from pathlib import Path
 from urllib.parse import quote, unquote
 from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -437,6 +439,36 @@ async def test_synthesize_v2_includes_degradation_reason(client, tts_app_module,
     assert response.status_code == 200
     payload = response.json()
     assert payload["degradation_reason"] == "TEXT_TOO_LONG,ROLE_REJECT"
+    assert "degradation_message" in payload
+    assert "безопасной адаптацией" in payload["degradation_message"]
+
+
+async def test_synthesize_premium_includes_degradation_message_header(
+    client, tts_app_module, tmp_path
+):
+    tts_service, _ = tts_app_module
+    output_path = tmp_path / "deg_reason_premium.mp3"
+    output_path.write_bytes(AUDIO_BYTES)
+
+    run_mock = AsyncMock(return_value=(output_path, output_path.name, [], []))
+    with (
+        patch.object(tts_service.service.pipeline, "run", run_mock),
+        patch.object(
+            tts_service.service.yandex_client,
+            "pop_degradation_reasons",
+            return_value=["EMPTY_UTTERANCE", "ROLE_REJECT"],
+        ),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-degradation-message")),
+        )
+
+    assert response.status_code == 200
+    encoded_message = response.headers.get("x-degradation-message")
+    assert encoded_message
+    decoded_message = unquote(encoded_message)
+    assert "безопасной адаптацией" in decoded_message
 
 
 async def test_synthesize_v2_auto_ssml_includes_effective_flags_and_pipeline_flag(
@@ -1012,6 +1044,83 @@ async def test_synthesize_premium_runtime_permission_error_maps_to_401(client, t
     assert response.status_code == 401
     detail = response.json()["detail"]
     assert detail["code"] == "YANDEX_AUTH"
+
+
+async def test_tts_service_provider_resolution_branches(tts_app_module):
+    tts_service, _ = tts_app_module
+    service = tts_service.service
+
+    service.tts_provider_name = "sber"
+    assert service.resolve_provider_for_text("plain")[0] == "sber"
+
+    service.tts_provider_name = "hybrid"
+    service.hybrid_mode = True
+    assert service.resolve_provider_for_text("amazing!!!")[0] == "sber"
+    assert service.resolve_provider_for_text("plain text")[0] == "yandex"
+
+
+async def test_tts_service_has_emotional_markers_handles_len_and_regex(tts_app_module):
+    tts_service, _ = tts_app_module
+    service_cls = tts_service.TTSService
+
+    assert service_cls._has_emotional_markers("wow!") is True
+    assert service_cls._has_emotional_markers("x" * 801) is True
+    assert service_cls._has_emotional_markers("обычный спокойный текст") is False
+
+
+@pytest.mark.asyncio
+async def test_tts_service_log_synthesis_error_persists_standard_payload(tts_app_module):
+    tts_service, _ = tts_app_module
+    service = tts_service.TTSService.__new__(tts_service.TTSService)
+
+    with patch("app.tts_service.async_log_synthesis", AsyncMock()) as mock_log:
+        await tts_service.TTSService._log_synthesis_error(
+            service,
+            user_id=7,
+            text="abc",
+            start_time=0.0,
+            error_message="boom",
+        )
+
+    assert mock_log.await_count == 1
+    kwargs = mock_log.await_args.kwargs
+    assert kwargs["user_id"] == 7
+    assert kwargs["text_length"] == 3
+    assert kwargs["status"] == "error"
+    assert kwargs["error_message"] == "boom"
+
+
+async def test_tts_service_iter_safe_audio_and_temp_files_filters_entries(tts_app_module, tmp_path):
+    tts_service, _ = tts_app_module
+    service = tts_service.TTSService.__new__(tts_service.TTSService)
+
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    ok = audio_dir / "ok.mp3"
+    ok.write_bytes(b"x")
+    bad_ext = audio_dir / "bad.txt"
+    bad_ext.write_bytes(b"x")
+    nested = audio_dir / "nested"
+    nested.mkdir(exist_ok=True)
+
+    service.config = SimpleNamespace(audio_dir=audio_dir)
+
+    safe_audio = list(tts_service.TTSService._iter_safe_audio_files(service))
+    assert [p.name for p in safe_audio] == ["ok.mp3"]
+
+    temp_dir = Path(tempfile.gettempdir())
+    temp_ok = temp_dir / f"{service._TEMP_AUDIO_PREFIX}pytest_ok.mp3"
+    temp_bad = temp_dir / f"{service._TEMP_AUDIO_PREFIX}pytest_bad.txt"
+    temp_ok.write_bytes(b"x")
+    temp_bad.write_bytes(b"x")
+    try:
+        safe_temp = list(tts_service.TTSService._iter_safe_temp_audio_files(service))
+        names = {p.name for p in safe_temp}
+        assert temp_ok.name in names
+        assert temp_bad.name not in names
+    finally:
+        temp_ok.unlink(missing_ok=True)
+        temp_bad.unlink(missing_ok=True)
 
 
 async def test_synthesize_premium_runtime_unknown_error_maps_to_500_with_message(

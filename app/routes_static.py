@@ -12,7 +12,16 @@ from fastapi import Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from loguru import logger
 
-from .database import async_get_or_create_user, async_get_user_files, async_get_user_stats
+from .database import (
+    async_count_audio_files,
+    async_get_audio_file_by_filename,
+    async_get_or_create_user,
+    async_get_recent_audio_files,
+    async_get_user_files,
+    async_get_user_stats,
+    async_save_audio_file,
+    async_update_audio_file_state,
+)
 from .http_presenters import build_cleanup_response
 
 
@@ -56,6 +65,62 @@ def register_static_routes(app, service: Any) -> None:
         voice_tag = _slug(voice, fallback="voice")
         snippet = _slug((text_preview or "")[:70], fallback="text", max_len=36)
         return f"synthesis_{ts}_{voice_tag}_{lang_tag}_{snippet}.{ext}"
+
+    def _history_status_from_file(file_path: Path) -> tuple[str, int]:
+        """Classify file state for history rendering and repair workflow."""
+        try:
+            if not file_path.is_file():
+                return "missing", 0
+            stat = file_path.stat()
+            if stat.st_size <= 0:
+                return "corrupt", 0
+            return "ready", int(stat.st_size)
+        except OSError:
+            return "corrupt", 0
+
+    async def _repair_history_index(limit: int = 2000) -> dict[str, int]:
+        audio_dir = service.config.audio_dir.resolve()
+        indexed_rows = await async_get_recent_audio_files(limit=limit)
+
+        checked = 0
+        updated = 0
+        indexed_new = 0
+
+        for row in indexed_rows:
+            filename = str((row or {}).get("filename") or "").strip()
+            row_id = row.get("id")
+            if not filename or not isinstance(row_id, int):
+                continue
+            safe_path = (audio_dir / filename).resolve()
+            if safe_path.parent != audio_dir:
+                continue
+            status, size = _history_status_from_file(safe_path)
+            checked += 1
+            if str(row.get("status") or "ready") != status:
+                await async_update_audio_file_state(row_id, status=status, file_size=size or None)
+                updated += 1
+
+        for file_path in service._iter_safe_audio_files():
+            existing = await async_get_audio_file_by_filename(file_path.name)
+            if existing:
+                continue
+            status, size = _history_status_from_file(file_path)
+            await async_save_audio_file(
+                user_id=None,
+                filename=file_path.name,
+                text_preview="",
+                voice="unknown",
+                language="unknown",
+                format=file_path.suffix.lstrip(".") or "mp3",
+                file_size=size,
+                output_type="combined",
+                duration_ms=None,
+                request_id=None,
+                status=status,
+            )
+            indexed_new += 1
+
+        return {"checked": checked, "updated": updated, "indexed_new": indexed_new}
 
     frontend_diag = {
         "error_count": 0,
@@ -223,10 +288,18 @@ def register_static_routes(app, service: Any) -> None:
     @app.get("/api/history")
     async def get_history(request: Request):
         session_id = request.cookies.get("session_id")
-        if not session_id:
-            return {"files": []}
-        user_id = await async_get_or_create_user(session_id)
-        files = await async_get_user_files(user_id)
+        source = "global_fallback"
+        files = []
+
+        if session_id:
+            user_id = await async_get_or_create_user(session_id)
+            files = await async_get_user_files(user_id)
+            source = "session"
+
+        if not files:
+            files = await async_get_recent_audio_files(limit=300)
+            source = "global_fallback"
+
         audio_dir = service.config.audio_dir.resolve()
         visible_files = []
 
@@ -236,11 +309,9 @@ def register_static_routes(app, service: Any) -> None:
                 continue
 
             file_path = (audio_dir / filename).resolve()
-            if file_path.parent != audio_dir or not file_path.is_file():
+            if file_path.parent != audio_dir:
                 continue
-
-            if file_path.stat().st_size <= 0:
-                continue
+            status, size = _history_status_from_file(file_path)
 
             item = dict(row)
             created = row.get("created_at")
@@ -257,10 +328,29 @@ def register_static_routes(app, service: Any) -> None:
                 voice=str(row.get("voice") or ""),
                 language=str(row.get("language") or ""),
             )
-            item["file_url"] = f"/audio/{quote(filename)}"
+            item["status"] = status
+            item["file_size"] = int(size or row.get("file_size") or 0)
+            item["can_retry"] = status in {"missing", "corrupt"}
+            item["file_url"] = f"/audio/{quote(filename)}" if status == "ready" else None
             visible_files.append(item)
 
-        return {"files": visible_files}
+        return {"files": visible_files, "source": source}
+
+    @app.post("/history/repair")
+    async def repair_history_index():
+        stats = await _repair_history_index(limit=5000)
+        return {"ok": True, "stats": stats}
+
+    async def bootstrap_history_index():
+        try:
+            total = await async_count_audio_files()
+            if total == 0:
+                stats = await _repair_history_index(limit=5000)
+                logger.info(f"History index auto-repair completed: {stats}")
+        except Exception as e:
+            logger.warning(f"History index auto-repair skipped: {e}")
+
+    app.state.bootstrap_history_index = bootstrap_history_index
 
     @app.get("/api/stats")
     async def get_stats(request: Request):

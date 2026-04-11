@@ -8,8 +8,6 @@ VOICE_ROLE_CAPABILITIES: Dict[str, Set[str]] = {
     "dasha": {"neutral", "cheerful", "friendly"},
     "kirill": {"neutral", "strict", "cheerful"},
     "alexander": {"neutral", "cheerful"},
-    "masha": {"cheerful", "strict", "friendly"},
-    "lera": {"neutral", "friendly"},
 }
 
 

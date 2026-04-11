@@ -227,6 +227,21 @@
                     <div class="status-success hidden text-emerald-300">Успех: файл создан</div>
                     <div class="status-error hidden text-rose-300">Ошибка: <span id="statusErrorText">—</span></div>
                     <div id="statusMessage" class="status-message mt-2"></div>
+                    <div id="bootProgress" class="boot-progress hidden" aria-hidden="true">
+                        <div class="boot-progress__head">
+                            <span id="bootProgressLabel">Подготовка запуска...</span>
+                            <span id="bootProgressPercent">0%</span>
+                        </div>
+                        <div class="boot-progress__bar">
+                            <div id="bootProgressFill" class="boot-progress__fill"></div>
+                        </div>
+                        <div class="boot-progress__steps" aria-hidden="true">
+                            <span class="boot-progress__step" data-boot-step="health">health</span>
+                            <span class="boot-progress__step" data-boot-step="voices">voices</span>
+                            <span class="boot-progress__step" data-boot-step="files">files</span>
+                            <span class="boot-progress__step" data-boot-step="ready">ready</span>
+                        </div>
+                    </div>
                 </div>
 
                 <div id="progressSection" class="progress-section hidden mt-4">
@@ -348,26 +363,20 @@
 
             <template id="historyCardTemplate">
                 <article class="history-synth-card" data-history-card>
-                    <div class="history-synth-card__wave-wrap">
-                        <div class="history-synth-card__wave" data-wave-container>
-                            <div class="history-synth-card__wave-fallback" aria-hidden="true">
-                                <span></span><span></span><span></span><span></span><span></span>
-                                <span></span><span></span><span></span><span></span><span></span>
-                            </div>
-                        </div>
-                    </div>
+                    <div class="history-synth-card__player" data-card-player></div>
                     <div class="history-synth-card__content">
                         <p class="history-synth-card__preview" data-card-preview></p>
                         <div class="history-synth-card__meta">
                             <span data-card-date></span>
                             <span data-card-voice></span>
                             <span data-card-size></span>
+                            <span data-card-status class="history-status-pill"></span>
                         </div>
                     </div>
                     <div class="history-synth-card__actions">
-                        <button type="button" class="history-card-btn history-card-btn--play" data-card-play-key="" aria-label="Воспроизвести">Play</button>
-                        <a class="history-card-btn" data-card-download href="#" download>Download</a>
-                        <button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="" aria-label="Удалить">Delete</button>
+                        <a class="history-card-btn" data-card-download href="#" download>Скачать</a>
+                        <button type="button" class="history-card-btn history-card-btn--retry" data-retry-key="" aria-label="Повторить синтез" hidden>Повторить</button>
+                        <button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="" aria-label="Удалить">Удалить</button>
                     </div>
                 </article>
             </template>
@@ -409,27 +418,6 @@
             document.documentElement.setAttribute('data-theme', savedTheme);
             syncThemeToggleIcons();
         })();
-
-        // Enhanced error messages
-        function getErrorMessage(error) {
-            const errorMap = {
-                'Network request failed': '🌐 Ошибка сети: проверьте подключение к интернету',
-                'Failed to fetch': '🌐 Не удаётся подключиться к серверу',
-                '401': '🔑 Ошибка авторизации: проверьте ключи Yandex',
-                '403': '🚫 Доступ запрещён: некорректные API-учётные данные',
-                '429': '⏱️ Слишком много запросов: попробуйте чуть позже',
-                '500': '⚠️ Ошибка сервера: повторите попытку позже',
-                '503': '🔧 Сервис временно недоступен: идут технические работы'
-            };
-            
-            for (const [key, message] of Object.entries(errorMap)) {
-                if (error.includes(key)) {
-                    return message;
-                }
-            }
-            
-            return error; // Default: return original error
-        }
 
     </script>
 

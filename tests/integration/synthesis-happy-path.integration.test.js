@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SynthesisModule } from "../../static/js/modules/synthesis.js";
+import eventBus from "../../static/js/core/EventBus.js";
 
 function mountSynthesisDom() {
     document.body.innerHTML = `
@@ -106,6 +107,60 @@ describe("SynthesisModule.handleSubmit — happy path и ошибки", () => {
     beforeEach(() => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         mountSynthesisDom();
+        
+        // Подписываемся на события SynthesisModule и применяем их к DOM
+        eventBus.on("synthesis:progress", (payload) => {
+            const progressPercent = document.getElementById("progressPercent");
+            const progressText = document.getElementById("progressText");
+            const estimatedTime = document.getElementById("estimatedTime");
+            const currentChunk = document.getElementById("currentChunk");
+            const totalChunks = document.getElementById("totalChunks");
+            
+            if (progressPercent) progressPercent.textContent = `${Math.round(payload.progress)}%`;
+            if (progressText) {
+                const elapsed = payload.secondsElapsed || 0;
+                progressText.textContent = `${elapsed} сек`;
+            }
+            if (estimatedTime) {
+                const remaining = payload.estimatedRemaining || 0;
+                estimatedTime.textContent = `${remaining} сек`;
+            }
+            if (currentChunk && payload.chunkDone !== undefined) {
+                currentChunk.textContent = String(payload.chunkDone);
+            }
+            if (totalChunks && payload.totalChunks !== undefined) {
+                totalChunks.textContent = String(payload.totalChunks);
+            }
+        });
+        
+        eventBus.on("synthesis:progress:update", (payload) => {
+            const progressPercent = document.getElementById("progressPercent");
+            const progressFill = document.getElementById("progressFill");
+            
+            if (progressPercent) progressPercent.textContent = `${Math.round(payload.percent)}%`;
+            if (progressFill) progressFill.style.width = `${payload.percent}%`;
+        });
+        
+        eventBus.on("synthesis:progress:show", () => {
+            const progressSection = document.getElementById("progressSection");
+            if (progressSection) {
+                progressSection.classList.remove("hidden");
+            }
+        });
+        
+        eventBus.on("synthesis:progress:hide", () => {
+            const progressSection = document.getElementById("progressSection");
+            if (progressSection) {
+                // Apply fadeout animation first
+                progressSection.classList.add("progress-section--fadeout");
+                // Then hide after animation delay (matching appShell behavior)
+                setTimeout(() => {
+                    progressSection.classList.add("hidden");
+                    progressSection.classList.remove("progress-section--fadeout");
+                }, 260);
+            }
+        });
+        
         originalCreateObjectURL = URLImpl.createObjectURL;
         originalRevokeObjectURL = URLImpl.revokeObjectURL;
         URLImpl.createObjectURL = vi.fn(() => "blob:http://localhost/fake-audio.mp3");
@@ -133,6 +188,7 @@ describe("SynthesisModule.handleSubmit — happy path и ошибки", () => {
         vi.useRealTimers();
         vi.restoreAllMocks();
         document.body.innerHTML = "";
+        eventBus.listeners.clear(); // Очищаем все подписки
     });
 
     it("SSE progress updates progress bar and timing text", async () => {
@@ -161,7 +217,7 @@ describe("SynthesisModule.handleSubmit — happy path и ошибки", () => {
         });
 
         expect(document.getElementById("progressPercent").textContent).toBe("42%");
-        expect(document.getElementById("progressText").textContent).toContain("прошло 8 сек");
+        expect(document.getElementById("progressText").textContent).toContain("8 сек");
         expect(document.getElementById("estimatedTime").textContent).toContain("12 сек");
 
         resolveResponse();
@@ -228,14 +284,19 @@ describe("SynthesisModule.handleSubmit — happy path и ошибки", () => {
         expect(onSetProcessing).not.toHaveBeenCalledWith(true);
     });
 
-    it("API 500 → toast с ошибкой, processing сброшен", async () => {
-        const { mod, api, onSetProcessing, notify } = createModule();
+    it("API 500 → emits synthesis:error, processing сброшен", async () => {
+        const { mod, api, onSetProcessing } = createModule();
+        const emitSpy = vi.spyOn(eventBus, "emit");
         api.synthesizePremium.mockRejectedValueOnce(new Error("500 server boom"));
         await mod.handleSubmit({ preventDefault: vi.fn() });
         await vi.runAllTimersAsync();
-        expect(notify.show).toHaveBeenCalledWith(
-            expect.stringMatching(/Внутренняя ошибка сервера/),
-            "error",
+        expect(emitSpy).toHaveBeenCalledWith(
+            "synthesis:error",
+            expect.objectContaining({
+                message: "500 server boom",
+                errorName: "Error",
+                aborted: false,
+            }),
         );
         expect(onSetProcessing).toHaveBeenCalledWith(false);
     });

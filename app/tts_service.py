@@ -123,6 +123,8 @@ class TTSService:
 
         @asynccontextmanager
         async def lifespan(app):
+            self.config._setup_loguru()
+            self._log_startup_banner()
             auth_modes = [
                 "YANDEX_API_KEY"
                 if settings.yandex_api_key
@@ -137,6 +139,9 @@ class TTSService:
                 self.hybrid_mode,
                 ", ".join(auth_modes),
             )
+            bootstrap_history_index = getattr(app.state, "bootstrap_history_index", None)
+            if callable(bootstrap_history_index):
+                await bootstrap_history_index()
             yield
             await yandex_client.close()
             await sber_client.close()
@@ -152,11 +157,6 @@ class TTSService:
         self._setup_app()
 
     def _setup_app(self):
-        @self.app.on_event("startup")
-        async def startup_event():
-            self.config._setup_loguru()
-            self._log_startup_banner()
-
         self.app.add_middleware(SlowAPIMiddleware)
         self.app.add_middleware(APIKeyMiddleware)
         self.app.add_middleware(CorrelationIdMiddleware, header_name="X-Correlation-ID")

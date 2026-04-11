@@ -1,11 +1,4 @@
-function escapeHtml(value) {
-    return (value || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/\"/g, "&quot;")
-        .replace(/'/g, "&#039;");
-}
+import AudioPlayer from "./audioPlayer.js";
 
 function cssAttrValue(value) {
     const raw = String(value || "");
@@ -59,6 +52,22 @@ function truncateText(value, max = 40) {
     const text = String(value || "");
     if (text.length <= max) return text;
     return `${text.slice(0, max - 1)}…`;
+}
+
+function normalizeHistoryStatus(raw) {
+    const status = String(raw || "").toLowerCase();
+    if (status === "missing" || status === "corrupt") return status;
+    return "ready";
+}
+
+function statusUi(status) {
+    if (status === "missing") {
+        return { label: "Нет файла", cls: "history-status--missing", icon: "●" };
+    }
+    if (status === "corrupt") {
+        return { label: "Поврежден", cls: "history-status--corrupt", icon: "●" };
+    }
+    return { label: "Готов", cls: "history-status--ready", icon: "●" };
 }
 
 /** Парсинг даты для сортировки (файлы с диска — строка time) */
@@ -168,10 +177,10 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
             displayDate: formatDate(file.time),
             _sortMs: parseSortDate({ time: file.time }),
             source: "disk",
-            sourceLabel: "Сервер",
             textPreview: "",
             voiceLabel: "",
             durationMs: null,
+            status: "ready",
             playUrl: url,
             downloadUrl: url,
         });
@@ -181,8 +190,11 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
         const storageName = file.file_name || file.filename || "audio";
         const displayName = file.display_name || storageName;
         const fileUrl = file.file_url || `/audio/${encodeURIComponent(storageName)}`;
+        const status = normalizeHistoryStatus(file.status);
         const sizeRaw = file.file_size ?? file.size;
-        if (Number.isFinite(Number(sizeRaw)) && Number(sizeRaw) <= 0) continue;
+        if (status === "ready" && Number.isFinite(Number(sizeRaw)) && Number(sizeRaw) <= 0) {
+            continue;
+        }
         rows.push({
             key: (storageName || "").toLowerCase(),
             name: storageName,
@@ -191,12 +203,12 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
             displayDate: formatDate(file.created_at || file.created),
             _sortMs: parseSortDate({ created_at: file.created_at || file.created }),
             source: "session",
-            sourceLabel: "Локально",
             textPreview: (file.text_preview || file.textPreview || "").trim(),
             voiceLabel: (file.voice || "").trim(),
             durationMs: file.duration_ms ?? file.durationMs ?? null,
-            playUrl: fileUrl,
-            downloadUrl: fileUrl,
+            status,
+            playUrl: status === "ready" ? fileUrl : null,
+            downloadUrl: status === "ready" ? fileUrl : null,
         });
     }
 
@@ -236,26 +248,27 @@ export class HistoryModule {
         this.elements = options.elements;
         this.notify = options.notify;
         this.onPlayFile = options.onPlayFile;
+        this.onRetrySynthesis = options.onRetrySynthesis;
         /** @type {ReturnType<typeof buildUnifiedItems>} */
         this._items = [];
         this._pendingRemove = new Map();
-        this._wavePlayers = new Map();
-        this._activeWaveKey = null;
+        this._players = new Map();
+        this._activeKey = null;
     }
 
     bind() {
         this.elements.unifiedHistoryList?.addEventListener("click", (event) => {
-            const playBtn = event.target.closest("[data-card-play-key]");
-            if (playBtn) {
-                const key = playBtn.getAttribute("data-card-play-key");
-                if (key) this.toggleCardPlayback(key, playBtn);
-                return;
-            }
-
             const removeBtn = event.target.closest("[data-remove-key]");
             if (removeBtn) {
                 const key = removeBtn.getAttribute("data-remove-key");
                 if (key) this.removeWithUndo(key);
+                return;
+            }
+
+            const retryBtn = event.target.closest("[data-retry-key]");
+            if (retryBtn) {
+                const key = retryBtn.getAttribute("data-retry-key");
+                if (key) this.retryFromHistory(key);
             }
         });
     }
@@ -291,7 +304,7 @@ export class HistoryModule {
         const template = document.getElementById("historyCardTemplate");
 
         const list = this._items;
-        this.teardownWaves();
+        this.teardownPlayers();
 
         if (!list.length) {
             if (countEl) countEl.textContent = "0";
@@ -300,27 +313,55 @@ export class HistoryModule {
         }
         if (countEl) countEl.textContent = String(list.length);
 
-        if (!(template instanceof HTMLTemplateElement)) {
-            container.innerHTML = "";
-            return;
-        }
-
         const fragment = document.createDocumentFragment();
         for (const item of list) {
-            const node = template.content.firstElementChild?.cloneNode(true);
-            if (!(node instanceof HTMLElement)) continue;
+            const itemStatus = normalizeHistoryStatus(item.status);
+            let node = template instanceof HTMLTemplateElement
+                ? template.content.firstElementChild?.cloneNode(true)
+                : null;
+
+            if (!(node instanceof HTMLElement)) {
+                const fallback = document.createElement("article");
+                fallback.className = "history-synth-card";
+                fallback.innerHTML = `
+                    <div class="history-synth-card__player" data-card-player></div>
+                    <div class="history-synth-card__content">
+                        <p class="history-synth-card__preview" data-card-preview></p>
+                        <div class="history-synth-card__meta">
+                            <span data-card-date></span>
+                            <span data-card-voice></span>
+                            <span data-card-size></span>
+                            <span data-card-status class="history-status-pill"></span>
+                        </div>
+                    </div>
+                    <div class="history-synth-card__actions">
+                        <a class="history-card-btn" data-card-download href="#" download>Скачать</a>
+                        <button type="button" class="history-card-btn history-card-btn--retry" data-retry-key="" hidden>Повторить</button>
+                        <button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="">Удалить</button>
+                    </div>
+                `;
+                node = fallback;
+            }
 
             node.dataset.historyCardId = item.key;
+            node.dataset.id = item.key;
             if (this._pendingRemove.has(item.key)) node.classList.add("removing");
+            node.classList.remove(
+                "history-synth-card--status-ready",
+                "history-synth-card--status-missing",
+                "history-synth-card--status-corrupt",
+            );
+            node.classList.add(`history-synth-card--status-${itemStatus}`);
 
             const previewEl = node.querySelector("[data-card-preview]");
             const dateEl = node.querySelector("[data-card-date]");
             const voiceEl = node.querySelector("[data-card-voice]");
             const sizeEl = node.querySelector("[data-card-size]");
-            const playEl = node.querySelector("[data-card-play-key]");
+            const statusEl = node.querySelector("[data-card-status]");
+            const playerEl = node.querySelector("[data-card-player]");
             const downloadEl = node.querySelector("[data-card-download]");
             const removeEl = node.querySelector("[data-remove-key]");
-            const waveWrapEl = node.querySelector("[data-wave-container]");
+            const retryEl = node.querySelector("[data-retry-key]");
 
             if (previewEl) {
                 previewEl.textContent = buildPrimaryLine(item);
@@ -329,15 +370,61 @@ export class HistoryModule {
             if (dateEl) dateEl.textContent = item.displayDate || "—";
             if (voiceEl) voiceEl.textContent = item.voiceLabel || item._voiceFromStorage || "Голос: —";
             if (sizeEl) sizeEl.textContent = item.displaySize || "—";
+            if (statusEl instanceof HTMLElement) {
+                const ui = statusUi(itemStatus);
+                statusEl.textContent = `${ui.icon} ${ui.label}`;
+                statusEl.classList.remove("history-status--ready", "history-status--missing", "history-status--corrupt");
+                statusEl.classList.add("history-status-pill", ui.cls);
+            }
 
-            if (playEl) {
-                playEl.setAttribute("data-card-play-key", item.key);
-                playEl.setAttribute("aria-pressed", "false");
-                playEl.textContent = "Play";
+            if (playerEl instanceof HTMLElement) {
+                if (itemStatus === "ready" && item.playUrl) {
+                    const player = new AudioPlayer({
+                        root: playerEl,
+                        src: item.playUrl,
+                        playbackRates: [0.8, 1.0, 1.2],
+                        onPlay: () => {
+                            this.pauseAllPlayersExcept(item.key);
+                            this._activeKey = item.key;
+                            node.classList.add("history-synth-card--playing");
+                        },
+                        onPause: () => {
+                            if (this._activeKey === item.key) this._activeKey = null;
+                            node.classList.remove("history-synth-card--playing");
+                        },
+                        onEnded: () => {
+                            if (this._activeKey === item.key) this._activeKey = null;
+                            node.classList.remove("history-synth-card--playing");
+                        },
+                        onError: () => {
+                            node.classList.remove("history-synth-card--playing");
+                            this.notify?.show("Не удалось воспроизвести файл", "warning");
+                        },
+                    });
+                    const playerButton = playerEl.querySelector("[data-audio-play]");
+                    if (playerButton instanceof HTMLButtonElement) {
+                        playerButton.classList.add("history-action");
+                        playerButton.setAttribute("data-play-url", item.playUrl);
+                    }
+                    this._players.set(item.key, player);
+                } else {
+                    playerEl.innerHTML = '<div class="history-player-unavailable">Воспроизведение недоступно</div>';
+                }
             }
 
             if (downloadEl instanceof HTMLAnchorElement) {
-                downloadEl.href = item.downloadUrl;
+                downloadEl.classList.add("history-action");
+                if (item.downloadUrl) {
+                    downloadEl.href = item.downloadUrl;
+                    downloadEl.removeAttribute("aria-disabled");
+                    downloadEl.classList.remove("is-disabled");
+                    downloadEl.tabIndex = 0;
+                } else {
+                    downloadEl.href = "#";
+                    downloadEl.setAttribute("aria-disabled", "true");
+                    downloadEl.classList.add("is-disabled");
+                    downloadEl.tabIndex = -1;
+                }
                 downloadEl.download = item.displayName || item.name || "audio";
             }
 
@@ -345,8 +432,10 @@ export class HistoryModule {
                 removeEl.setAttribute("data-remove-key", item.key);
             }
 
-            if (waveWrapEl instanceof HTMLElement) {
-                waveWrapEl.setAttribute("data-wave-key", item.key);
+            if (retryEl instanceof HTMLButtonElement) {
+                retryEl.setAttribute("data-retry-key", item.key);
+                retryEl.hidden = itemStatus === "ready";
+                retryEl.disabled = itemStatus === "ready";
             }
 
             fragment.appendChild(node);
@@ -364,105 +453,29 @@ export class HistoryModule {
         return this.elements.unifiedHistoryList?.querySelector(`[data-history-card-id="${cssAttrValue(key)}"]`) || null;
     }
 
-    getWaveContainerByKey(key) {
-        return this.elements.unifiedHistoryList?.querySelector(`[data-wave-key="${cssAttrValue(key)}"]`) || null;
-    }
-
-    pauseActiveWave(exceptKey = null) {
-        for (const [key, wave] of this._wavePlayers.entries()) {
+    pauseAllPlayersExcept(exceptKey = null) {
+        for (const [key, player] of this._players.entries()) {
             if (exceptKey && key === exceptKey) continue;
-            if (wave?.isPlaying?.()) wave.pause();
-            this.updateCardPlayState(key, false);
-        }
-        if (!exceptKey) this._activeWaveKey = null;
-    }
-
-    updateCardPlayState(key, isPlaying) {
-        const card = this.getCardNodeByKey(key);
-        const btn = card?.querySelector("[data-card-play-key]");
-        if (!(btn instanceof HTMLButtonElement)) return;
-        btn.textContent = isPlaying ? "Pause" : "Play";
-        btn.setAttribute("aria-pressed", isPlaying ? "true" : "false");
-        card?.classList.toggle("history-synth-card--playing", Boolean(isPlaying));
-    }
-
-    async createWavePlayer(key, item) {
-        const container = this.getWaveContainerByKey(key);
-        if (!(container instanceof HTMLElement)) return null;
-        if (!window.WaveSurfer || typeof window.WaveSurfer.create !== "function") return null;
-
-        const wave = window.WaveSurfer.create({
-            container,
-            waveColor: "rgba(148, 163, 184, 0.48)",
-            progressColor: "rgba(226, 232, 240, 0.95)",
-            cursorColor: "rgba(248, 250, 252, 0.85)",
-            barWidth: 2,
-            barRadius: 2,
-            barGap: 2,
-            height: 34,
-            normalize: true,
-            responsive: true,
-        });
-
-        wave.on("play", () => {
-            this.pauseActiveWave(key);
-            this._activeWaveKey = key;
-            this.updateCardPlayState(key, true);
-        });
-        wave.on("pause", () => {
-            this.updateCardPlayState(key, false);
-            if (this._activeWaveKey === key) this._activeWaveKey = null;
-        });
-        wave.on("finish", () => {
-            this.updateCardPlayState(key, false);
-            if (this._activeWaveKey === key) this._activeWaveKey = null;
-        });
-        wave.on("error", () => {
-            this.updateCardPlayState(key, false);
-            this.onPlayFile?.(item.playUrl, item.displayName || item.name || "audio");
-        });
-
-        wave.load(item.playUrl);
-        this._wavePlayers.set(key, wave);
-        return wave;
-    }
-
-    async toggleCardPlayback(key) {
-        const item = this.getItemByKey(key);
-        if (!item) return;
-
-        let wave = this._wavePlayers.get(key);
-        if (!wave) {
-            wave = await this.createWavePlayer(key, item);
-            if (!wave) {
-                this.onPlayFile?.(item.playUrl, item.displayName || item.name || "audio");
-                return;
-            }
-        }
-
-        if (wave.isPlaying()) {
-            wave.pause();
-            return;
-        }
-
-        this.pauseActiveWave(key);
-        try {
-            await wave.play();
-        } catch {
-            this.onPlayFile?.(item.playUrl, item.displayName || item.name || "audio");
-        }
-    }
-
-    teardownWaves() {
-        for (const wave of this._wavePlayers.values()) {
             try {
-                wave.destroy();
+                player.pause();
+            } catch {
+                /* ignore */
+            }
+            this.getCardNodeByKey(key)?.classList.remove("history-synth-card--playing");
+        }
+        if (!exceptKey) this._activeKey = null;
+    }
+
+    teardownPlayers() {
+        for (const player of this._players.values()) {
+            try {
+                player.destroy();
             } catch {
                 /* ignore destroy errors */
             }
         }
-        this._wavePlayers.clear();
-        this._activeWaveKey = null;
+        this._players.clear();
+        this._activeKey = null;
     }
 
     /**
@@ -503,14 +516,14 @@ export class HistoryModule {
     _finalizeRemove(key) {
         const saved = this._pendingRemove.get(key);
         if (!saved) return;
-        const wave = this._wavePlayers.get(key);
-        if (wave) {
+        const player = this._players.get(key);
+        if (player) {
             try {
-                wave.destroy();
+                player.destroy();
             } catch {
                 /* ignore */
             }
-            this._wavePlayers.delete(key);
+            this._players.delete(key);
         }
         this._pendingRemove.delete(key);
         const idx = this._items.findIndex((i) => i.key === key);
@@ -519,6 +532,7 @@ export class HistoryModule {
         this.renderUnifiedList();
         try {
             this.api?.delete?.(removed.name);
+            this.api?.del?.(`/files/${encodeURIComponent(removed.name)}`);
         } catch {
             /* ignore */
         }
@@ -563,6 +577,21 @@ export class HistoryModule {
         } catch (error) {
             this.elements.userStats.innerHTML = '<div class="empty-state">Не удалось загрузить статистику</div>';
             this.notify?.show(`Ошибка статистики: ${error.message}`, "warning");
+        }
+    }
+
+    async retryFromHistory(key) {
+        const item = this.getItemByKey(key);
+        if (!item) return;
+        if (typeof this.onRetrySynthesis !== "function") {
+            this.notify?.show("Повтор синтеза недоступен в текущем режиме", "warning");
+            return;
+        }
+        try {
+            await this.onRetrySynthesis(item);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "Повтор синтеза завершился ошибкой";
+            this.notify?.show(message, "error");
         }
     }
 

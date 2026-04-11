@@ -1,3 +1,5 @@
+import AudioPlayer from "./audioPlayer.js";
+
 export function getResultCardLanguageLabel(state) {
     if (state.mixedLanguagePayload) return "Mixed (RU+EN)";
     return state.currentLanguage === "en-US" ? "English" : "Русский";
@@ -63,6 +65,15 @@ export function updateResultCard(elements, state, { status = "idle", message = "
  * @returns {Object} Result card API
  */
 export function createResultCardManager(app, api, openConfirmModal) {
+    let resultPlayer = null;
+
+    const destroyResultPlayer = () => {
+        if (resultPlayer) {
+            resultPlayer.destroy();
+            resultPlayer = null;
+        }
+    };
+
     const updateRealtimeProgressCard = ({
         progress = 0,
         secondsElapsed = 0,
@@ -72,7 +83,7 @@ export function createResultCardManager(app, api, openConfirmModal) {
     } = {}) => {
         const safeProgress = Math.max(0, Math.min(100, Number(progress) || 0));
         const fragments = totalChunks > 0 ? `${chunkDone}/${totalChunks}` : "0/1";
-        const message = `Синтез... ${Math.round(safeProgress)}% • ${secondsElapsed} сек • ~${estimatedRemaining} сек осталось • ${fragments} фрагмент`;
+        const message = `Синтез... ${Math.round(safeProgress)}% • прошло ${secondsElapsed} сек • ~${estimatedRemaining} сек осталось • ${fragments} фрагмент`;
         updateResultCard(app.elements, app.state, {
             status: safeProgress >= 100 ? "success" : "processing",
             message,
@@ -119,7 +130,7 @@ export function createResultCardManager(app, api, openConfirmModal) {
 
     const playAudio = (url, filename = "audio_file", fileSize = null) => {
         document.getElementById("audioWaitingBlock")?.classList.add("hidden");
-        if (app.elements.audioPlayer) app.elements.audioPlayer.classList.remove("hidden");
+        if (app.elements.audioPlayer) app.elements.audioPlayer.classList.add("hidden");
         app.elements.audioSection?.classList.remove("audio-section--waiting");
         app.elements.resultWaveform?.classList.remove("result-waveform--waiting");
         if (!app.elements.audioPlayer || !app.elements.audioSection) return;
@@ -132,8 +143,6 @@ export function createResultCardManager(app, api, openConfirmModal) {
             URL.revokeObjectURL(app.resources.currentAudioUrl);
         }
 
-        app.elements.audioPlayer.src = url;
-        app.elements.audioPlayer.load();
         app.elements.audioFileName &&
             (app.elements.audioFileName.textContent = filename);
         app.elements.audioDownloadBtn &&
@@ -154,8 +163,19 @@ export function createResultCardManager(app, api, openConfirmModal) {
         }
         app.resources.currentAudioUrl = url;
 
-        // Delegate waveform creation to manager
-        app.waveform?.createWaveform(url);
+        destroyResultPlayer();
+        if (app.elements.resultWaveform instanceof HTMLElement) {
+            resultPlayer = new AudioPlayer({
+                root: app.elements.resultWaveform,
+                audio: app.elements.audioPlayer,
+                src: url,
+                autoplay: true,
+                playbackRates: [0.8, 1.0, 1.2],
+                onError: () => {
+                    app.notify?.show("Ошибка воспроизведения. Повторная попытка...", "warning");
+                },
+            });
+        }
 
         const meta = app.state.lastSynthesisMeta || { ssmlEnabled: false, ssmlAuto: false };
         const ssmlHint = meta.ssmlAuto
@@ -167,7 +187,6 @@ export function createResultCardManager(app, api, openConfirmModal) {
             status: "success",
             message: `Файл готов: ${filename}${ssmlHint}`,
         });
-        app.elements.audioPlayer.play().catch(() => null);
     };
 
     const deleteCurrentAudio = async () => {
@@ -198,9 +217,8 @@ export function createResultCardManager(app, api, openConfirmModal) {
         app.resources.currentAudioUrl = null;
         app.resources.lastAudioBlob = null;
         app.resources.lastAudioFilename = null;
-        
-        // Delegate waveform destruction to manager
-        app.waveform?.destroy();
+
+        destroyResultPlayer();
 
         if (app.elements.audioPlayer) {
             app.elements.audioPlayer.pause();
