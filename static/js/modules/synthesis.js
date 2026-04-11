@@ -41,7 +41,143 @@ export class SynthesisModule {
         this.onSynthesisErrorRecovery = options.onSynthesisErrorRecovery;
         /** Sprint S3 — частичный синтез (бейдж в UI), в т.ч. режим чтения */
         this.onPartialSynthesisUi = options.onPartialSynthesisUi;
+        this.onSynthesisRealtimeProgress = options.onSynthesisRealtimeProgress;
+        this.progressEventSource = null;
+        this.activeRequestId = null;
         // Загрузка файла: см. PremiumApp.setupUploadHandlers() в app.js (единая точка)
+    }
+
+    buildRequestId() {
+        if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+            return crypto.randomUUID();
+        }
+        return `req-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    }
+
+    closeProgressStream(resetRequestId = true) {
+        if (this.progressEventSource) {
+            this.progressEventSource.close();
+            this.progressEventSource = null;
+        }
+        if (resetRequestId) {
+            this.activeRequestId = null;
+        }
+    }
+
+    _formatEta(sec) {
+        if (sec <= 0) return "≈ 0 сек";
+        if (sec < 60) return `≈ ${sec} сек`;
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return `≈ ${m}м ${s}с`;
+    }
+
+    applyRealtimeProgress(data = {}) {
+        const percent = Math.max(0, Math.min(100, Number(data.progress) || 0));
+        const elapsedSec = Math.max(0, Number(data.seconds_elapsed) || 0);
+        const remainingSec = Math.max(0, Number(data.estimated_remaining) || 0);
+
+        const fillEl = document.getElementById("progressFill");
+        const textEl = document.getElementById("progressText");
+        const etaEl = document.getElementById("estimatedTime");
+        const chunkEl = this.elements.currentChunk;
+        const totalEl = this.elements.totalChunks;
+
+        if (fillEl) {
+            fillEl.style.width = `${percent}%`;
+            if (percent < 100) fillEl.classList.remove("progress-fill--error");
+        }
+        this.elements.progressPercent && (this.elements.progressPercent.textContent = `${Math.round(percent)}%`);
+
+        const totalChunks = Number(data.total_chunks) || Number(totalEl?.textContent) || 1;
+        const doneChunks = Math.min(totalChunks, Math.max(0, Number(data.chunk_done) || 0));
+        if (chunkEl) chunkEl.textContent = String(doneChunks);
+        if (totalEl) totalEl.textContent = String(totalChunks);
+
+        if (textEl) {
+            const label = `Синтез... ${Math.round(percent)}% • ${elapsedSec} сек • ~${remainingSec} сек осталось • ${doneChunks}/${totalChunks} фрагмент`;
+            textEl.textContent = label;
+        }
+
+        if (etaEl) {
+            etaEl.classList.remove("estimated-time--hidden");
+            etaEl.textContent = `${this._formatEta(remainingSec)} · прошло ${elapsedSec} сек`;
+        }
+
+        this.onSynthesisRealtimeProgress?.({
+            progress: percent,
+            secondsElapsed: elapsedSec,
+            estimatedRemaining: remainingSec,
+            chunkDone: doneChunks,
+            totalChunks,
+        });
+    }
+
+    startProgressStream(requestId, totalChunks, retryAttempt = 0) {
+        this.closeProgressStream();
+        this.activeRequestId = requestId;
+        const totalEl = this.elements.totalChunks;
+        if (totalEl && totalChunks > 0) totalEl.textContent = String(totalChunks);
+
+        if (typeof EventSource === "undefined") return;
+
+        const src = new EventSource(`/synthesize_progress/${encodeURIComponent(requestId)}`);
+        this.progressEventSource = src;
+
+        const parsePayload = (event) => {
+            try {
+                return JSON.parse(event.data || "{}");
+            } catch {
+                return {};
+            }
+        };
+
+        src.addEventListener("progress", (event) => {
+            if (requestId !== this.activeRequestId) return;
+            this.applyRealtimeProgress(parsePayload(event));
+        });
+
+        src.addEventListener("chunk_done", (event) => {
+            if (requestId !== this.activeRequestId) return;
+            const payload = parsePayload(event);
+            if (payload.total_chunks && payload.chunk_done) {
+                this.applyRealtimeProgress(payload);
+            }
+        });
+
+        src.addEventListener("finished", (event) => {
+            if (requestId !== this.activeRequestId) return;
+            const payload = parsePayload(event);
+            this.applyRealtimeProgress({ ...payload, progress: 100, estimated_remaining: 0 });
+            this.closeProgressStream();
+        });
+
+        src.addEventListener("failed", (event) => {
+            if (requestId !== this.activeRequestId) return;
+            const payload = parsePayload(event);
+            this.applyRealtimeProgress({ ...payload, progress: payload.progress || 100 });
+            this.closeProgressStream();
+        });
+
+        src.onerror = () => {
+            if (requestId !== this.activeRequestId) {
+                this.closeProgressStream();
+                return;
+            }
+            src.close();
+            this.progressEventSource = null;
+
+            if (retryAttempt >= 4) {
+                this.closeProgressStream();
+                return;
+            }
+
+            const retryDelayMs = 120 + retryAttempt * 120;
+            setTimeout(() => {
+                if (requestId !== this.activeRequestId) return;
+                this.startProgressStream(requestId, totalChunks, retryAttempt + 1);
+            }, retryDelayMs);
+        };
     }
 
     humanReadableError(message) {
@@ -112,10 +248,13 @@ export class SynthesisModule {
         }
         const isLarge = text.length > 10000;
         const formData = this.buildFormData(text);
+        const requestId = this.buildRequestId();
+        formData.append("requestId", requestId);
 
         this.startProcessing();
         const chunkCount = Math.ceil(text.length / 4000) || 1;
         this.showProgress(chunkCount);
+        this.startProgressStream(requestId, chunkCount);
 
         /** P0.1 — optimistic: через 0.5s поднять до 10%, если ещё ждём */
         let optimisticTimer = null;
@@ -232,6 +371,7 @@ export class SynthesisModule {
                 this.notify?.show(`❌ ${this.humanReadableError(error.message)}`, "error");
             }
         } finally {
+            this.closeProgressStream();
             this.stopProcessing();
             if (autoHideProgress) {
                 setTimeout(() => this.hideProgress(), progressHideDelay);
@@ -319,6 +459,7 @@ export class SynthesisModule {
         if (fillEl) {
             fillEl.classList.remove("progress-fill--error");
         }
+        this.elements.progressSection.classList.remove("progress-section--fadeout");
         this.elements.progressSection.classList.remove("hidden");
         this.elements.totalChunks && (this.elements.totalChunks.textContent = String(totalChunks));
         this.elements.currentChunk && (this.elements.currentChunk.textContent = "0");
@@ -381,7 +522,13 @@ export class SynthesisModule {
     }
 
     hideProgress() {
-        this.elements.progressSection?.classList.add("hidden");
+        const section = this.elements.progressSection;
+        if (!section || section.classList.contains("hidden")) return;
+        section.classList.add("progress-section--fadeout");
+        setTimeout(() => {
+            section.classList.add("hidden");
+            section.classList.remove("progress-section--fadeout");
+        }, 260);
     }
 }
 

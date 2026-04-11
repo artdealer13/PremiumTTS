@@ -1,95 +1,57 @@
-"""Tests for file logging functionality"""
-import unittest
-import sys
-import os
-import tempfile
+"""Tests for project logging configuration (loguru + frontend_events logger)."""
+
 import logging
-from pathlib import Path
+import time
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from loguru import logger
 
-class TestLogging(unittest.TestCase):
-    """Test logging configuration"""
-    
-    def setUp(self):
-        """Setup test environment"""
-        self.temp_dir = Path(tempfile.mkdtemp())
-        self.log_file = self.temp_dir / "test.log"
-    
-    def tearDown(self):
-        """Cleanup"""
-        import shutil
-        # Remove all log files (including rotated ones)
-        for log_file in self.temp_dir.glob("*.log*"):
-            if log_file.exists():
-                log_file.unlink()
-        # Remove directory
-        if os.path.exists(self.temp_dir):
-            shutil.rmtree(self.temp_dir)
-    
-    def test_file_logging_setup(self):
-        """Test that file logging can be configured"""
-        # Create file handler
-        file_handler = logging.FileHandler(str(self.log_file))
-        file_handler.setLevel(logging.ERROR)
-        file_handler.setFormatter(
-            logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-        )
-        
-        # Create logger
-        logger = logging.getLogger('test_logger')
-        logger.setLevel(logging.ERROR)
-        logger.addHandler(file_handler)
-        
-        # Log error
-        logger.error("Test error message")
-        
-        # Check that log file was created
-        self.assertTrue(self.log_file.exists())
-        
-        # Check that message was written
-        with open(self.log_file, 'r') as f:
-            content = f.read()
-            self.assertIn("Test error message", content)
-    
-    def test_logging_format(self):
-        """Test that logging format includes necessary information"""
-        file_handler = logging.FileHandler(str(self.log_file))
-        file_handler.setFormatter(
-            logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-        )
-        
-        logger = logging.getLogger('test')
-        logger.addHandler(file_handler)
-        logger.error("Error with details")
-        
-        with open(self.log_file, 'r') as f:
-            content = f.read()
-            # Should contain timestamp, logger name, level, and message
-            self.assertIn("test", content)
-            self.assertIn("ERROR", content)
-            self.assertIn("Error with details", content)
-    
-    def test_log_rotation(self):
-        """Test that log rotation can be configured"""
-        from logging.handlers import RotatingFileHandler
-        
-        # Create rotating file handler
-        handler = RotatingFileHandler(
-            str(self.log_file),
-            maxBytes=1024,  # 1KB max
-            backupCount=3
-        )
-        
-        logger = logging.getLogger('rotating_test')
-        logger.addHandler(handler)
-        
-        # Write enough to trigger rotation
-        for i in range(100):
-            logger.error(f"Test message {i}")
-        
-        # Check that log file exists
-        self.assertTrue(self.log_file.exists())
+from app.config import Config
 
-if __name__ == '__main__':
-    unittest.main()
+
+def _wait_for_file(path, timeout_s=1.5):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_setup_loguru_writes_expected_log_files(tmp_path):
+    cfg = Config.__new__(Config)
+    cfg.logs_dir = tmp_path / "logs"
+
+    cfg._setup_loguru()
+
+    logger.info("smoke-info")
+    logger.warning("smoke-warning")
+    logger.debug("smoke-debug")
+
+    app_log = cfg.logs_dir / "app.log"
+    errors_log = cfg.logs_dir / "errors.log"
+    debug_log = cfg.logs_dir / "debug.log"
+    jsonl_log = cfg.logs_dir / "app.jsonl"
+
+    assert _wait_for_file(app_log)
+    assert _wait_for_file(errors_log)
+    assert _wait_for_file(debug_log)
+    assert _wait_for_file(jsonl_log)
+
+
+def test_frontend_events_logger_is_configured_and_not_duplicated(tmp_path):
+    cfg = Config.__new__(Config)
+    cfg.logs_dir = tmp_path / "logs"
+
+    cfg._setup_loguru()
+    cfg._setup_loguru()
+
+    frontend_logger = logging.getLogger("frontend_events")
+    assert frontend_logger.propagate is False
+    assert len(frontend_logger.handlers) == 1
+
+    frontend_logger.info('{"event":"ui-smoke"}')
+
+    frontend_log_file = cfg.logs_dir / "frontend_events.log"
+    assert frontend_log_file.exists()
+    content = frontend_log_file.read_text(encoding="utf-8")
+    assert '"event":"ui-smoke"' in content

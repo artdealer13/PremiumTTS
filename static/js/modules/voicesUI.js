@@ -19,47 +19,67 @@ export function renderVoiceSelects(elements, state, voicesByLanguage) {
     const en = elements.voiceSelectEn;
     if (!ru || !en) return;
 
+    const setSingleOption = (selectEl, text) => {
+        selectEl.innerHTML = "";
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = text;
+        selectEl.appendChild(option);
+    };
+
+    const buildOption = (voice) => {
+        const option = document.createElement("option");
+        option.value = voice.id;
+        const roleHint = Array.isArray(voice.roles) && voice.roles.length ? ` · ${voice.roles.join("/")}` : "";
+        const backupHint = voice.backup ? " (запасной)" : "";
+        option.textContent = `${voice.name}${roleHint}${backupHint}`;
+        return option;
+    };
+
     const renderOptions = (selectEl, list, selectedId) => {
         if (!selectEl) return;
         if (state.voicesLoading) {
-            selectEl.innerHTML = '<option value="">Загрузка...</option>';
+            setSingleOption(selectEl, "Загрузка...");
             selectEl.disabled = true;
             return;
         }
         if (!list?.length) {
-            selectEl.innerHTML = '<option value="">Нет голосов</option>';
+            setSingleOption(selectEl, "Нет голосов");
             selectEl.disabled = true;
             return;
         }
         selectEl.disabled = false;
-        const label = state.voicesFallbackActive
-            ? '<option value="" disabled>Голоса по умолчанию (сервер недоступен)</option>'
-            : "";
+        selectEl.innerHTML = "";
+
+        if (state.voicesFallbackActive) {
+            const fallbackLabel = document.createElement("option");
+            fallbackLabel.value = "";
+            fallbackLabel.disabled = true;
+            fallbackLabel.textContent = "Голоса по умолчанию (сервер недоступен)";
+            selectEl.appendChild(fallbackLabel);
+        }
 
         const withGroups = selectEl.id === "voiceSelectRu";
         const primary = list.filter((v) => !v.backup);
         const backup = list.filter((v) => v.backup);
 
-        const renderOption = (v) => {
-            const roleHint = Array.isArray(v.roles) && v.roles.length ? ` · ${v.roles.join("/")}` : "";
-            const backupHint = v.backup ? " (запасной)" : "";
-            return `<option value="${v.id}">${v.name}${roleHint}${backupHint}</option>`;
-        };
+        if (withGroups) {
+            if (primary.length) {
+                const primaryGroup = document.createElement("optgroup");
+                primaryGroup.label = "Лучшие голоса";
+                primary.forEach((voice) => primaryGroup.appendChild(buildOption(voice)));
+                selectEl.appendChild(primaryGroup);
+            }
+            if (backup.length) {
+                const backupGroup = document.createElement("optgroup");
+                backupGroup.label = "Запасной надёжный";
+                backup.forEach((voice) => backupGroup.appendChild(buildOption(voice)));
+                selectEl.appendChild(backupGroup);
+            }
+        } else {
+            list.forEach((voice) => selectEl.appendChild(buildOption(voice)));
+        }
 
-        const groupedHtml = withGroups
-            ? [
-                primary.length
-                    ? `<optgroup label="Лучшие голоса">${primary.map(renderOption).join("")}</optgroup>`
-                    : "",
-                backup.length
-                    ? `<optgroup label="Запасной надёжный">${backup.map(renderOption).join("")}</optgroup>`
-                    : "",
-            ].join("")
-            : list.map(renderOption).join("");
-
-        selectEl.innerHTML =
-            label +
-            groupedHtml;
         const fallbackId = list[0]?.id || "";
         selectEl.value =
             selectedId && list.some((v) => v.id === selectedId) ? selectedId : fallbackId;

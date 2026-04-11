@@ -6,6 +6,7 @@ TTS Service — тонкий HTTP-слой.
 
 from contextlib import asynccontextmanager
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -26,12 +27,11 @@ from .database import (
 )
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
-from .yandex_client import YandexClient, NoKeyYandexClient
-from .sber_client import SberClient, NoKeySberClient
 from .audio_processor import AudioProcessor
 from .synthesis import SynthesisPipeline
 from .routes_synth import register_synth_routes
 from .routes_static import register_static_routes
+from .tts_providers import TTSProvider, YandexProvider, SberSaluteProvider
 from .middleware.auth import APIKeyMiddleware
 from .middleware.rate_limit import (
     RateLimitExceeded,
@@ -46,6 +46,10 @@ class TTSService:
 
     _ALLOWED_AUDIO_SUFFIXES = {".mp3", ".ogg", ".wav"}
     _TEMP_AUDIO_PREFIX = "premiumtts_"
+    _EMOTIONAL_MARKERS = re.compile(
+        r"[!?…]|\b(?:love|amazing|awesome|wow|рад|счаст|люб|восторг|круто|супер|эмоц)\b",
+        re.IGNORECASE,
+    )
 
     @staticmethod
     def _log_startup_banner() -> None:
@@ -58,6 +62,22 @@ class TTSService:
     def _elapsed_ms(start_time: float) -> int:
         """Compute elapsed milliseconds from monotonic start timestamp."""
         return int((time.time() - start_time) * 1000)
+
+    @classmethod
+    def _has_emotional_markers(cls, text: str) -> bool:
+        source = (text or "").strip()
+        return len(source) > 800 or bool(cls._EMOTIONAL_MARKERS.search(source))
+
+    def resolve_provider_for_text(self, text: str) -> tuple[str, TTSProvider]:
+        if self.tts_provider_name == "sber":
+            return "sber", self.sber_client
+
+        if self.tts_provider_name == "hybrid" and self.hybrid_mode:
+            if self._has_emotional_markers(text):
+                return "sber", self.sber_client
+            return "yandex", self.yandex_client
+
+        return "yandex", self.yandex_client
 
     async def _log_synthesis_error(
         self,
@@ -82,22 +102,10 @@ class TTSService:
 
         self.voice_manager = VoiceManager()
 
-        api_key = settings.yandex_api_key
-        provider = settings.tts_provider
-        if provider == "sber":
-            self.yandex_client = (
-                SberClient()
-                if settings.sber_client_id and settings.sber_client_secret
-                else NoKeySberClient()
-            )
-        else:
-            self.yandex_client = (
-                YandexClient(
-                    self.config.service_account or {"folder_id": settings.yandex_folder_id}
-                )
-                if self.config.service_account or api_key
-                else NoKeyYandexClient()
-            )
+        self.yandex_client = YandexProvider(self.config.service_account)
+        self.sber_client = SberSaluteProvider()
+        self.tts_provider_name = settings.tts_provider
+        self.hybrid_mode = settings.hybrid_mode
         self.audio_processor = AudioProcessor()
         self.language_detector = LanguageDetector()
         self.pipeline = SynthesisPipeline(
@@ -111,16 +119,27 @@ class TTSService:
         )
 
         yandex_client = self.yandex_client
+        sber_client = self.sber_client
 
         @asynccontextmanager
         async def lifespan(app):
-            if provider == "sber":
-                auth_mode = "SBER_OAUTH"
-            else:
-                auth_mode = "YANDEX_API_KEY" if api_key else "IAM (service_account_key.json)"
-            logger.info(f"TTS provider: {provider} | Auth mode: {auth_mode}")
+            auth_modes = [
+                "YANDEX_API_KEY"
+                if settings.yandex_api_key
+                else "YANDEX_IAM (service_account_key.json)",
+                "SBER_OAUTH"
+                if settings.sber_client_id and settings.sber_client_secret
+                else "SBER_MISSING_KEYS",
+            ]
+            logger.info(
+                "TTS provider config: provider={} | hybrid_mode={} | auth_modes={}",
+                self.tts_provider_name,
+                self.hybrid_mode,
+                ", ".join(auth_modes),
+            )
             yield
             await yandex_client.close()
+            await sber_client.close()
 
         self.app = FastAPI(
             title="MAgNOlia TTS",

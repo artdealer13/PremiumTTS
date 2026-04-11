@@ -15,45 +15,54 @@ import {
  * @returns {Object} Voice selection API
  */
 export function createVoiceSelectionManager(app, voicesByLanguage) {
-    const selectVoice = (id) => {
+    const selectVoice = (id, options = {}) => {
+        const { log = true, render = true } = options;
         const previousVoice = app.state.selectedVoice;
         app.state.selectedVoice = id;
-        app.log("voice_selected", {
-            voice_id: id,
-            lang: app.state.currentLanguage,
-            mode: app.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: app.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        renderVoices();
+        if (log && id !== previousVoice) {
+            app.log("voice_selected", {
+                voice_id: id,
+                lang: app.state.currentLanguage,
+                mode: app.state.mixedLanguagePayload ? "mixed" : "single",
+                ui_mixed: app.state.mixedLanguageUI,
+                previous_voice: previousVoice,
+            });
+        }
+        if (render) renderVoices();
     };
 
-    const selectVoiceRu = (id) => {
+    const selectVoiceRu = (id, options = {}) => {
+        const { log = true, render = true } = options;
         const previousVoice = app.state.selectedVoiceRu;
         app.state.selectedVoiceRu = id;
-        app.log("voice_selected", {
-            voice_id: id,
-            lang: "ru-RU",
-            mode: app.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: app.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
+        if (log && id !== previousVoice) {
+            app.log("voice_selected", {
+                voice_id: id,
+                lang: "ru-RU",
+                mode: app.state.mixedLanguagePayload ? "mixed" : "single",
+                ui_mixed: app.state.mixedLanguageUI,
+                previous_voice: previousVoice,
+            });
+        }
         localStorage.setItem("pref_voice_ru", id);
-        renderVoices();
+        if (render) renderVoices();
     };
 
-    const selectVoiceEn = (id) => {
+    const selectVoiceEn = (id, options = {}) => {
+        const { log = true, render = true } = options;
         const previousVoice = app.state.selectedVoiceEn;
         app.state.selectedVoiceEn = id;
-        app.log("voice_selected", {
-            voice_id: id,
-            lang: "en-US",
-            mode: app.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: app.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
+        if (log && id !== previousVoice) {
+            app.log("voice_selected", {
+                voice_id: id,
+                lang: "en-US",
+                mode: app.state.mixedLanguagePayload ? "mixed" : "single",
+                ui_mixed: app.state.mixedLanguageUI,
+                previous_voice: previousVoice,
+            });
+        }
         localStorage.setItem("pref_voice_en", id);
-        renderVoices();
+        if (render) renderVoices();
     };
 
     const ensureValidVoiceSelection = () => {

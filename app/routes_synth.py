@@ -1,12 +1,16 @@
+import asyncio
+import json
 import time
 import re
+import uuid
 from typing import Any, Optional, Tuple
+from collections import deque
 from urllib.parse import quote
 from datetime import datetime
 
 import httpx
 from fastapi import BackgroundTasks, Form, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from loguru import logger
 
 from .database import async_log_synthesis, async_save_audio_file
@@ -14,6 +18,7 @@ from .exceptions import TTSAppError, ValidationError
 from .http_presenters import build_error_detail, build_synthesize_v2_response
 from .http_session import prepare_synthesis_request_context, set_session_cookie
 from .http_validation import ensure_preview_language
+from .settings import settings
 from .voice_roles import get_supported_roles
 from .middleware.rate_limit import limiter
 from .services.synthesis_engine import build_partial_synthesis_status
@@ -23,6 +28,85 @@ AUTO_SSML_CHARS_THRESHOLD = 300
 
 
 def register_synth_routes(app, service: Any) -> None:
+    progress_states: dict[str, dict[str, Any]] = {}
+    known_request_ids: set[str] = set()
+    progress_ready_events: dict[str, asyncio.Event] = {}
+
+    def _mark_request_known(request_id: str) -> None:
+        if not request_id:
+            return
+        known_request_ids.add(request_id)
+        progress_ready_events.setdefault(request_id, asyncio.Event())
+
+    def _upsert_progress_state(request_id: str, event: dict[str, Any]) -> None:
+        if not request_id:
+            return
+        _mark_request_known(request_id)
+        existing = progress_states.get(request_id)
+        payload = {
+            **(existing or {}),
+            **event,
+            "request_id": request_id,
+            "updated_at": time.monotonic(),
+        }
+        history = deque(payload.get("history", []), maxlen=20)
+        history.append({k: v for k, v in event.items() if k != "history"})
+        payload["history"] = list(history)
+        progress_states[request_id] = payload
+        progress_ready_events[request_id].set()
+
+    @app.get("/synthesize_progress/{request_id}")
+    async def synthesize_progress_stream(request_id: str):
+        if request_id not in known_request_ids:
+            raise HTTPException(status_code=404, detail="Unknown request_id")
+
+        ready_event = progress_ready_events.setdefault(request_id, asyncio.Event())
+        if request_id not in progress_states:
+            try:
+                await asyncio.wait_for(ready_event.wait(), timeout=0.3)
+            except asyncio.TimeoutError:
+                pass
+
+        async def event_stream():
+            last_updated = None
+            idle_ticks = 0
+            while True:
+                state = progress_states.get(request_id)
+                if state is None:
+                    idle_ticks += 1
+                    if idle_ticks % 20 == 0:
+                        yield ": keepalive\n\n"
+                    await asyncio.sleep(0.25)
+                    continue
+
+                updated_at = state.get("updated_at")
+                if updated_at != last_updated:
+                    event_name = state.get("event", "progress")
+                    payload = {
+                        "request_id": request_id,
+                        "progress": state.get("progress", 0),
+                        "seconds_elapsed": state.get("seconds_elapsed", 0),
+                        "estimated_remaining": state.get("estimated_remaining", 0),
+                        "chunk_done": state.get("chunk_done", 0),
+                        "total_chunks": state.get("total_chunks", 0),
+                        "success": state.get("success", True),
+                        "error": state.get("error", ""),
+                    }
+                    yield f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    last_updated = updated_at
+                    idle_ticks = 0
+
+                    if event_name in {"finished", "failed"}:
+                        break
+                else:
+                    idle_ticks += 1
+                    if idle_ticks % 20 == 0:
+                        yield ": keepalive\n\n"
+
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(event_stream(), media_type="text/event-stream")
+
     def _slug(value: str, fallback: str = "tts", max_len: int = 24) -> str:
         raw = re.sub(r"[^0-9a-zA-Zа-яА-Я]+", "_", (value or "").strip())
         raw = raw.strip("_").lower()
@@ -93,6 +177,10 @@ def register_synth_routes(app, service: Any) -> None:
         pitch_shift: int,
         voice_ru: str,
         voice_en: str,
+        tts_client: Any,
+        request_id: str,
+        session_id: str,
+        allow_quality_degradation: bool,
     ):
         return await service.pipeline.run(
             text=text,
@@ -107,6 +195,11 @@ def register_synth_routes(app, service: Any) -> None:
             style=style,
             use_ssml=use_ssml,
             pitch_shift=pitch_shift,
+            tts_client=tts_client,
+            request_id=request_id,
+            session_id=session_id,
+            allow_quality_degradation=allow_quality_degradation,
+            progress_callback=lambda event: _upsert_progress_state(request_id, event),
         )
 
     def _schedule_success_tasks(
@@ -167,6 +260,7 @@ def register_synth_routes(app, service: Any) -> None:
         style: str = Form("default"),
         useSsml: bool = Form(False),
         pitchShift: int = Form(0),
+        requestId: Optional[str] = Form(None),
     ):
         request_ctx = await prepare_synthesis_request_context(
             request=request,
@@ -183,9 +277,23 @@ def register_synth_routes(app, service: Any) -> None:
         voice_ru = request_ctx["voice_ru"]
         voice_en = request_ctx["voice_en"]
         output_type = request_ctx["output_type"]
+        request_id = (requestId or uuid.uuid4().hex[:12]).strip()
+        _mark_request_known(request_id)
+        _upsert_progress_state(
+            request_id,
+            {
+                "event": "progress",
+                "progress": 0,
+                "seconds_elapsed": 0,
+                "estimated_remaining": 0,
+                "chunk_done": 0,
+                "total_chunks": 0,
+            },
+        )
         effective_use_ssml, ssml_auto_enabled = _resolve_effective_ssml(text, useSsml)
+        provider_used, tts_client = service.resolve_provider_for_text(text)
         logger.info(
-            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={effective_use_ssml}, ssml_auto={ssml_auto_enabled}, pitch_shift={pitchShift}, output_type={output_type}"
+            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={effective_use_ssml}, ssml_auto={ssml_auto_enabled}, pitch_shift={pitchShift}, output_type={output_type}, provider_used={provider_used}"
         )
 
         try:
@@ -202,7 +310,13 @@ def register_synth_routes(app, service: Any) -> None:
                 pitch_shift=pitchShift,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
+                tts_client=tts_client,
+                request_id=request_id,
+                session_id=session_id,
+                allow_quality_degradation=settings.allow_quality_degradation,
             )
+            degradation_reasons = tts_client.pop_degradation_reasons(request_id)
+            degradation_reason = ",".join(degradation_reasons)
             prepared_segments = service.pipeline._prepare_segments(
                 text, language, voice_ru, voice_en
             )
@@ -213,6 +327,21 @@ def register_synth_routes(app, service: Any) -> None:
 
             processing_time_ms = service._elapsed_ms(start_time)
             file_size = output_path.stat().st_size
+            logger.info(
+                f"Synthesis done: {processing_time_ms}ms | {file_size} bytes | segments={len(timed_segments)} | lang={language} | voice={voice}"
+            )
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "finished",
+                    "progress": 100,
+                    "seconds_elapsed": max(0, int(processing_time_ms / 1000)),
+                    "estimated_remaining": 0,
+                    "chunk_done": len(timed_segments),
+                    "total_chunks": len(prepared_segments),
+                    "success": True,
+                },
+            )
 
             _schedule_success_tasks(
                 background_tasks=background_tasks,
@@ -247,10 +376,18 @@ def register_synth_routes(app, service: Any) -> None:
             resp.headers["x-partial-message"] = quote(partial_status["partial_message"], safe="")
             resp.headers["x-ssml-enabled"] = "true" if effective_use_ssml else "false"
             resp.headers["x-ssml-auto"] = "true" if ssml_auto_enabled else "false"
+            resp.headers["x-ultra-intensity"] = settings.ultra_intensity
+            resp.headers["x-request-id"] = request_id
+            resp.headers["x-degradation-reason"] = quote(degradation_reason, safe="")
+            resp.headers["x-provider-used"] = provider_used
             set_session_cookie(resp, session_id)
             return resp
 
         except ValidationError as e:
+            _upsert_progress_state(
+                request_id,
+                {"event": "failed", "progress": 100, "error": e.user_message, "success": False},
+            )
             raise HTTPException(status_code=400, detail=build_error_detail(400, e.user_message))
 
         except TTSAppError as e:
@@ -261,6 +398,15 @@ def register_synth_routes(app, service: Any) -> None:
                 text=text,
                 start_time=start_time,
                 error_message=user_error_message,
+            )
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "failed",
+                    "progress": 100,
+                    "error": user_error_message,
+                    "success": False,
+                },
             )
             raise HTTPException(
                 status_code=e.http_status,
@@ -273,6 +419,15 @@ def register_synth_routes(app, service: Any) -> None:
                 text=text,
                 start_time=start_time,
                 error_message="timeout",
+            )
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "failed",
+                    "progress": 100,
+                    "error": "timeout",
+                    "success": False,
+                },
             )
             raise HTTPException(
                 status_code=504,
@@ -291,6 +446,15 @@ def register_synth_routes(app, service: Any) -> None:
                 start_time=start_time,
                 error_message="filesystem",
             )
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "failed",
+                    "progress": 100,
+                    "error": "filesystem",
+                    "success": False,
+                },
+            )
             raise HTTPException(
                 status_code=500,
                 detail=build_error_detail(
@@ -307,6 +471,15 @@ def register_synth_routes(app, service: Any) -> None:
                 text=text,
                 start_time=start_time,
                 error_message=error_msg,
+            )
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "failed",
+                    "progress": 100,
+                    "error": error_msg,
+                    "success": False,
+                },
             )
             if "Нет ключа" in error_msg or "service_account_key" in error_msg:
                 raise HTTPException(
@@ -353,6 +526,7 @@ def register_synth_routes(app, service: Any) -> None:
         style: str = Form("default"),
         useSsml: bool = Form(False),
         pitchShift: int = Form(0),
+        requestId: Optional[str] = Form(None),
     ):
         request_ctx = await prepare_synthesis_request_context(
             request=request,
@@ -369,7 +543,21 @@ def register_synth_routes(app, service: Any) -> None:
         voice_ru = request_ctx["voice_ru"]
         voice_en = request_ctx["voice_en"]
         output_type = request_ctx["output_type"]
+        request_id = (requestId or uuid.uuid4().hex[:12]).strip()
+        _mark_request_known(request_id)
+        _upsert_progress_state(
+            request_id,
+            {
+                "event": "progress",
+                "progress": 0,
+                "seconds_elapsed": 0,
+                "estimated_remaining": 0,
+                "chunk_done": 0,
+                "total_chunks": 0,
+            },
+        )
         effective_use_ssml, ssml_auto_enabled = _resolve_effective_ssml(text, useSsml)
+        provider_used, tts_client = service.resolve_provider_for_text(text)
 
         try:
             output_path, filename, timed_segments, errors = await _run_pipeline(
@@ -385,7 +573,13 @@ def register_synth_routes(app, service: Any) -> None:
                 pitch_shift=pitchShift,
                 voice_ru=voice_ru,
                 voice_en=voice_en,
+                tts_client=tts_client,
+                request_id=request_id,
+                session_id=session_id,
+                allow_quality_degradation=True,
             )
+            degradation_reasons = tts_client.pop_degradation_reasons(request_id)
+            degradation_reason = ",".join(degradation_reasons)
             prepared_segments = service.pipeline._prepare_segments(
                 text, language, voice_ru, voice_en
             )
@@ -396,6 +590,18 @@ def register_synth_routes(app, service: Any) -> None:
 
             processing_time_ms = service._elapsed_ms(start_time)
             file_size = output_path.stat().st_size
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "finished",
+                    "progress": 100,
+                    "seconds_elapsed": max(0, int(processing_time_ms / 1000)),
+                    "estimated_remaining": 0,
+                    "chunk_done": len(timed_segments),
+                    "total_chunks": len(prepared_segments),
+                    "success": True,
+                },
+            )
 
             _schedule_success_tasks(
                 background_tasks=background_tasks,
@@ -422,11 +628,19 @@ def register_synth_routes(app, service: Any) -> None:
             response["warnings"] = errors[:3] if errors else []
             response["ssml_enabled"] = effective_use_ssml
             response["ssml_auto"] = ssml_auto_enabled
+            response["request_id"] = request_id
+            response["provider_used"] = provider_used
+            response["degradation_reason"] = degradation_reason
             resp = JSONResponse(content=response)
+            resp.headers["x-ultra-intensity"] = settings.ultra_intensity
             set_session_cookie(resp, session_id)
             return resp
 
         except ValidationError as e:
+            _upsert_progress_state(
+                request_id,
+                {"event": "failed", "progress": 100, "error": e.user_message, "success": False},
+            )
             raise HTTPException(status_code=400, detail=build_error_detail(400, e.user_message))
 
         except TTSAppError as e:
@@ -436,6 +650,15 @@ def register_synth_routes(app, service: Any) -> None:
                 text=text,
                 start_time=start_time,
                 error_message=user_error_message,
+            )
+            _upsert_progress_state(
+                request_id,
+                {
+                    "event": "failed",
+                    "progress": 100,
+                    "error": user_error_message,
+                    "success": False,
+                },
             )
             raise HTTPException(
                 status_code=e.http_status,
@@ -449,6 +672,10 @@ def register_synth_routes(app, service: Any) -> None:
                 text=text,
                 start_time=start_time,
                 error_message=str(e),
+            )
+            _upsert_progress_state(
+                request_id,
+                {"event": "failed", "progress": 100, "error": str(e), "success": False},
             )
             raise HTTPException(
                 status_code=500,
@@ -480,6 +707,7 @@ def register_synth_routes(app, service: Any) -> None:
                 language=language,
                 speed="1.0",
                 emotion="neutral",
+                tts_client=service.resolve_provider_for_text(sample_text)[1],
             )
 
             return FileResponse(

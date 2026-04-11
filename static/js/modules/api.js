@@ -122,14 +122,16 @@ export class ApiClient {
                 credentials,
             });
         } catch (err) {
-            this.log("api_network_error", {
-                method,
-                path,
-                error_name: err?.name || "Error",
-                error_message: err?.message || "Network request failed",
-                online: typeof navigator !== "undefined" ? navigator.onLine : null,
-                ts: Date.now(),
-            });
+            if (path !== "/api/frontend/log") {
+                this.log("api_network_error", {
+                    method,
+                    path,
+                    error_name: err?.name || "Error",
+                    error_message: err?.message || "Network request failed",
+                    online: typeof navigator !== "undefined" ? navigator.onLine : null,
+                    ts: Date.now(),
+                });
+            }
             window.app?.notifyFrontendHealth?.("network", {
                 path,
                 message: err?.message || "Network request failed",

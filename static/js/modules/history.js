@@ -530,14 +530,36 @@ export class HistoryModule {
         try {
             const data = await this.api.getStats();
             const stats = data?.stats || {};
-            this.elements.userStats.innerHTML = `
-                <div class="stats-grid">
-                    <div class="stat-card"><div class="stat-value">${stats.total_syntheses || 0}</div><div class="stat-label">Синтезов</div></div>
-                    <div class="stat-card"><div class="stat-value">${stats.successful || 0}</div><div class="stat-label">Успешно</div></div>
-                    <div class="stat-card"><div class="stat-value">${stats.failed || 0}</div><div class="stat-label">Ошибок</div></div>
-                    <div class="stat-card"><div class="stat-value">${stats.avg_time_ms || "-"}</div><div class="stat-label">Ср. время (мс)</div></div>
-                </div>
-            `;
+            this.elements.userStats.innerHTML = "";
+
+            const grid = document.createElement("div");
+            grid.className = "stats-grid";
+
+            const cards = [
+                { value: stats.total_syntheses || 0, label: "Синтезов" },
+                { value: stats.successful || 0, label: "Успешно" },
+                { value: stats.failed || 0, label: "Ошибок" },
+                { value: stats.avg_time_ms || "-", label: "Ср. время (мс)" },
+            ];
+
+            cards.forEach((card) => {
+                const cardEl = document.createElement("div");
+                cardEl.className = "stat-card";
+
+                const valueEl = document.createElement("div");
+                valueEl.className = "stat-value";
+                valueEl.textContent = String(card.value);
+
+                const labelEl = document.createElement("div");
+                labelEl.className = "stat-label";
+                labelEl.textContent = card.label;
+
+                cardEl.appendChild(valueEl);
+                cardEl.appendChild(labelEl);
+                grid.appendChild(cardEl);
+            });
+
+            this.elements.userStats.appendChild(grid);
         } catch (error) {
             this.elements.userStats.innerHTML = '<div class="empty-state">Не удалось загрузить статистику</div>';
             this.notify?.show(`Ошибка статистики: ${error.message}`, "warning");

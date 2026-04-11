@@ -41,6 +41,7 @@ const fallbackVoices = {
         { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
     ],
 };
+const FRONTEND_BUILD = "20260409-voicesfix1";
 /** Sprint S1.1/S1.2 — до ответа API показываем skeleton (пустые списки) */
 let voices = { "ru-RU": [], "en-US": [] };
 const byId = (id) => document.getElementById(id);
@@ -133,6 +134,8 @@ export class PremiumApp {
         this._charLimitWarned = false;
         /** Sprint 0.4 — дебаунс toast для disabled-клика по синтезу */
         this._lastDisabledSynthToastAt = 0;
+        /** Sprint reliability — антишторм для rage_click */
+        this._lastRageClickByElement = new Map();
         this.resources = {
             readerPlayer: null,
             currentAudioUrl: null,
@@ -272,6 +275,9 @@ export class PremiumApp {
             onPartialSynthesisUi: ({ active, message }) => {
                 this.updatePartialSynthesisBadge(active, message);
             },
+            onSynthesisRealtimeProgress: (progressPayload) => {
+                this.resultCard?.updateRealtimeProgressCard?.(progressPayload);
+            },
             onAudioReady: (payload) => {
                 this.synthesisTelemetry.completed = true;
                 this.onSynthesisSuccess();
@@ -337,6 +343,8 @@ export class PremiumApp {
         }
 
         this.setupFrontendDiagnostics();
+        window.__magnoliaFrontendBuild = FRONTEND_BUILD;
+        console.info(`[Magnolia Frontend] build=${FRONTEND_BUILD}`);
         this.appShell = installAppShell(this, this.elements, this.notify);
         this.reportAbandonedSynthesisIfAny();
         this.bindEvents();
@@ -647,7 +655,8 @@ export class PremiumApp {
         this.renderVoices();
 
         if (typeof navigator !== "undefined" && !navigator.onLine) {
-            voices = { ...fallbackVoices };
+            voices["ru-RU"] = fallbackVoices["ru-RU"];
+            voices["en-US"] = fallbackVoices["en-US"];
             this.state.voicesLoading = false;
             this.state.voicesFallbackActive = true;
             this.frontendHealth.modules.voices = "offline";
@@ -664,28 +673,35 @@ export class PremiumApp {
             const payload = await api.getVoices({ signal: controller.signal });
             clearTimeout(timeoutId);
             const definitions = payload?.voices || {};
-            voices = {
-                "ru-RU": (definitions["ru-RU"]?.voices || fallbackVoices["ru-RU"])
-                    .map((voice) => ({
-                        id: voice.id,
-                        name: voice.name || voice.id,
-                        emoji: voice.gender === "male" ? "👨" : "👩",
-                        tier: voice.tier || "standard",
-                        roles: Array.isArray(voice.roles) ? voice.roles : [],
-                        backup: Boolean(voice.backup),
-                    })),
-                "en-US": (definitions["en-US"]?.voices || fallbackVoices["en-US"])
-                    .map((voice) => ({
-                        id: voice.id,
-                        name: voice.name || voice.id,
-                        emoji: voice.gender === "male" ? "👨" : "👩",
-                        tier: voice.tier || "standard",
-                        roles: Array.isArray(voice.roles) ? voice.roles : [],
-                        backup: Boolean(voice.backup),
-                    })),
-            };
+            voices["ru-RU"] = (definitions["ru-RU"]?.voices || fallbackVoices["ru-RU"])
+                .map((voice) => ({
+                    id: voice.id,
+                    name: voice.name || voice.id,
+                    emoji: voice.gender === "male" ? "👨" : "👩",
+                    tier: voice.tier || "standard",
+                    roles: Array.isArray(voice.roles) ? voice.roles : [],
+                    backup: Boolean(voice.backup),
+                }));
+            voices["en-US"] = (definitions["en-US"]?.voices || fallbackVoices["en-US"])
+                .map((voice) => ({
+                    id: voice.id,
+                    name: voice.name || voice.id,
+                    emoji: voice.gender === "male" ? "👨" : "👩",
+                    tier: voice.tier || "standard",
+                    roles: Array.isArray(voice.roles) ? voice.roles : [],
+                    backup: Boolean(voice.backup),
+                }));
             this.state.voiceLoadAttempts = 0;
             this.frontendHealth.modules.voices = "ok";
+            window.__magnoliaVoicesState = {
+                build: FRONTEND_BUILD,
+                ruCount: voices["ru-RU"]?.length || 0,
+                enCount: voices["en-US"]?.length || 0,
+                loadedAt: new Date().toISOString(),
+            };
+            console.info(
+                `[Magnolia Voices] build=${FRONTEND_BUILD} ru=${window.__magnoliaVoicesState.ruCount} en=${window.__magnoliaVoicesState.enCount}`,
+            );
             this.logFrontend("info", "voices_loaded", "Voice definitions loaded", {
                 ruCount: voices["ru-RU"]?.length || 0,
                 enCount: voices["en-US"]?.length || 0,
@@ -697,7 +713,8 @@ export class PremiumApp {
             if (this.state.voiceLoadAttempts >= 2) {
                 this.applyFallbackVoices();
             } else {
-                voices = { "ru-RU": [], "en-US": [] };
+                voices["ru-RU"] = [];
+                voices["en-US"] = [];
             }
             this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
                 reason: err?.message || String(err),
@@ -737,7 +754,8 @@ export class PremiumApp {
     }
 
     applyFallbackVoices() {
-        voices = { ...fallbackVoices };
+        voices["ru-RU"] = fallbackVoices["ru-RU"];
+        voices["en-US"] = fallbackVoices["en-US"];
         this.state.voicesFallbackActive = true;
     }
 
@@ -789,16 +807,21 @@ export class PremiumApp {
         this.elements.voiceSelectRu?.addEventListener("change", (event) => {
             const voiceId = event?.target?.value;
             if (!voiceId) return;
-            this.selectVoiceRu(voiceId);
+            this.selectVoiceRu(voiceId, { render: false });
             if (!this.state.mixedLanguagePayload) {
-                this.selectVoice(voiceId);
+                this.selectVoice(voiceId, { log: false, render: false });
             }
+            this.renderVoices();
             this.updatePreflightPanel();
         });
         this.elements.voiceSelectEn?.addEventListener("change", (event) => {
             const voiceId = event?.target?.value;
             if (!voiceId) return;
-            this.selectVoiceEn(voiceId);
+            this.selectVoiceEn(voiceId, { render: false });
+            if (!this.state.mixedLanguagePayload) {
+                this.selectVoice(voiceId, { log: false, render: false });
+            }
+            this.renderVoices();
             this.updatePreflightPanel();
         });
         document.getElementById("retryVoicesBtn")?.addEventListener("click", () => {
@@ -925,6 +948,13 @@ export class PremiumApp {
             clickLog.push({ el, ts: now });
             const recent = clickLog.filter((x) => x.el === el && now - x.ts < 1000);
             if (recent.length >= 3) {
+                const rageKey = [el.id || "", el.className || "", el.textContent?.trim().slice(0, 40) || ""].join("|");
+                const lastTs = this._lastRageClickByElement.get(rageKey) || 0;
+                if (now - lastTs < 3000) {
+                    clickLog.length = 0;
+                    return;
+                }
+                this._lastRageClickByElement.set(rageKey, now);
                 window.app?.reportFrontendEvent?.({
                     event: "rage_click",
                     source: "browser",
@@ -1331,14 +1361,14 @@ export class PremiumApp {
         renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
-    selectVoice(id) {
-        return this.voiceSelection?.selectVoice(id);
+    selectVoice(id, options) {
+        return this.voiceSelection?.selectVoice(id, options);
     }
-    selectVoiceRu(id) {
-        return this.voiceSelection?.selectVoiceRu(id);
+    selectVoiceRu(id, options) {
+        return this.voiceSelection?.selectVoiceRu(id, options);
     }
-    selectVoiceEn(id) {
-        return this.voiceSelection?.selectVoiceEn(id);
+    selectVoiceEn(id, options) {
+        return this.voiceSelection?.selectVoiceEn(id, options);
     }
 
     ensureValidVoiceSelection() {
@@ -1834,5 +1864,9 @@ export class PremiumApp {
 }
 
 if (!globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__) {
-    window.app = new PremiumApp();
+    const alreadyBooted = Boolean(window.app && window.app.__premiumAppInitialized);
+    if (!alreadyBooted) {
+        window.app = new PremiumApp();
+        window.app.__premiumAppInitialized = true;
+    }
 }

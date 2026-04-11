@@ -1,7 +1,7 @@
 export function installAppShell(app, elements = {}, notify = null) {
     let initialized = false;
     let mediaQuery = null;
-    let syncPad = null;
+    let syncPadHandler = null;
 
     const syncConnectivityState = () => {
         const offline = typeof navigator !== "undefined" && !navigator.onLine;
@@ -53,16 +53,16 @@ export function installAppShell(app, elements = {}, notify = null) {
 
     const syncBodyLayout = () => {
         mediaQuery = window.matchMedia("(max-width: 767px)");
-        syncPad = () => {
+        syncPadHandler = () => {
             document.body.classList.toggle("synthesis-sticky-pad", mediaQuery.matches);
         };
-        syncPad();
-        mediaQuery.addEventListener?.("change", syncPad);
-        return syncPad;
+        syncPadHandler();
+        mediaQuery.addEventListener?.("change", syncPadHandler);
+        return syncPadHandler;
     };
 
     syncConnectivityState();
-    const syncPad = syncBodyLayout();
+    const layoutSyncHandler = syncBodyLayout();
 
     const onOnline = () => syncConnectivityState();
     const onOffline = () => syncConnectivityState();
@@ -74,8 +74,8 @@ export function installAppShell(app, elements = {}, notify = null) {
         destroy() {
             window.removeEventListener("online", onOnline);
             window.removeEventListener("offline", onOffline);
-            if (mediaQuery && syncPad) {
-                mediaQuery.removeEventListener?.("change", syncPad);
+            if (mediaQuery && layoutSyncHandler) {
+                mediaQuery.removeEventListener?.("change", layoutSyncHandler);
             }
         },
     };

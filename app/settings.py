@@ -62,7 +62,17 @@ class AppSettings(BaseSettings):
 
     # ============ Yandex Cloud Settings ============
 
-    tts_provider: str = Field(default="yandex", description="TTS provider: yandex or sber")
+    tts_provider: str = Field(default="yandex", description="TTS provider: yandex, sber or hybrid")
+
+    hybrid_mode: bool = Field(
+        default=False,
+        description="When True and tts_provider=hybrid, select provider per request type",
+    )
+
+    ultra_intensity: str = Field(
+        default="medium",
+        description="Ultra expressiveness intensity: soft, medium, max",
+    )
 
     yandex_api_key: str = Field(
         default="", description="Yandex Cloud API key (alternative to service account)"
@@ -146,6 +156,11 @@ class AppSettings(BaseSettings):
 
     enable_mixed_language: bool = Field(default=True, description="Enable mixed language detection")
 
+    allow_quality_degradation: bool = Field(
+        default=False,
+        description="Allow quality fallback degradation (role/ssml/text) in premium synthesis mode",
+    )
+
     # ============ Mixed Detection Thresholds ============
 
     mixed_segment_limit: int = Field(
@@ -228,10 +243,20 @@ class AppSettings(BaseSettings):
     @classmethod
     def validate_tts_provider(cls, v: str) -> str:
         """Validate TTS provider value."""
-        allowed = {"yandex", "sber"}
+        allowed = {"yandex", "sber", "hybrid"}
         v_lower = v.lower()
         if v_lower not in allowed:
             raise ValueError(f"tts_provider must be one of {allowed}")
+        return v_lower
+
+    @field_validator("ultra_intensity")
+    @classmethod
+    def validate_ultra_intensity(cls, v: str) -> str:
+        """Validate ultra expressiveness intensity value."""
+        allowed = {"soft", "medium", "max"}
+        v_lower = v.lower()
+        if v_lower not in allowed:
+            raise ValueError(f"ultra_intensity must be one of {allowed}")
         return v_lower
 
     @field_validator("default_format")

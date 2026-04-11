@@ -5,7 +5,7 @@ import re
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import quote
 
 from fastapi import Body, HTTPException, Query, Request
@@ -38,7 +38,7 @@ def register_static_routes(app, service: Any) -> None:
 
     def _display_name_from_meta(
         *,
-        created_at: datetime | None,
+        created_at: Optional[datetime],
         filename: str,
         text_preview: str = "",
         voice: str = "",
@@ -360,7 +360,7 @@ def register_static_routes(app, service: Any) -> None:
     @app.get("/api/frontend/events_debug")
     async def frontend_events_debug(
         hours: int = Query(default=24, ge=1, le=168),
-        severity: str | None = Query(default=None),
+        severity: Optional[str] = Query(default=None),
     ):
         severity_rank = {
             "info": 0,

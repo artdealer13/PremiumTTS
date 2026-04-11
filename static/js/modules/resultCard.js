@@ -63,6 +63,22 @@ export function updateResultCard(elements, state, { status = "idle", message = "
  * @returns {Object} Result card API
  */
 export function createResultCardManager(app, api, openConfirmModal) {
+    const updateRealtimeProgressCard = ({
+        progress = 0,
+        secondsElapsed = 0,
+        estimatedRemaining = 0,
+        chunkDone = 0,
+        totalChunks = 0,
+    } = {}) => {
+        const safeProgress = Math.max(0, Math.min(100, Number(progress) || 0));
+        const fragments = totalChunks > 0 ? `${chunkDone}/${totalChunks}` : "0/1";
+        const message = `Синтез... ${Math.round(safeProgress)}% • ${secondsElapsed} сек • ~${estimatedRemaining} сек осталось • ${fragments} фрагмент`;
+        updateResultCard(app.elements, app.state, {
+            status: safeProgress >= 100 ? "success" : "processing",
+            message,
+        });
+    };
+
     const setResultRuntimeWarnings = (warnings = []) => {
         app.state.resultCardWarnings.runtime = (warnings || []).filter(Boolean);
         renderResultCardWarnings();
@@ -89,7 +105,14 @@ export function createResultCardManager(app, api, openConfirmModal) {
             return;
         }
 
-        list.innerHTML = merged.map((msg) => `<li>${msg}</li>`).join("");
+        list.innerHTML = "";
+        const fragment = document.createDocumentFragment();
+        merged.forEach((msg) => {
+            const item = document.createElement("li");
+            item.textContent = msg;
+            fragment.appendChild(item);
+        });
+        list.appendChild(fragment);
         wrap.classList.remove("hidden");
         wrap.removeAttribute("hidden");
     };
@@ -267,6 +290,7 @@ export function createResultCardManager(app, api, openConfirmModal) {
     };
 
     return {
+        updateRealtimeProgressCard,
         setResultRuntimeWarnings,
         renderResultCardWarnings,
         playAudio,

@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import uuid
@@ -166,7 +167,63 @@ async def test_synthesize_premium_with_valid_key_and_mocked_yandex_returns_audio
     assert response.headers.get("x-output-type") == "combined"
     assert response.headers.get("x-partial") == "false"
     assert response.headers.get("x-partial-message") == ""
+    assert response.headers.get("x-provider-used") == "yandex"
+    assert response.headers.get("x-ultra-intensity") == "medium"
     assert len(response.content) > 0
+
+
+async def test_synthesize_progress_stream_returns_finished_event(client):
+    request_id = f"req-{uuid.uuid4().hex[:10]}"
+    response = await client.post(
+        "/synthesize_premium",
+        data={**_synthesize_payload(_unique_text("premium-progress")), "requestId": request_id},
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get("x-request-id") == request_id
+
+    async with client.stream("GET", f"/synthesize_progress/{request_id}") as stream:
+        assert stream.status_code == 200
+        event_name = ""
+        payload = {}
+        async for line in stream.aiter_lines():
+            if line.startswith("event: "):
+                event_name = line.split(": ", 1)[1]
+            if line.startswith("data: "):
+                payload = json.loads(line.split(": ", 1)[1])
+                break
+
+    assert event_name in {"progress", "finished"}
+    assert payload.get("request_id") == request_id
+
+
+async def test_synthesize_progress_stream_unknown_request_id_returns_404(client):
+    response = await client.get(f"/synthesize_progress/unknown-{uuid.uuid4().hex[:10]}")
+
+    assert response.status_code == 404
+
+
+async def test_synthesize_progress_stream_before_registration_returns_404_then_succeeds(
+    client,
+):
+    request_id = f"req-race-{uuid.uuid4().hex[:8]}"
+
+    early_response = await client.get(f"/synthesize_progress/{request_id}")
+    assert early_response.status_code == 404
+
+    response = await client.post(
+        "/synthesize_premium",
+        data={
+            **_synthesize_payload(_unique_text("premium-progress-race")),
+            "requestId": request_id,
+        },
+    )
+
+    async with client.stream("GET", f"/synthesize_progress/{request_id}") as stream:
+        stream_status = stream.status_code
+
+    assert response.status_code == 200
+    assert stream_status == 200
 
 
 async def test_synthesize_premium_partial_response_sets_warning_headers(
@@ -310,6 +367,7 @@ async def test_synthesize_v2_with_valid_key_returns_json_payload(client):
     assert payload["output_type"] == "combined"
     assert payload["partial"] is False
     assert payload["partial_message"] == ""
+    assert payload["provider_used"] == "yandex"
 
 
 async def test_synthesize_v2_partial_response_contains_partial_flags(
@@ -355,6 +413,30 @@ async def test_synthesize_v2_partial_response_contains_partial_flags(
     assert payload["partial"] is True
     assert payload["partial_message"] == "Синтезировано 1 из 3 сегментов"
     assert payload["warnings"] == ["seg-2 failed", "seg-3 failed"]
+
+
+async def test_synthesize_v2_includes_degradation_reason(client, tts_app_module, tmp_path):
+    tts_service, _ = tts_app_module
+    output_path = tmp_path / "deg_reason_v2.mp3"
+    output_path.write_bytes(AUDIO_BYTES)
+
+    run_mock = AsyncMock(return_value=(output_path, output_path.name, [], []))
+    with (
+        patch.object(tts_service.service.pipeline, "run", run_mock),
+        patch.object(
+            tts_service.service.yandex_client,
+            "pop_degradation_reasons",
+            return_value=["TEXT_TOO_LONG", "ROLE_REJECT"],
+        ),
+    ):
+        response = await client.post(
+            "/synthesize_v2",
+            data=_synthesize_payload(_unique_text("v2-degradation-reason")),
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["degradation_reason"] == "TEXT_TOO_LONG,ROLE_REJECT"
 
 
 async def test_synthesize_v2_auto_ssml_includes_effective_flags_and_pipeline_flag(
@@ -834,3 +916,261 @@ async def test_synthesize_premium_format_wav(client):
 
     # WAV format should work if supported, otherwise fallback
     assert response.status_code in (200, 400, 422)
+
+
+async def test_get_voices_returns_supported_payload(client):
+    response = await client.get("/voices")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "success"
+    assert isinstance(payload.get("voices"), dict)
+    assert payload.get("supported_formats") == ["mp3", "oggopus", "lpcm"]
+    assert payload.get("sample_rates") == [8000, 16000, 48000]
+
+
+async def test_health_returns_ok_when_credentials_present(client):
+    response = await client.get("/health")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert payload.get("auth_method") in {"api_key", "service_account"}
+
+
+async def test_synthesize_premium_timeout_is_mapped_to_504_via_route_handler(
+    client, tts_app_module
+):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=httpx.TimeoutException("route-timeout")),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-timeout-route")),
+        )
+
+    assert response.status_code == 504
+    detail = response.json()["detail"]
+    assert detail["code"] == "YANDEX_TIMEOUT"
+
+
+async def test_synthesize_premium_filesystem_error_is_mapped_to_500_via_route_handler(
+    client, tts_app_module
+):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=OSError("disk error")),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-fs-route")),
+        )
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert detail["message"] == "Ошибка сохранения аудио. Проверьте доступ к диску."
+
+
+async def test_synthesize_premium_runtime_service_key_error_maps_to_503(client, tts_app_module):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=RuntimeError("service_account_key is missing")),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-no-key-route")),
+        )
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "YANDEX_UNAVAILABLE"
+
+
+async def test_synthesize_premium_runtime_permission_error_maps_to_401(client, tts_app_module):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=RuntimeError("PermissionDenied by provider")),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-permission-route")),
+        )
+
+    assert response.status_code == 401
+    detail = response.json()["detail"]
+    assert detail["code"] == "YANDEX_AUTH"
+
+
+async def test_synthesize_premium_runtime_unknown_error_maps_to_500_with_message(
+    client, tts_app_module
+):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=RuntimeError("custom route failure")),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-runtime-route")),
+        )
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert detail["message"] == "Ошибка синтеза речи: custom route failure"
+
+
+async def test_synthesize_premium_tts_error_unsupported_emotion_augments_message(
+    client, tts_app_module
+):
+    from app.exceptions import SynthesisError
+
+    tts_service, _ = tts_app_module
+    err = SynthesisError("unsupported emotion")
+
+    with patch.object(tts_service.service.pipeline, "run", AsyncMock(side_effect=err)):
+        response = await client.post(
+            "/synthesize_premium",
+            data={
+                **_synthesize_payload(_unique_text("premium-unsupported-emotion")),
+                "voice": "alena",
+                "style": "mystery",
+            },
+        )
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert "role/style" in detail["message"]
+
+
+async def test_synthesize_premium_tts_error_unsupported_style_adds_available_roles(
+    client, tts_app_module
+):
+    from app.exceptions import SynthesisError
+
+    tts_service, _ = tts_app_module
+    err = SynthesisError("unsupported style")
+
+    with patch.object(tts_service.service.pipeline, "run", AsyncMock(side_effect=err)):
+        response = await client.post(
+            "/synthesize_premium",
+            data={
+                **_synthesize_payload(_unique_text("premium-unsupported-style")),
+                "voice": "alena",
+                "style": "mystery",
+            },
+        )
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert "Доступные role" in detail["message"]
+    assert "neutral" in detail["message"]
+
+
+async def test_synthesize_premium_validation_error_is_mapped_to_400(client, tts_app_module):
+    from app.exceptions import ValidationError as AppValidationError
+
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=AppValidationError("bad input")),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-validation-route")),
+        )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert detail["code"] == "VALIDATION_ERROR"
+    assert detail["message"] == "bad input"
+
+
+async def test_synthesize_premium_tts_error_with_empty_message_keeps_empty_detail(
+    client, tts_app_module
+):
+    from app.exceptions import TTSAppError
+
+    class EmptyMessageError(TTSAppError):
+        http_status = 502
+
+        def __init__(self):
+            super().__init__("")
+            self.user_message = ""
+
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=EmptyMessageError()),
+    ):
+        response = await client.post(
+            "/synthesize_premium",
+            data=_synthesize_payload(_unique_text("premium-empty-error")),
+        )
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert detail["code"] == "YANDEX_UPSTREAM"
+    assert detail["message"] == ""
+
+
+async def test_voice_preview_tts_error_maps_to_http_status(client, tts_app_module):
+    from app.exceptions import SynthesisError
+
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=SynthesisError("preview failed")),
+    ):
+        response = await client.get("/api/voice-preview/john", params={"language": "en-US"})
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "preview failed"
+
+
+async def test_voice_preview_filesystem_error_maps_to_500(client, tts_app_module):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=OSError("preview fs")),
+    ):
+        response = await client.get("/api/voice-preview/john", params={"language": "en-US"})
+
+    assert response.status_code == 500
+    assert "файловой системы" in response.json()["detail"].lower()
+
+
+async def test_voice_preview_unexpected_error_maps_to_500(client, tts_app_module):
+    tts_service, _ = tts_app_module
+
+    with patch.object(
+        tts_service.service.pipeline,
+        "run",
+        AsyncMock(side_effect=ValueError("preview boom")),
+    ):
+        response = await client.get("/api/voice-preview/john", params={"language": "en-US"})
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Не удалось создать превью голоса."

@@ -98,8 +98,10 @@ function createModule(overrides = {}) {
 
 describe("SynthesisModule.handleSubmit — happy path и ошибки", () => {
     const URLImpl = globalThis.URL;
+    const OriginalEventSource = globalThis.EventSource;
     let originalCreateObjectURL;
     let originalRevokeObjectURL;
+    let eventSourceInstances = [];
 
     beforeEach(() => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -108,14 +110,62 @@ describe("SynthesisModule.handleSubmit — happy path и ошибки", () => {
         originalRevokeObjectURL = URLImpl.revokeObjectURL;
         URLImpl.createObjectURL = vi.fn(() => "blob:http://localhost/fake-audio.mp3");
         URLImpl.revokeObjectURL = vi.fn();
+
+        eventSourceInstances = [];
+        globalThis.EventSource = vi.fn((url) => {
+            const listeners = new Map();
+            const src = {
+                url,
+                addEventListener: (event, cb) => listeners.set(event, cb),
+                emit: (event, payload) => listeners.get(event)?.({ data: JSON.stringify(payload) }),
+                close: vi.fn(),
+                onerror: null,
+            };
+            eventSourceInstances.push(src);
+            return src;
+        });
     });
 
     afterEach(() => {
         URLImpl.createObjectURL = originalCreateObjectURL;
         URLImpl.revokeObjectURL = originalRevokeObjectURL;
+        globalThis.EventSource = OriginalEventSource;
         vi.useRealTimers();
         vi.restoreAllMocks();
         document.body.innerHTML = "";
+    });
+
+    it("SSE progress updates progress bar and timing text", async () => {
+        let resolveResponse;
+        const pendingResponse = new Promise((resolve) => {
+            resolveResponse = () => resolve(okResponse());
+        });
+
+        const { mod, api } = createModule({
+            api: {
+                synthesizePremium: vi.fn().mockImplementation(() => pendingResponse),
+                synthesizeReader: vi.fn(),
+            },
+        });
+
+        const submitPromise = mod.handleSubmit({ preventDefault: vi.fn() });
+        expect(api.synthesizePremium).toHaveBeenCalledTimes(1);
+        expect(eventSourceInstances.length).toBe(1);
+
+        eventSourceInstances[0].emit("progress", {
+            progress: 42,
+            seconds_elapsed: 8,
+            estimated_remaining: 12,
+            chunk_done: 2,
+            total_chunks: 5,
+        });
+
+        expect(document.getElementById("progressPercent").textContent).toBe("42%");
+        expect(document.getElementById("progressText").textContent).toContain("прошло 8 сек");
+        expect(document.getElementById("estimatedTime").textContent).toContain("12 сек");
+
+        resolveResponse();
+        await submitPromise;
     });
 
     it("валидный сабмит → API вызывается, processing on/off", async () => {

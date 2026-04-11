@@ -47,7 +47,14 @@ export function renderPreflightPanel(panel, list, warnings) {
         return;
     }
 
-    list.innerHTML = warnings.map((msg) => `<li>${msg}</li>`).join("");
+    list.innerHTML = "";
+    const fragment = document.createDocumentFragment();
+    warnings.forEach((msg) => {
+        const item = document.createElement("li");
+        item.textContent = msg;
+        fragment.appendChild(item);
+    });
+    list.appendChild(fragment);
     panel.classList.remove("hidden");
     panel.removeAttribute("hidden");
 }

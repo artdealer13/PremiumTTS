@@ -1,12 +1,12 @@
-const APP_CACHE = 'magnolia-app-v3';
-const AUDIO_CACHE = 'magnolia-audio-v3';
-const RUNTIME_CACHE = 'magnolia-runtime-v3';
+const APP_CACHE = 'magnolia-app-v4';
+const AUDIO_CACHE = 'magnolia-audio-v4';
+const RUNTIME_CACHE = 'magnolia-runtime-v4';
 
 const APP_SHELL = [
   '/',
   '/offline.html',
   '/manifest.webmanifest',
-  '/static/js/app.js?v=20260314-modules3',
+  '/static/js/app.js?v=20260409-voicesfix1',
   '/static/js/highlight-player.js?v=20260219-polish1',
   '/static/js/modules/api.js',
   '/static/js/modules/notifications.js',
