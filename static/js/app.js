@@ -8,8 +8,8 @@ import { installKeyboardShortcuts, formatShortcut } from "./modules/shortcuts.js
 import { installGlobalDragDrop } from "./modules/dragDrop.js";
 import { installAppShell } from "./modules/appShell.js";
 import { copyTextToClipboard, tryWebShareFile } from "./modules/shareUi.js";
-import * as quickActions from "./modules/quickActions.js";
-import * as settingsPersistence from "./modules/settingsPersistence.js";
+import * as quickActions from "./modules/quickActions.ts";
+import * as settingsPersistence from "./modules/settingsPersistence.ts";
 import { createSynthesisErrorHandler } from "./modules/synthesisErrorRecovery.js";
 import {
     getResultCardLanguageLabel,
