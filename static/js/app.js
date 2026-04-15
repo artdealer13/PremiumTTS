@@ -30,6 +30,7 @@ import { createPreflightManager } from "./modules/preflightManager.js";
 import { installSynthesisSubmitBindings } from "./modules/synthesisBindings.js";
 import { installVoiceBindings } from "./modules/voiceBindings.js";
 import { installUiTrackingBindings } from "./modules/uiTrackingBindings.js";
+import { installAppEventBindings } from "./modules/appEventBindings.js";
 import BootSequence from "./core/BootSequence.js";
 import eventBus from "./core/EventBus.js";
 import EVENTS from "./core/Events.js";
@@ -908,68 +909,9 @@ export class PremiumApp {
     }
 
     bindEvents() {
-        const bootStart = performance.now();
-        window.addEventListener("load", () => {
-            const tti = Math.round(performance.now() - bootStart);
-            window.app?.reportFrontendEvent?.({
-                event: "perf_tti",
-                source: "browser",
-                severity: "info",
-                tti_ms: tti,
-            });
-        });
-
         installSynthesisSubmitBindings(this);
         installVoiceBindings(this);
-        document.getElementById("retryVoicesBtn")?.addEventListener("click", () => {
-            this.state.voicesLoadError = false;
-            this.loadVoices();
-        });
-        this.elements.readerModeToggle?.addEventListener("click", () => {
-            const text = (this.elements.text?.value || "").trim();
-            if (!text) {
-                this.notify.show("Сначала введите текст в поле выше.", "info");
-                return;
-            }
-            this.reader?.toggle();
-            const audioSection = this.elements.audioSection;
-            this.log("reader_mode_toggle", {
-                new_value: this.state.readerModeActive,
-                text_len: text.length,
-                has_audio_ready: Boolean(audioSection && !audioSection.classList.contains("hidden")),
-            });
-        });
-        this.elements.resultOpenReaderBtn?.addEventListener("click", () => {
-            const text = (this.elements.text?.value || "").trim();
-            if (!text) {
-                this.notify.show("Сначала введите текст для режима чтения.", "info");
-                return;
-            }
-            this.reader?.toggle();
-        });
-        this.elements.resultShareBtn?.addEventListener("click", () => {
-            this.shareCurrentAudio();
-        });
-        this.elements.resultDeleteBtn?.addEventListener("click", () => {
-            this.deleteCurrentAudio();
-        });
-        this.elements.qualityPreset?.addEventListener("change", (event) => {
-            this.presets.apply(event.target.value);
-            this.refreshPresetUI();
-        });
-        [this.elements.format, this.elements.sampleRate, this.elements.speed, this.elements.emotion, this.elements.style, this.elements.useSsml].forEach((el) =>
-            el?.addEventListener(el.tagName === "INPUT" ? "input" : "change", () => {
-                this.presets.markCustom();
-                this.refreshPresetUI();
-                this.syncPillsFromControls();
-                this.syncSynthesisMetaSummary();
-            }),
-        );
-        this.elements.text?.addEventListener("input", () => this.reader?.updatePreview());
-        this.elements.text?.addEventListener("input", () => this.updateCharCount());
-        this.elements.text?.addEventListener("input", () => this.syncMixedLanguagePayloadFromText());
-        this.elements.text?.addEventListener("input", () => this.updateReaderEntryState());
-        this.elements.text?.addEventListener("input", () => this.updatePreflightPanel());
+        installAppEventBindings(this);
         this.setupUploadHandlers();
         this.setupCancelHandler();
         this.setupConfirmModal();
