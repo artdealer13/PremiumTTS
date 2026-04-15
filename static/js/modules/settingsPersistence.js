@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Sprint P3.1 — автосохранение настроек magnolia_settings_v1
  */
