@@ -1,3 +1,27 @@
+// @ts-check
+
+/**
+ * @typedef {{
+ *   text: string;
+ *   language: "ru-RU" | "en-US" | string;
+ *   start_ms: number;
+ *   end_ms: number;
+ * }} HighlightSegment
+ */
+
+/**
+ * @typedef {{
+ *   word: string;
+ *   start_ms: number;
+ *   end_ms: number;
+ *   lang?: string;
+ * }} WordAlignmentItem
+ */
+
+/**
+ * @typedef {{ wordLevel?: boolean; autoScroll?: boolean }} HighlightPlayerOptions
+ */
+
 /**
  * HighlightPlayer — синхронная подсветка текста с аудио
  *
@@ -11,6 +35,10 @@
  * wordLevel: false → подсветка по сегментам (старое поведение)
  */
 class HighlightPlayer {
+    /**
+     * @param {HTMLElement} containerElement
+     * @param {HighlightPlayerOptions} [options]
+     */
     constructor(containerElement, options = {}) {
         this.container = containerElement;
         this.wordLevel = options.wordLevel !== false; // default: true
@@ -59,8 +87,8 @@ class HighlightPlayer {
 
     /**
      * @param {string} audioUrl
-     * @param {Array}  segments      - [{text, language, start_ms, end_ms}]
-     * @param {Array}  [wordAlignment] - optional pre-computed [{word, start_ms, end_ms, lang}]
+        * @param {HighlightSegment[]} segments
+        * @param {WordAlignmentItem[] | null} [wordAlignment] - optional pre-computed [{word, start_ms, end_ms, lang}]
      *                                  from the backend; more accurate than client-side interpolation.
      */
     load(audioUrl, segments, wordAlignment = null) {

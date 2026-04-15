@@ -195,6 +195,8 @@ export function createResultCardManager(app, api, openConfirmModal) {
             return;
         }
 
+        const deletedFilename = app.resources.lastAudioFilename;
+
         const confirmed = await openConfirmModal?.({
             title: "Удалить текущее аудио?",
             message: "Карточка результата будет очищена.",
@@ -202,9 +204,9 @@ export function createResultCardManager(app, api, openConfirmModal) {
         });
         if (!confirmed) return;
 
-        if (app.resources.lastAudioFilename) {
+        if (deletedFilename) {
             try {
-                await api.delete(app.resources.lastAudioFilename);
+                await api.delete(deletedFilename);
             } catch {
                 /* file may already be deleted, keep UI cleanup */
             }
@@ -237,7 +239,14 @@ export function createResultCardManager(app, api, openConfirmModal) {
                 "Текст превью появится после синтеза");
         updateResultCard(app.elements, app.state, { status: "idle", message: "Ожидание синтеза" });
         app.notify?.show("Текущее аудио удалено", "success");
-        app.history?.loadAll?.();
+
+        const currentFiles = app.stateManager?.get("files");
+        if (deletedFilename && Array.isArray(currentFiles)) {
+            const nextFiles = currentFiles.filter((item) => item?.name !== deletedFilename);
+            app.stateManager.set("files", nextFiles);
+        } else {
+            app.history?.loadAll?.();
+        }
     };
 
     const updatePartialSynthesisBadge = (active, message = "") => {

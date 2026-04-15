@@ -1,4 +1,14 @@
+// @ts-check
 import eventBus from "./EventBus.js";
+
+/**
+ * @typedef {Record<string, unknown>} AnyState
+ */
+
+/**
+ * @template {AnyState} T
+ * @typedef {{ oldValue: T[keyof T] | undefined, newValue: T[keyof T] }} StateChangePayload
+ */
 
 /**
  * Централизованный менеджер состояния приложения.
@@ -9,7 +19,14 @@ import eventBus from "./EventBus.js";
  *   stateManager.subscribe('selectedVoice', (payload) => console.log(payload));
  *   stateManager.onAnyChange(({ key, oldValue, newValue }) => console.log(key, oldValue, newValue));
  */
+/**
+ * @template {AnyState} T
+ */
 class StateManager {
+    /**
+     * @param {T} [initialState]
+     * @param {{ storagePrefix?: string, persistentKeys?: Set<string> }} [options]
+     */
     constructor(initialState = {}, options = {}) {
         this.storagePrefix = options.storagePrefix || "premium_tts_v1_";
         this.persistentKeys =
@@ -99,6 +116,9 @@ class StateManager {
 
     /**
      * Получить значение по ключу
+     * @template {keyof T & string} K
+     * @param {K} key
+     * @returns {T[K]}
      */
     get(key) {
         return this.state[key];
@@ -106,6 +126,9 @@ class StateManager {
 
     /**
      * Установить значение и уведомить подписчиков
+        * @template {keyof T & string} K
+        * @param {K} key
+        * @param {T[K]} value
      */
     set(key, value) {
         // Пропустить, если значение не изменилось

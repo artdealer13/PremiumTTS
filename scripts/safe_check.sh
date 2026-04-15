@@ -18,8 +18,17 @@ ruff check app tests manage.py run_app.py
 echo "🎨 2/4 Ruff format check (changed files only)"
 CHANGED_PY=$(git diff --name-only -- '*.py' || true)
 if [[ -n "${CHANGED_PY}" ]]; then
-  # shellcheck disable=SC2086
-  ruff format --check ${CHANGED_PY}
+  EXISTING_CHANGED_PY=""
+  while IFS= read -r file; do
+    [[ -f "$file" ]] && EXISTING_CHANGED_PY+="$file "$'\n'
+  done <<< "${CHANGED_PY}"
+
+  if [[ -n "${EXISTING_CHANGED_PY//[[:space:]]/}" ]]; then
+    # shellcheck disable=SC2086
+    ruff format --check ${EXISTING_CHANGED_PY}
+  else
+    echo "No existing changed Python files — format check skipped"
+  fi
 else
   echo "No changed Python files — format check skipped"
 fi

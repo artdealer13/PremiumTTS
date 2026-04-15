@@ -247,6 +247,7 @@ export class HistoryModule {
         this.api = options.api;
         this.elements = options.elements;
         this.notify = options.notify;
+        this.stateManager = options.stateManager;
         this.onPlayFile = options.onPlayFile;
         this.onRetrySynthesis = options.onRetrySynthesis;
         /** @type {ReturnType<typeof buildUnifiedItems>} */
@@ -254,6 +255,29 @@ export class HistoryModule {
         this._pendingRemove = new Map();
         this._players = new Map();
         this._activeKey = null;
+
+        if (typeof this.stateManager?.subscribe === "function") {
+            this.stateManager.subscribe("files", (data) => this._onFilesStateChange(data?.newValue));
+        }
+    }
+
+    _onFilesStateChange(nextItems) {
+        this._items = Array.isArray(nextItems) ? nextItems : [];
+        this.renderUnifiedList();
+    }
+
+    _publishFilesState(nextItems = this._items) {
+        if (typeof this.stateManager?.set === "function") {
+            // Clone array so StateManager emits change even when items are same refs.
+            this.stateManager.set("files", [...nextItems]);
+            return;
+        }
+        this._items = Array.isArray(nextItems) ? nextItems : [];
+        this.renderUnifiedList();
+    }
+
+    _isProcessing() {
+        return Boolean(this.stateManager?.get?.("isProcessing"));
     }
 
     bind() {
@@ -288,9 +312,14 @@ export class HistoryModule {
             ]);
             const diskFiles = Array.isArray(diskRaw) ? diskRaw : [];
             const sessionFiles = historyPayload?.files || [];
-            this._items = buildUnifiedItems(diskFiles, sessionFiles);
-            enrichFromStorage(this._items);
-            this.renderUnifiedList();
+            const mergedItems = buildUnifiedItems(diskFiles, sessionFiles);
+            enrichFromStorage(mergedItems);
+            if (typeof this.stateManager?.set === "function") {
+                this.stateManager.set("files", mergedItems);
+            } else {
+                this._items = mergedItems;
+                this.renderUnifiedList();
+            }
         } catch (error) {
             container.innerHTML = '<div class="empty-state">Не удалось загрузить список</div>';
             this.notify?.show(`Ошибка списка: ${error.message}`, "error");
@@ -430,12 +459,17 @@ export class HistoryModule {
 
             if (removeEl) {
                 removeEl.setAttribute("data-remove-key", item.key);
+                if (removeEl instanceof HTMLButtonElement) {
+                    const disabled = this._isProcessing();
+                    removeEl.disabled = disabled;
+                    removeEl.setAttribute("aria-disabled", disabled ? "true" : "false");
+                }
             }
 
             if (retryEl instanceof HTMLButtonElement) {
                 retryEl.setAttribute("data-retry-key", item.key);
                 retryEl.hidden = itemStatus === "ready";
-                retryEl.disabled = itemStatus === "ready";
+                retryEl.disabled = itemStatus === "ready" || this._isProcessing();
             }
 
             fragment.appendChild(node);
@@ -483,6 +517,10 @@ export class HistoryModule {
      * До истечения таймера можно вызвать `undoRemove(key)` или «Отменить» в тосте.
      */
     removeWithUndo(key) {
+        if (this._isProcessing()) {
+            this.notify?.show("Во время синтеза удаление недоступно", "warning");
+            return;
+        }
         if (!key) return;
         const idx = this._items.findIndex((i) => i.key === key);
         if (idx < 0) return;
@@ -497,7 +535,8 @@ export class HistoryModule {
             this._finalizeRemove(key);
         }, 5000);
         this._pendingRemove.set(key, entry);
-        this.renderUnifiedList();
+        const nextFiles = [...this._items];
+        this._publishFilesState(nextFiles);
 
         this.notify?.show("Удалено.", "warning", {
             actionLabel: "Отменить",
@@ -510,7 +549,8 @@ export class HistoryModule {
         if (!saved) return;
         clearTimeout(saved.timer);
         this._pendingRemove.delete(key);
-        this.renderUnifiedList();
+        const nextFiles = [...this._items];
+        this._publishFilesState(nextFiles);
     }
 
     _finalizeRemove(key) {
@@ -526,10 +566,10 @@ export class HistoryModule {
             this._players.delete(key);
         }
         this._pendingRemove.delete(key);
-        const idx = this._items.findIndex((i) => i.key === key);
-        if (idx < 0) return;
-        const [removed] = this._items.splice(idx, 1);
-        this.renderUnifiedList();
+        const removed = this._items.find((item) => item.key === key);
+        if (!removed) return;
+        const nextFiles = this._items.filter((item) => item.key !== key);
+        this._publishFilesState(nextFiles);
         try {
             this.api?.delete?.(removed.name);
             this.api?.del?.(`/files/${encodeURIComponent(removed.name)}`);
@@ -581,6 +621,10 @@ export class HistoryModule {
     }
 
     async retryFromHistory(key) {
+        if (this._isProcessing()) {
+            this.notify?.show("Дождитесь завершения синтеза", "warning");
+            return;
+        }
         const item = this.getItemByKey(key);
         if (!item) return;
         if (typeof this.onRetrySynthesis !== "function") {
@@ -596,6 +640,10 @@ export class HistoryModule {
     }
 
     async cleanupFiles(days = 7, confirmed = false) {
+        if (this._isProcessing()) {
+            this.notify?.show("Во время синтеза очистка недоступна", "warning");
+            return;
+        }
         if (!confirmed) {
             this.notify?.show("Требуется подтверждение удаления", "warning");
             return;
@@ -604,13 +652,22 @@ export class HistoryModule {
         try {
             const result = await this.api.cleanupFiles(days);
             this.notify?.show(result?.message || "Файлы очищены", "success");
-            await this.loadUnified();
+            if (typeof this.stateManager?.set === "function") {
+                this.stateManager.set("files", []);
+            } else {
+                this._items = [];
+                this.renderUnifiedList();
+            }
         } catch (error) {
             this.notify?.show(`Ошибка при очистке: ${error.message}`, "error");
         }
     }
 
     async deleteAllFiles(confirmed = false) {
+        if (this._isProcessing()) {
+            this.notify?.show("Во время синтеза удаление недоступно", "warning");
+            return;
+        }
         if (!confirmed) {
             this.notify?.show("Требуется подтверждение удаления", "warning");
             return;
@@ -619,7 +676,12 @@ export class HistoryModule {
         try {
             const result = await this.api.deleteAllFiles();
             this.notify?.show(result?.message || "Файлы удалены", "success");
-            await this.loadUnified();
+            if (typeof this.stateManager?.set === "function") {
+                this.stateManager.set("files", []);
+            } else {
+                this._items = [];
+                this.renderUnifiedList();
+            }
         } catch (error) {
             this.notify?.show(`Ошибка при удалении: ${error.message}`, "error");
         }

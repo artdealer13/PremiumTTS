@@ -72,7 +72,7 @@ class SynthesisPipeline:
             getattr(settings, "tts_provider_max_concurrency", _DEFAULT_PROVIDER_CONCURRENCY)
         )
         try:
-            asyncio.get_event_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             asyncio.set_event_loop(asyncio.new_event_loop())
         self._provider_semaphore = asyncio.Semaphore(max(1, max_provider_concurrency))

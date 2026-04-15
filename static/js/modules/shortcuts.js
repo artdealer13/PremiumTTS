@@ -25,7 +25,11 @@ export function installKeyboardShortcuts(app) {
                     return;
                 }
                 const ctrl = app.resources?.currentController;
-                if (app.state?.isProcessing && ctrl) {
+                const isProcessing =
+                    typeof app.stateManager?.get === "function"
+                        ? Boolean(app.stateManager.get("isProcessing"))
+                        : Boolean(app.state?.isProcessing);
+                if (isProcessing && ctrl) {
                     ctrl.abort();
                     e.preventDefault();
                 }

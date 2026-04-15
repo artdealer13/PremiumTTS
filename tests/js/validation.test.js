@@ -10,7 +10,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SynthesisModule } from "../../static/js/modules/synthesis.js";
 import { isValidSsmlText } from "../../static/js/modules/ssml.js";
-import { splitBatchText } from "../../static/js/modules/batchMode.js";
 
 const TEXT_MAX_LENGTH = 50_000;
 
@@ -41,16 +40,6 @@ function validateBeforeSynthesis(ctx) {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
         errors.push({ field: "api", message: "Для синтеза нужно подключение к интернету." });
     }
-    if (ctx.state.batchMode) {
-        const parts = splitBatchText(ctx.elements.text?.value || "");
-        if (parts.length < 2) {
-            errors.push({
-                field: "text",
-                message:
-                    "В пакетном режиме нужно минимум 2 фрагмента. Разделите блоки строкой из трёх дефисов (---) на отдельной строке.",
-            });
-        }
-    }
     return { valid: errors.length === 0, errors };
 }
 
@@ -60,7 +49,6 @@ function makeGateContext({
     selectedVoice = null,
     selectedVoiceRu = null,
     selectedVoiceEn = null,
-    batchMode = false,
 } = {}) {
     return {
         elements: { text: { value: text } },
@@ -70,7 +58,6 @@ function makeGateContext({
             selectedVoice,
             selectedVoiceRu,
             selectedVoiceEn,
-            batchMode,
         },
     };
 }
@@ -124,31 +111,6 @@ describe("validateBeforeSynthesis (mirror of PremiumApp.validateBeforeSynthesis)
         );
         expect(gate.valid).toBe(true);
         expect(gate.errors).toEqual([]);
-    });
-
-    it("batch mode + один фрагмент → invalid (text)", () => {
-        const gate = validateBeforeSynthesis(
-            makeGateContext({
-                text: "Только один блок без разделителя",
-                selectedVoice: "jane",
-                batchMode: true,
-            }),
-        );
-        expectInvalid(gate);
-        expect(gate.errors.some((e) => e.field === "text" && /пакетном режиме/i.test(e.message))).toBe(
-            true,
-        );
-    });
-
-    it("batch mode + два фрагмента по --- → valid", () => {
-        const gate = validateBeforeSynthesis(
-            makeGateContext({
-                text: "Первый\n---\nВторой",
-                selectedVoice: "jane",
-                batchMode: true,
-            }),
-        );
-        expect(gate.valid).toBe(true);
     });
 
     it("text with emoji + voice → valid", () => {

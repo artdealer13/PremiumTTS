@@ -30,7 +30,6 @@ from .exceptions import (
     YandexAPIError,
     YandexTimeoutError,
 )
-from .circuit_breaker import CircuitBreaker
 from .constants import (
     TTSReasonCode,
     TTS_ALL_FALLBACK_REASON_CODES,
@@ -727,10 +726,6 @@ class YandexClient:
         self._token_expires_monotonic = 0.0
         # asyncio.Lock is safe to create here in Python 3.8+ (loop binding deferred to first use)
         self._token_lock = asyncio.Lock()
-        self._breaker = CircuitBreaker(
-            failure_threshold=circuit_failure_threshold,
-            recovery_timeout_seconds=circuit_recovery_timeout_seconds,
-        )
         self._ssml_builder = AdvancedSSMLBuilder()
         self._degradation_by_request: Dict[str, list[str]] = {}
         self._fallback_policy = self._resolve_fallback_policy(

@@ -37,9 +37,6 @@ def _get_tts_module(*_args, **_kwargs):
 async def test_startup_event_configures_logging_before_banner(monkeypatch):
     tts_service = _get_tts_module()
 
-    startup_handlers = [h for h in tts_service.app.router.on_startup if h.__name__ == "startup_event"]
-    assert len(startup_handlers) == 1
-
     calls = []
 
     def fake_setup_loguru():
@@ -51,6 +48,7 @@ async def test_startup_event_configures_logging_before_banner(monkeypatch):
     monkeypatch.setattr(tts_service.service.config, "_setup_loguru", fake_setup_loguru)
     monkeypatch.setattr(tts_service.service, "_log_startup_banner", fake_banner)
 
-    await startup_handlers[0]()
+    async with tts_service.app.router.lifespan_context(tts_service.app):
+        pass
 
     assert calls == ["setup_loguru", "startup_banner"]

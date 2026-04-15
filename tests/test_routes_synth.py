@@ -51,7 +51,6 @@ def _unique_text(prefix: str) -> str:
 @pytest.fixture(scope="module")
 def tts_app_module():
     upstream_client = _build_upstream_client()
-    sber_client = _build_upstream_client()
 
     with (
         patch.dict(
@@ -63,7 +62,6 @@ def tts_app_module():
             clear=False,
         ),
         patch("app.yandex_client.YandexClient", side_effect=lambda cfg: upstream_client),
-        patch("app.sber_client.SberClient", side_effect=lambda: sber_client),
     ):
         sys.modules.pop("app.tts_service", None)
         tts_service = importlib.import_module("app.tts_service")
@@ -1046,26 +1044,12 @@ async def test_synthesize_premium_runtime_permission_error_maps_to_401(client, t
     assert detail["code"] == "YANDEX_AUTH"
 
 
-async def test_tts_service_provider_resolution_branches(tts_app_module):
+async def test_tts_service_provider_resolution_is_yandex_only(tts_app_module):
     tts_service, _ = tts_app_module
     service = tts_service.service
 
-    service.tts_provider_name = "sber"
-    assert service.resolve_provider_for_text("plain")[0] == "sber"
-
-    service.tts_provider_name = "hybrid"
-    service.hybrid_mode = True
-    assert service.resolve_provider_for_text("amazing!!!")[0] == "sber"
-    assert service.resolve_provider_for_text("plain text")[0] == "yandex"
-
-
-async def test_tts_service_has_emotional_markers_handles_len_and_regex(tts_app_module):
-    tts_service, _ = tts_app_module
-    service_cls = tts_service.TTSService
-
-    assert service_cls._has_emotional_markers("wow!") is True
-    assert service_cls._has_emotional_markers("x" * 801) is True
-    assert service_cls._has_emotional_markers("обычный спокойный текст") is False
+    assert service.resolve_provider_for_text("plain")[0] == "yandex"
+    assert service.resolve_provider_for_text("amazing!!!")[0] == "yandex"
 
 
 @pytest.mark.asyncio

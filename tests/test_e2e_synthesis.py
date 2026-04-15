@@ -35,19 +35,17 @@ def _unique_text(prefix: str) -> str:
 @pytest.fixture(scope="module")
 def tts_app_module():
     upstream_client = _build_upstream_client(FAKE_AUDIO)
-    sber_client = _build_upstream_client(FAKE_AUDIO)
 
-    with patch.dict(
-        os.environ,
-        {
-            "PREMIUM_TTS_API_KEY": API_KEY,
-            "YANDEX_API_KEY": "fake-yandex-key",
-        },
-        clear=False,
-    ), patch(
-        "app.yandex_client.YandexClient", side_effect=lambda cfg: upstream_client
-    ), patch(
-        "app.sber_client.SberClient", side_effect=lambda: sber_client
+    with (
+        patch.dict(
+            os.environ,
+            {
+                "PREMIUM_TTS_API_KEY": API_KEY,
+                "YANDEX_API_KEY": "fake-yandex-key",
+            },
+            clear=False,
+        ),
+        patch("app.yandex_client.YandexClient", side_effect=lambda cfg: upstream_client),
     ):
         sys.modules.pop("app.tts_service", None)
         tts_service = importlib.import_module("app.tts_service")

@@ -32,9 +32,9 @@ export function createVoiceSelectionManager(app, voicesByLanguage) {
     };
 
     const selectVoiceRu = (id, options = {}) => {
-        const { log = true, render = true } = options;
-        const previousVoice = app.state.selectedVoiceRu;
-        app.state.selectedVoiceRu = id;
+        const { log = true } = options;
+        const previousVoice = app.stateManager?.get("selectedVoiceRu") ?? app.state.selectedVoiceRu;
+        app.stateManager?.set("selectedVoiceRu", id);
         if (log && id !== previousVoice) {
             app.log("voice_selected", {
                 voice_id: id,
@@ -44,14 +44,12 @@ export function createVoiceSelectionManager(app, voicesByLanguage) {
                 previous_voice: previousVoice,
             });
         }
-        localStorage.setItem("pref_voice_ru", id);
-        if (render) renderVoices();
     };
 
     const selectVoiceEn = (id, options = {}) => {
-        const { log = true, render = true } = options;
-        const previousVoice = app.state.selectedVoiceEn;
-        app.state.selectedVoiceEn = id;
+        const { log = true } = options;
+        const previousVoice = app.stateManager?.get("selectedVoiceEn") ?? app.state.selectedVoiceEn;
+        app.stateManager?.set("selectedVoiceEn", id);
         if (log && id !== previousVoice) {
             app.log("voice_selected", {
                 voice_id: id,
@@ -61,8 +59,6 @@ export function createVoiceSelectionManager(app, voicesByLanguage) {
                 previous_voice: previousVoice,
             });
         }
-        localStorage.setItem("pref_voice_en", id);
-        if (render) renderVoices();
     };
 
     const ensureValidVoiceSelection = () => {
@@ -70,7 +66,8 @@ export function createVoiceSelectionManager(app, voicesByLanguage) {
     };
 
     const renderVoiceSelects = () => {
-        renderVoiceSelectsView(app.elements, app.state, voicesByLanguage);
+        const stateSnapshot = app.stateManager?.getAll?.() || app.state;
+        renderVoiceSelectsView(app.elements, stateSnapshot, voicesByLanguage);
     };
 
     const renderVoices = () => {

@@ -282,7 +282,7 @@ def register_static_routes(app, service: Any) -> None:
             "voices": service.voice_manager.get_voice_definitions(),
             "supported_formats": ["mp3", "oggopus", "lpcm"],
             "sample_rates": [8000, 16000, 48000],
-            "features": ["mixed_language", "tts_voices", "batch_processing"],
+            "features": ["mixed_language", "tts_voices"],
         }
 
     @app.get("/api/history")
@@ -380,7 +380,7 @@ def register_static_routes(app, service: Any) -> None:
         source_url = str(body.get("url", "")).strip()
 
         event_payload = {
-            "ts": datetime.utcnow().isoformat() + "Z",
+            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "service": "frontend",
             "event": body.get("event"),
             "severity": body.get("severity", "info"),
@@ -396,8 +396,12 @@ def register_static_routes(app, service: Any) -> None:
 
         if event == "app_boot_ok" and source == "browser":
             logger.info("frontend boot ok")
-            frontend_diag["last_boot_ok"] = datetime.utcnow().isoformat()
-            frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+            frontend_diag["last_boot_ok"] = (
+                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
+            frontend_diag["updated_at"] = (
+                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
             return {"status": "ok"}
 
         if severity in {"error", "fatal"}:
@@ -406,9 +410,11 @@ def register_static_routes(app, service: Any) -> None:
                 "event": event,
                 "message": message,
                 "url": source_url,
-                "ts": datetime.now().isoformat(),
+                "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             }
-            frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+            frontend_diag["updated_at"] = (
+                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
         if severity == "fatal":
             frontend_diag["fatal_count"] += 1
             if source == "browser":
@@ -434,7 +440,7 @@ def register_static_routes(app, service: Any) -> None:
         frontend_diag["last_error"] = None
         frontend_diag["last_source"] = None
         frontend_diag["last_boot_ok"] = None
-        frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+        frontend_diag["updated_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         return {
             "ok": True,
             "status": frontend_diag,
@@ -470,7 +476,7 @@ def register_static_routes(app, service: Any) -> None:
                 )
             min_rank = severity_rank[normalized]
 
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         log_path = service.config.logs_dir / "frontend_events.log"
         if not log_path.exists():
             return {"events": []}

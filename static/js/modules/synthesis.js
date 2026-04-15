@@ -25,6 +25,7 @@ export class SynthesisModule {
     constructor(options = {}) {
         this.api = options.api;
         this.state = options.state;
+        this.stateManager = options.stateManager;
         this.elements = options.elements;
         this.notify = options.notify;
         this.reader = options.reader;
@@ -48,6 +49,13 @@ export class SynthesisModule {
         this.progressEventSource = null;
         this.activeRequestId = null;
         // Загрузка файла: см. PremiumApp.setupUploadHandlers() в app.js (единая точка)
+    }
+
+    isProcessingActive() {
+        if (typeof this.stateManager?.get === "function") {
+            return Boolean(this.stateManager.get("isProcessing"));
+        }
+        return Boolean(this.state?.isProcessing);
     }
 
     emitSynthesisEvent(event, payload = {}) {
@@ -213,7 +221,7 @@ export class SynthesisModule {
 
     async handleSubmit(event) {
         event.preventDefault();
-        if (this.state.isProcessing) return;
+        if (this.isProcessingActive()) return;
 
         const gate =
             typeof this.validateBeforeSynthesis === "function"
@@ -238,7 +246,6 @@ export class SynthesisModule {
         if (text) {
             this.onSynthesisTelemetryStart?.({ textLength: text.length });
         }
-        const isLarge = text.length > 10000;
         const formData = this.buildFormData(text);
         const requestId = this.buildRequestId();
         this.currentRequestId = requestId;
@@ -263,7 +270,7 @@ export class SynthesisModule {
             }
         };
         optimisticTimer = setTimeout(() => {
-            if (this.state.isProcessing) {
+            if (this.isProcessingActive()) {
                 this.updateProgress(10, "Обрабатываю текст...", chunkCount);
             }
         }, 500);

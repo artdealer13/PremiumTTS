@@ -62,13 +62,6 @@ class AppSettings(BaseSettings):
 
     # ============ Yandex Cloud Settings ============
 
-    tts_provider: str = Field(default="yandex", description="TTS provider: yandex, sber or hybrid")
-
-    hybrid_mode: bool = Field(
-        default=False,
-        description="When True and tts_provider=hybrid, select provider per request type",
-    )
-
     ultra_intensity: str = Field(
         default="medium",
         description="Ultra expressiveness intensity: soft, medium, max",
@@ -82,24 +75,6 @@ class AppSettings(BaseSettings):
 
     yandex_key_path: str = Field(
         default="service_account_key.json", description="Path to service account key file"
-    )
-
-    # ============ Sber SaluteSpeech Settings ============
-
-    sber_client_id: str = Field(default="", description="SaluteSpeech OAuth client id")
-
-    sber_client_secret: str = Field(default="", description="SaluteSpeech OAuth client secret")
-
-    sber_scope: str = Field(default="SALUTE_SPEECH_PERS", description="SaluteSpeech OAuth scope")
-
-    sber_oauth_url: str = Field(
-        default="https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
-        description="SaluteSpeech OAuth token URL",
-    )
-
-    sber_tts_url: str = Field(
-        default="https://smartspeech.sber.ru/rest/v1/text:synthesize",
-        description="SaluteSpeech synthesis URL",
     )
 
     # ============ Audio Settings ============
@@ -237,16 +212,6 @@ class AppSettings(BaseSettings):
         v_lower = v.lower()
         if v_lower not in allowed:
             raise ValueError(f"Environment must be one of {allowed}")
-        return v_lower
-
-    @field_validator("tts_provider")
-    @classmethod
-    def validate_tts_provider(cls, v: str) -> str:
-        """Validate TTS provider value."""
-        allowed = {"yandex", "sber", "hybrid"}
-        v_lower = v.lower()
-        if v_lower not in allowed:
-            raise ValueError(f"tts_provider must be one of {allowed}")
         return v_lower
 
     @field_validator("ultra_intensity")

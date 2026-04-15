@@ -124,14 +124,14 @@ export class PremiumApp {
         };
         this.stateManager = stateManager;
         this.state = {
-            currentLanguage: localStorage.getItem("pref_language") || "ru-RU",
+            currentLanguage: this.stateManager.get("currentLanguage") || "ru-RU",
             isOffline: typeof navigator === "undefined" ? false : !navigator.onLine,
             mixedLanguageUI: false,
             mixedLanguagePayload: false,
             readerModeActive: false,
             selectedVoice: null,
-            selectedVoiceRu: localStorage.getItem("pref_voice_ru") || "alena",
-            selectedVoiceEn: localStorage.getItem("pref_voice_en") || "john",
+            selectedVoiceRu: this.stateManager.get("selectedVoiceRu") || "alena",
+            selectedVoiceEn: this.stateManager.get("selectedVoiceEn") || "john",
             isProcessing: false,
             activePreset: "custom",
             isApplyingPreset: false,
@@ -143,6 +143,11 @@ export class PremiumApp {
             resultCardWarnings: { preflight: [], runtime: [] },
             /** Sprint P2.3 / S5 — пакет по разделителю --- */
         };
+        this.stateManager.update({
+            currentLanguage: this.state.currentLanguage,
+            selectedVoiceRu: this.state.selectedVoiceRu,
+            selectedVoiceEn: this.state.selectedVoiceEn,
+        });
         /** Sprint S3.3 — принудительный сброс «залипшего» синтеза */
         this._processingSafetyTimer = null;
         /** Sprint L2 — автоскрытие зелёного статус-панели после успеха */
@@ -262,6 +267,7 @@ export class PremiumApp {
         try {
             this.history = new HistoryModule({
                 api,
+                stateManager: this.stateManager,
                 elements: this.elements,
                 notify: this.notify,
                 onPlayFile: (url, name) => this.playAudio(url, name),
@@ -275,6 +281,20 @@ export class PremiumApp {
             this.voiceSelection = createVoiceSelectionManager(this, voices);
             this.resultCard = createResultCardManager(this, api, (opts) => this.openConfirmModal(opts));
             this.preflight = createPreflightManager(this, detectMixedLanguageContent, TEXT_MAX_LENGTH);
+            this.stateManager.subscribe("selectedVoiceRu", ({ newValue }) => {
+                this.state.selectedVoiceRu = newValue;
+                this.renderVoiceSelects();
+            });
+            this.stateManager.subscribe("selectedVoiceEn", ({ newValue }) => {
+                this.state.selectedVoiceEn = newValue;
+                this.renderVoiceSelects();
+            });
+            this.stateManager.subscribe("currentLanguage", ({ newValue }) => {
+                this.handleLanguageChange(newValue);
+            });
+            this.stateManager.subscribe("isProcessing", ({ newValue }) => {
+                this.applyGlobalProcessingLock(Boolean(newValue));
+            });
         } catch (err) {
             console.error("[VoiceSelection/ResultCard/Preflight] Init failed:", err);
         }
@@ -282,6 +302,7 @@ export class PremiumApp {
             this.synthesis = new SynthesisModule({
             api,
             state: this.state,
+            stateManager: this.stateManager,
             elements: this.elements,
             notify: this.notify,
             reader: this.reader,
@@ -402,6 +423,7 @@ export class PremiumApp {
         this.initPillControls();
         this.initQuickSettingsPopover();
         this.syncSynthesisMetaSummary();
+        this.applyGlobalProcessingLock(Boolean(this.stateManager?.get("isProcessing")));
         this.setupFrontendHealthIndicator();
         window.__magnoliaBootQuietUntil = Date.now() + 6_000;
         this._bootWarmupTimer = setTimeout(async () => {
@@ -618,6 +640,7 @@ export class PremiumApp {
     /** Sprint S3.3 */
     setProcessing(value) {
         this.state.isProcessing = value;
+        this.stateManager?.set("isProcessing", Boolean(value));
         if (value) {
             this.state.lastSynthesisMeta = { ssmlEnabled: false, ssmlAuto: false };
             clearTimeout(this._statusSuccessTimer);
@@ -648,7 +671,7 @@ export class PremiumApp {
         if (btn) {
             btn.hidden = Boolean(p);
             btn.toggleAttribute("hidden", Boolean(p));
-            btn.disabled = false;
+            btn.disabled = Boolean(p);
             btn.classList.toggle("processing", p);
             if (!p) {
                 btn.textContent = "Синтезировать";
@@ -658,7 +681,35 @@ export class PremiumApp {
             cancelBtn.hidden = !p;
             cancelBtn.toggleAttribute("hidden", !p);
         }
+        this.applyGlobalProcessingLock(Boolean(p));
         this.updateSynthesisHint();
+    }
+
+    applyGlobalProcessingLock(isProcessing) {
+        const locked = Boolean(isProcessing);
+        const controls = document.querySelectorAll(
+            [
+                "#synthesisBtn",
+                "#resultDeleteBtn",
+                ".cleanup-btn",
+                "#uploadBtn",
+                "[data-remove-key]",
+                "[data-retry-key]",
+                "[data-action='cleanup']",
+                "[data-action='delete-all']",
+                "[onclick*='cleanupFiles']",
+                "[onclick*='deleteAllFiles']",
+            ].join(",")
+        );
+
+        controls.forEach((control) => {
+            if (control.id === "cancelBtn") return;
+            if (control instanceof HTMLButtonElement) {
+                control.disabled = locked;
+            }
+            control.setAttribute("aria-disabled", locked ? "true" : "false");
+            control.classList.toggle("disabled", locked);
+        });
     }
 
     reportAbandonedSynthesisIfAny() {
@@ -822,10 +873,6 @@ export class PremiumApp {
         voices["ru-RU"] = fallbackVoices["ru-RU"];
         voices["en-US"] = fallbackVoices["en-US"];
         this.state.voicesFallbackActive = true;
-    }
-
-    ensureValidVoiceSelection() {
-        ensureValidVoiceSelectionView(this.state, voices);
     }
 
     async retrySynthesisFromHistory(item) {
@@ -1495,45 +1542,6 @@ export class PremiumApp {
         renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
     }
 
-    syncBatchModeCheckboxFromState() {
-        if (!this.elements?.batchModeCheckbox) return;
-        this.elements.batchModeCheckbox.checked = Boolean(this.state.batchMode);
-    }
-
-    updateBatchFragmentCountUI() {
-        const wrap = this.elements?.batchFragmentCountWrap;
-        const countEl = this.elements?.batchFragmentCount;
-        if (!wrap || !countEl) return;
-
-        if (!this.state?.batchMode) {
-            wrap.classList.add("hidden");
-            wrap.setAttribute("hidden", "");
-            countEl.textContent = "0";
-            return;
-        }
-
-        const raw = String(this.elements?.text?.value || "");
-        const parts = raw
-            .split(/\n\s*---\s*\n/g)
-            .map((chunk) => chunk.trim())
-            .filter(Boolean);
-        countEl.textContent = String(Math.max(1, parts.length));
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("hidden");
-    }
-
-    applyBatchMode(enabled) {
-        this.state.batchMode = Boolean(enabled);
-        try {
-            localStorage.setItem("pref_batch_mode", this.state.batchMode ? "1" : "0");
-        } catch {
-            /* ignore storage errors */
-        }
-        this.syncBatchModeCheckboxFromState();
-        this.updateBatchFragmentCountUI();
-        this.updateSynthesisHint?.();
-    }
-
     selectVoice(id, options) {
         return this.voiceSelection?.selectVoice(id, options);
     }
@@ -1552,7 +1560,8 @@ export class PremiumApp {
         if (this.voiceSelection?.renderVoiceSelects) {
             return this.voiceSelection.renderVoiceSelects();
         }
-        return renderVoiceSelectsView(this.elements, this.state, voices);
+        const stateSnapshot = this.stateManager?.getAll?.() || this.state;
+        return renderVoiceSelectsView(this.elements, stateSnapshot, voices);
     }
 
     renderVoices() {
@@ -1902,6 +1911,7 @@ export class PremiumApp {
     applyMixedLanguageUI(enabled) {
         if (this.state.mixedLanguageUI === enabled) return;
         this.state.mixedLanguageUI = enabled;
+        this.stateManager.set("currentLanguage", enabled ? "en-US" : "ru-RU");
         try {
             navigator.vibrate?.(10);
         } catch {
@@ -1913,7 +1923,6 @@ export class PremiumApp {
         if (this.elements.headerEnToggle) {
             this.elements.headerEnToggle.checked = enabled;
         }
-        this.elements.voiceSelectEnWrap?.classList.toggle("hidden", !enabled);
         this.syncMixedLanguagePayloadFromText();
         const text = document.getElementById("text")?.value || "";
         this.log("mixed_mode_toggle", {
@@ -1925,6 +1934,13 @@ export class PremiumApp {
             text_has_mixed_chars: /[a-zA-Z]/.test(text) && /[а-яА-Я]/.test(text),
         });
         this.notify.show(this.state.mixedLanguageUI ? "🌐 Смешанный режим (RU+EN)" : "Один язык в интерфейсе", "info");
+        this.updateSynthesisHint();
+    }
+
+    handleLanguageChange(language) {
+        const normalized = language === "en-US" ? "en-US" : "ru-RU";
+        this.state.currentLanguage = normalized;
+        this.renderVoiceSelects();
         this.updateSynthesisHint();
     }
 
@@ -2003,6 +2019,10 @@ export class PremiumApp {
     }
 
     async deleteCurrentAudio() {
+        if (this.state.isProcessing || this.stateManager?.get("isProcessing")) {
+            this.notify?.show("Дождитесь завершения синтеза", "warning");
+            return;
+        }
         return this.resultCard?.deleteCurrentAudio();
     }
 
@@ -2049,6 +2069,10 @@ export class PremiumApp {
     }
 
     async cleanupFiles(days) {
+        if (this.state.isProcessing || this.stateManager?.get("isProcessing")) {
+            this.notify?.show("Во время синтеза очистка недоступна", "warning");
+            return;
+        }
         const confirmed = await this.openConfirmModal({
             title: "Удалить старые файлы?",
             message: `Будут удалены файлы старше ${days} дней. Действие необратимо.`,
@@ -2059,6 +2083,10 @@ export class PremiumApp {
     }
 
     async deleteAllFiles() {
+        if (this.state.isProcessing || this.stateManager?.get("isProcessing")) {
+            this.notify?.show("Во время синтеза удаление недоступно", "warning");
+            return;
+        }
         const confirmed = await this.openConfirmModal({
             title: "Удалить все аудиофайлы?",
             message: "Это действие нельзя отменить.",
