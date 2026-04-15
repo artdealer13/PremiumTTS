@@ -29,6 +29,7 @@ import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
 import { createPreflightManager } from "./modules/preflightManager.js";
 import { installSynthesisSubmitBindings } from "./modules/synthesisBindings.js";
 import { installVoiceBindings } from "./modules/voiceBindings.js";
+import { installUiTrackingBindings } from "./modules/uiTrackingBindings.js";
 import BootSequence from "./core/BootSequence.js";
 import eventBus from "./core/EventBus.js";
 import EVENTS from "./core/Events.js";
@@ -974,95 +975,7 @@ export class PremiumApp {
         this.setupConfirmModal();
         this.setupPartialSynthesisBadgeToggle();
 
-        document.addEventListener("click", (e) => {
-            const btn = e.target.closest("button, [role='button'], .btn, [data-action]");
-            if (!btn) return;
-
-            const isDisabled = btn.disabled || btn.classList.contains("disabled") ||
-                               btn.getAttribute("aria-disabled") === "true";
-
-            const onclick = btn.getAttribute("onclick") || "";
-            const canBeBlocked =
-                btn.id === "synthesisBtn"
-                || onclick.includes("deleteAllFiles")
-                || onclick.includes("cleanupFiles")
-                || btn.dataset.action === "delete-all"
-                || btn.dataset.action === "cleanup";
-
-            if (isDisabled && canBeBlocked) {
-                const eventPayload = {
-                    event: "click_disabled_button",
-                    severity: "warn",
-                    data: {
-                        id: btn.id || null,
-                        text: btn.textContent?.trim().slice(0, 40) || null,
-                        classes: btn.className || null,
-                    },
-                };
-                window.app?.reportFrontendEvent?.({
-                    ...eventPayload,
-                });
-            }
-        }, { capture: true });
-
-        // Sprint 0.4: disabled-кнопка не получает click — ловим hit-test по области #synthesisBtn
-        document.addEventListener("click", (e) => {
-            const btn = this.elements.synthesisBtn;
-            if (!btn || !btn.disabled) return;
-            const r = btn.getBoundingClientRect();
-            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-            const now = Date.now();
-            if (now - this._lastDisabledSynthToastAt < 2000) return;
-            this._lastDisabledSynthToastAt = now;
-            btn.classList.add("synthesis-btn--shake");
-            setTimeout(() => btn.classList.remove("synthesis-btn--shake"), 300);
-
-            const text = (this.elements.text?.value || "").trim();
-            const len = (this.elements.text?.value || "").length;
-            let msg = "Действие недоступно";
-            if (this.state.isProcessing) {
-                msg = "Синтез уже выполняется, дождитесь завершения";
-            } else if (!text) {
-                msg = "Введите текст или загрузите файл";
-            } else if (len > TEXT_MAX_LENGTH) {
-                msg = `Текст превышает лимит в ${TEXT_MAX_LENGTH} символов`;
-            } else if (this.state.mixedLanguagePayload && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
-                msg = "Выберите голос для синтеза";
-            } else if (!this.state.mixedLanguagePayload && !this.state.selectedVoice) {
-                msg = "Выберите голос для синтеза";
-            }
-            this.notify.show(msg, "warning");
-        }, true);
-
-        const clickLog = [];
-        document.addEventListener("click", (e) => {
-            const now = Date.now();
-            const el = e.target.closest("button, [data-action]");
-            if (!el) return;
-
-            clickLog.push({ el, ts: now });
-            const recent = clickLog.filter((x) => x.el === el && now - x.ts < 1000);
-            if (recent.length >= 3) {
-                const rageKey = [el.id || "", el.className || "", el.textContent?.trim().slice(0, 40) || ""].join("|");
-                const lastTs = this._lastRageClickByElement.get(rageKey) || 0;
-                if (now - lastTs < 3000) {
-                    clickLog.length = 0;
-                    return;
-                }
-                this._lastRageClickByElement.set(rageKey, now);
-                window.app?.reportFrontendEvent?.({
-                    event: "rage_click",
-                    source: "browser",
-                    severity: "warn",
-                    data: {
-                        id: el.id || null,
-                        text: el.textContent?.trim().slice(0, 40) || null,
-                        classes: el.className || null,
-                    },
-                });
-                clickLog.length = 0;
-            }
-        }, { capture: true });
+        installUiTrackingBindings(this);
     }
 
     setupUploadHandlers() {
