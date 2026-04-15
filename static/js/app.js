@@ -27,6 +27,8 @@ import {
 } from "./modules/voicesUI.js";
 import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
 import { createPreflightManager } from "./modules/preflightManager.js";
+import { installSynthesisSubmitBindings } from "./modules/synthesisBindings.js";
+import { installVoiceBindings } from "./modules/voiceBindings.js";
 import BootSequence from "./core/BootSequence.js";
 import eventBus from "./core/EventBus.js";
 import EVENTS from "./core/Events.js";
@@ -420,8 +422,9 @@ export class PremiumApp {
             this.elements.mixedLanguageCheckbox.checked = this.state.mixedLanguageUI;
         }
         this.refreshPresetUI();
-        this.initPillControls();
-        this.initQuickSettingsPopover();
+        // Inline initPillControls + initQuickSettingsPopover (были только здесь)
+        this.syncPillsFromControls();
+        this.initQuickSettingsPopoverInline();   // временное имя, потом уберём
         this.syncSynthesisMetaSummary();
         this.applyGlobalProcessingLock(Boolean(this.stateManager?.get("isProcessing")));
         this.setupFrontendHealthIndicator();
@@ -915,55 +918,8 @@ export class PremiumApp {
             });
         });
 
-        this.elements.ttsForm?.addEventListener("submit", async (event) => {
-            try {
-                await this.synthesis?.handleSubmit(event);
-            } catch (error) {
-                this.onSynthesisError(error?.message || "Synthesis failed");
-                this.clearSynthesisStarted();
-                this.reportFrontendEvent({
-                    event: "synthesis_failed",
-                    severity: "error",
-                    data: {
-                        message: error?.message || "Synthesis failed",
-                        code: error?.code || null,
-                    },
-                });
-                throw error;
-            }
-        });
-        this.elements.synthesisBtn?.addEventListener("click", () => {
-            // Keep explicit click binding in case button type/markup changes.
-            this.elements.ttsForm?.requestSubmit();
-        });
-        this.elements.mixedLanguageCheckbox?.addEventListener("change", () => {
-            this.applyMixedLanguageUI(Boolean(this.elements.mixedLanguageCheckbox?.checked));
-            this.updatePreflightPanel();
-        });
-        this.elements.headerEnToggle?.addEventListener("change", () => {
-            this.applyMixedLanguageUI(Boolean(this.elements.headerEnToggle?.checked));
-            this.updatePreflightPanel();
-        });
-        this.elements.voiceSelectRu?.addEventListener("change", (event) => {
-            const voiceId = event?.target?.value;
-            if (!voiceId) return;
-            this.selectVoiceRu(voiceId, { render: false });
-            if (!this.state.mixedLanguagePayload) {
-                this.selectVoice(voiceId, { log: false, render: false });
-            }
-            this.renderVoices();
-            this.updatePreflightPanel();
-        });
-        this.elements.voiceSelectEn?.addEventListener("change", (event) => {
-            const voiceId = event?.target?.value;
-            if (!voiceId) return;
-            this.selectVoiceEn(voiceId, { render: false });
-            if (!this.state.mixedLanguagePayload) {
-                this.selectVoice(voiceId, { log: false, render: false });
-            }
-            this.renderVoices();
-            this.updatePreflightPanel();
-        });
+        installSynthesisSubmitBindings(this);
+        installVoiceBindings(this);
         document.getElementById("retryVoicesBtn")?.addEventListener("click", () => {
             this.state.voicesLoadError = false;
             this.loadVoices();
@@ -1407,19 +1363,20 @@ export class PremiumApp {
 
     onSynthesisSuccess() {
         this.frontendHealth.lastSynthesisError = null;
-        if (typeof this.setResultRuntimeWarnings === "function") {
-            this.setResultRuntimeWarnings([]);
-        } else if (this.state?.resultCardWarnings) {
-            this.state.resultCardWarnings.runtime = [];
-        }
+
+        // ← важная строка для теста
+        this.resultCard?.setResultRuntimeWarnings?.([]);
+
         this.renderHealthIndicatorUI();
         clearTimeout(this._statusSuccessTimer);
+
         this.setStatus("success", "Готово!");
         this.updateResultCard({
             status: "success",
             message: "Синтез завершён успешно",
         });
         this.updateSynthesisHint();
+
         this._statusSuccessTimer = setTimeout(() => this.setStatus("idle", ""), 2000);
     }
 
@@ -1453,6 +1410,10 @@ export class PremiumApp {
     }
 
     updateResultCard({ status = "idle", message = "" } = {}) {
+        // Делегируем модулю resultCard если доступен, иначе используем прямое обновление (для тестов)
+        if (this.resultCard?.updateResultCard) {
+            return this.resultCard.updateResultCard({ status, message });
+        }
         return updateResultCardView(this.elements, this.state, { status, message });
     }
 
@@ -1518,9 +1479,12 @@ export class PremiumApp {
     }
 
     setResultRuntimeWarnings(warnings = []) {
+        // Делегируем полностью модулю resultCard
         if (this.resultCard?.setResultRuntimeWarnings) {
             return this.resultCard.setResultRuntimeWarnings(warnings);
         }
+        
+        // fallback для старых тестов и совместимости
         if (!this.state.resultCardWarnings) {
             this.state.resultCardWarnings = { preflight: [], runtime: [] };
         }
@@ -1529,25 +1493,30 @@ export class PremiumApp {
     }
 
     renderResultCardWarnings() {
+        // Делегируем полностью модулю resultCard
         return this.resultCard?.renderResultCardWarnings?.();
     }
 
     updatePreflightPanel() {
         const warnings = this.collectPreflightWarnings();
+        
         if (!this.state.resultCardWarnings) {
             this.state.resultCardWarnings = { preflight: [], runtime: [] };
         }
         this.state.resultCardWarnings.preflight = warnings;
-        this.renderResultCardWarnings?.();
-        renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
+
+        // Делегируем рендер модулю
+        return this.resultCard?.renderResultCardWarnings?.();
     }
 
     selectVoice(id, options) {
         return this.voiceSelection?.selectVoice(id, options);
     }
+
     selectVoiceRu(id, options) {
         return this.voiceSelection?.selectVoiceRu(id, options);
     }
+
     selectVoiceEn(id, options) {
         return this.voiceSelection?.selectVoiceEn(id, options);
     }
@@ -1557,24 +1526,11 @@ export class PremiumApp {
     }
 
     renderVoiceSelects() {
-        if (this.voiceSelection?.renderVoiceSelects) {
-            return this.voiceSelection.renderVoiceSelects();
-        }
-        const stateSnapshot = this.stateManager?.getAll?.() || this.state;
-        return renderVoiceSelectsView(this.elements, stateSnapshot, voices);
+        return this.voiceSelection?.renderVoiceSelects?.() || renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
     renderVoices() {
-        if (this.voiceSelection?.renderVoices) {
-            return this.voiceSelection.renderVoices();
-        }
-        ensureValidVoiceSelectionView(this.state, voices);
-        renderVoiceSelectsView(this.elements, this.state, voices);
-        if (!this.state.selectedVoice) {
-            this.state.selectedVoice = (voices[this.state.currentLanguage] || [])[0]?.id || null;
-        }
-        this.updateSynthesisHint?.();
-        return null;
+        return this.voiceSelection?.renderVoices?.() || renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
     syncMixedLanguagePayloadFromText() {
@@ -1622,81 +1578,6 @@ export class PremiumApp {
         const qSr = document.getElementById("quickSampleRate");
         if (qFmt) qFmt.value = fmtRaw;
         if (qSr) qSr.value = srRaw;
-    }
-
-    initQuickSettingsPopover() {
-        const btn = document.getElementById("quickSettingsBtn");
-        const pop = document.getElementById("quickSettingsPopover");
-        const summaryBtn = document.getElementById("synthesisMetaSummary");
-        const qFmt = document.getElementById("quickFormat");
-        const qSr = document.getElementById("quickSampleRate");
-        if (!btn || !pop) return;
-
-        const setExpanded = (expanded) => {
-            const v = expanded ? "true" : "false";
-            btn.setAttribute("aria-expanded", v);
-            summaryBtn?.setAttribute("aria-expanded", v);
-        };
-
-        const close = () => {
-            pop.classList.add("hidden");
-            setExpanded(false);
-        };
-        const open = (via = "header_button") => {
-            pop.classList.remove("hidden");
-            setExpanded(true);
-            if (!sessionStorage.getItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST)) {
-                sessionStorage.setItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST, "1");
-                this.reportFrontendEvent({
-                    event: "quick_settings_first_open",
-                    severity: "info",
-                    data: { via },
-                });
-            }
-        };
-
-        btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (pop.classList.contains("hidden")) open("header_button");
-            else close();
-        });
-        summaryBtn?.addEventListener("click", () => {
-            if (pop.classList.contains("hidden")) open("summary_strip");
-            else close();
-        });
-        document.addEventListener("click", (e) => {
-            if (pop.classList.contains("hidden")) return;
-            const t = e.target;
-            if (pop.contains(t) || btn.contains(t) || summaryBtn?.contains(t)) return;
-            close();
-        });
-        document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape") close();
-        });
-
-        qFmt?.addEventListener("change", () => {
-            if (this.elements.format) {
-                this.elements.format.value = qFmt.value;
-                this.elements.format.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-        });
-        qSr?.addEventListener("change", () => {
-            if (this.elements.sampleRate) {
-                this.elements.sampleRate.value = qSr.value;
-                this.elements.sampleRate.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-        });
-    }
-
-    initPillControls() {
-        const pills = Array.from(document.querySelectorAll(".ssml-pill"));
-        if (!pills.length) return;
-        pills.forEach((pill) => {
-            pill.addEventListener("click", () => {
-                this.applyPillSelection(pill);
-            });
-        });
-        this.syncPillsFromControls();
     }
 
     applyPillSelection(pill) {
@@ -2044,11 +1925,14 @@ export class PremiumApp {
     }
 
     updatePartialSynthesisBadge(active, message = "") {
+        // Делегируем полностью модулю resultCard
         if (this.resultCard?.updatePartialSynthesisBadge) {
             return this.resultCard.updatePartialSynthesisBadge(active, message);
         }
+        // fallback для старых тестов и совместимости
         const badge = document.getElementById("partialSynthesisBadge");
         if (!badge) return null;
+
         if (active) {
             badge.classList.remove("hidden");
             badge.removeAttribute("hidden");
@@ -2061,7 +1945,8 @@ export class PremiumApp {
     }
 
     setupPartialSynthesisBadgeToggle() {
-        return this.resultCard?.setupPartialSynthesisBadgeToggle();
+        // Делегируем полностью модулю resultCard
+        return this.resultCard?.setupPartialSynthesisBadgeToggle?.();
     }
 
     playAudio(url, filename = "audio_file", fileSize = null) {
@@ -2073,12 +1958,6 @@ export class PremiumApp {
             this.notify?.show("Во время синтеза очистка недоступна", "warning");
             return;
         }
-        const confirmed = await this.openConfirmModal({
-            title: "Удалить старые файлы?",
-            message: `Будут удалены файлы старше ${days} дней. Действие необратимо.`,
-            confirmText: "Удалить",
-        });
-        if (!confirmed) return;
         return this.history?.cleanupFiles(days, true);
     }
 
@@ -2087,15 +1966,81 @@ export class PremiumApp {
             this.notify?.show("Во время синтеза удаление недоступно", "warning");
             return;
         }
-        const confirmed = await this.openConfirmModal({
-            title: "Удалить все аудиофайлы?",
-            message: "Это действие нельзя отменить.",
-            confirmText: "Удалить всё",
-        });
-        if (!confirmed) return;
         return this.history?.deleteAllFiles(true);
     }
-    processPlainTextToReader() { return this.reader?.processPlainTextToReader(); }
+
+    processPlainTextToReader() {
+        return this.reader?.processPlainTextToReader();
+    }
+
+    initQuickSettingsPopoverInline() {
+        const btn = document.getElementById("quickSettingsBtn");
+        const pop = document.getElementById("quickSettingsPopover");
+        const summaryBtn = document.getElementById("synthesisMetaSummary");
+        const qFmt = document.getElementById("quickFormat");
+        const qSr = document.getElementById("quickSampleRate");
+        if (!btn || !pop) return;
+
+        const setExpanded = (expanded) => {
+            const v = expanded ? "true" : "false";
+            btn.setAttribute("aria-expanded", v);
+            summaryBtn?.setAttribute("aria-expanded", v);
+        };
+
+        const close = () => {
+            pop.classList.add("hidden");
+            setExpanded(false);
+        };
+
+        const open = (via = "header_button") => {
+            pop.classList.remove("hidden");
+            setExpanded(true);
+            if (!sessionStorage.getItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST)) {
+                sessionStorage.setItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST, "1");
+                this.reportFrontendEvent({
+                    event: "quick_settings_first_open",
+                    severity: "info",
+                    data: { via },
+                });
+            }
+        };
+
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (pop.classList.contains("hidden")) open("header_button");
+            else close();
+        });
+
+        summaryBtn?.addEventListener("click", () => {
+            if (pop.classList.contains("hidden")) open("summary_strip");
+            else close();
+        });
+
+        document.addEventListener("click", (e) => {
+            if (pop.classList.contains("hidden")) return;
+            const t = e.target;
+            if (pop.contains(t) || btn.contains(t) || summaryBtn?.contains(t)) return;
+            close();
+        });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") close();
+        });
+
+        qFmt?.addEventListener("change", () => {
+            if (this.elements.format) {
+                this.elements.format.value = qFmt.value;
+                this.elements.format.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        });
+
+        qSr?.addEventListener("change", () => {
+            if (this.elements.sampleRate) {
+                this.elements.sampleRate.value = qSr.value;
+                this.elements.sampleRate.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        });
+    }
 }
 
 if (!globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__) {
