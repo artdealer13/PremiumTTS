@@ -643,6 +643,69 @@ class YandexClient:
             },
         },
     }
+    # ==================== QUALITY PROFILES v3 ====================
+    _AUTO_SSML_MIN_CHARS = 120
+
+    _VOICE_QUALITY_PRESETS = {
+        "alena": {"speed": 0.98, "pitch_shift": 16, "preferred_roles": ("neutral", "good")},
+        "marina": {"speed": 1.00, "pitch_shift": 18, "preferred_roles": ("friendly", "neutral")},
+        "dasha": {"speed": 1.02, "pitch_shift": 26, "preferred_roles": ("cheerful", "friendly")},
+        "kirill": {"speed": 0.99, "pitch_shift": 12, "preferred_roles": ("neutral", "strict")},
+        "alexander": {"speed": 0.97, "pitch_shift": 10, "preferred_roles": ("neutral", "oratory")},
+        "default": {"speed": 1.00, "pitch_shift": 0, "preferred_roles": ("neutral",)},
+    }
+
+    @classmethod
+    def _clamp_speed(cls, speed: str | float | None) -> str:
+        try:
+            value = float(speed) if speed is not None else 1.0
+        except (TypeError, ValueError):
+            value = 1.0
+        value = max(0.65, min(1.35, value))
+        return f"{value:.2f}"
+
+    @classmethod
+    def _clamp_pitch_shift(cls, pitch: int | str | None) -> int:
+        try:
+            value = int(pitch) if pitch is not None else 0
+        except (TypeError, ValueError):
+            value = 0
+        return max(-220, min(220, value))
+
+    def _resolve_quality_profile(
+        self,
+        text: str,
+        voice: str,
+        style: str | None,
+        speed: str | None,
+        pitch_shift: int | None,
+    ) -> tuple[str, int, str | None, bool]:
+        """Возвращает (speed, pitch_shift, role, use_ssml)."""
+        voice_norm = (voice or "").strip().lower()
+        preset = self._VOICE_QUALITY_PRESETS.get(voice_norm, self._VOICE_QUALITY_PRESETS["default"])
+
+        resolved_speed = self._clamp_speed(speed or preset["speed"])
+        resolved_pitch = self._clamp_pitch_shift(pitch_shift or preset["pitch_shift"])
+
+        # Авто-роль
+        role = None
+        if not style or style == "default":
+            for candidate in preset["preferred_roles"]:
+                role = self._select_compatible_role(voice, candidate) or candidate
+                break
+        else:
+            role = self._select_compatible_role(voice, style) or style
+
+        # Авто-SSML для длинных текстов
+        force_ssml = len((text or "").strip()) >= self._AUTO_SSML_MIN_CHARS
+        use_ssml = force_ssml
+
+        logger.info(
+            f"[QUALITY] voice={voice_norm} speed={resolved_speed} "
+            f"pitch={resolved_pitch} role={role} ssml={use_ssml}"
+        )
+        return resolved_speed, resolved_pitch, role, use_ssml
+
     _QUALITY_FALLBACK_CODES = set(TTS_QUALITY_REASON_CODES)
     _AVAILABILITY_FALLBACK_CODES = set(TTS_AVAILABILITY_REASON_CODES)
     _ALL_FALLBACK_CODES = set(TTS_ALL_FALLBACK_REASON_CODES)
@@ -1508,6 +1571,22 @@ class YandexClient:
         elif style and style != "default":
             effective_role = style
 
+        # === QUALITY PROFILE RESOLVER ===
+        resolved_speed, resolved_pitch, resolved_role, effective_use_ssml = (
+            self._resolve_quality_profile(
+                text=text,
+                voice=voice,
+                style=style,
+                speed=speed,
+                pitch_shift=pitch_shift,
+            )
+        )
+        effective_use_ssml = bool(use_ssml or effective_use_ssml)
+        speed = resolved_speed
+        pitch_shift = resolved_pitch
+        if resolved_role and resolved_role != "default":
+            effective_role = resolved_role
+
         use_v3 = self._should_use_v3(normalized_voice, effective_role)
 
         # Build common data dict
@@ -1519,7 +1598,7 @@ class YandexClient:
             "speed": speed,
             "emotion": effective_emotion,
         }
-        if use_ssml:
+        if effective_use_ssml:
             data["ssml"] = self._build_legacy_ssml(text)
         else:
             data["text"] = text
@@ -1561,7 +1640,7 @@ class YandexClient:
                         folder_id=folder_id,
                         speed=speed,
                         role=effective_role,
-                        use_ssml=use_ssml,
+                        use_ssml=effective_use_ssml,
                         pitch_shift=pitch_shift,
                         request_timeout=request_timeout,
                         ultra_intensity=resolved_ultra_intensity,
