@@ -1,4 +1,5 @@
 import hashlib
+import html
 import json
 import logging
 import re
@@ -121,6 +122,122 @@ def register_static_routes(app, service: Any) -> None:
             indexed_new += 1
 
         return {"checked": checked, "updated": updated, "indexed_new": indexed_new}
+
+    async def _collect_history_payload(request: Request) -> tuple[list[dict[str, Any]], str]:
+        session_id = request.cookies.get("session_id")
+        source = "global_fallback"
+        files = []
+
+        if session_id:
+            user_id = await async_get_or_create_user(session_id)
+            files = await async_get_user_files(user_id)
+            source = "session"
+
+        if not files:
+            files = await async_get_recent_audio_files(limit=300)
+            source = "global_fallback"
+
+        audio_dir = service.config.audio_dir.resolve()
+        visible_files = []
+
+        for row in files:
+            filename = (row or {}).get("filename")
+            if not filename:
+                continue
+
+            file_path = (audio_dir / filename).resolve()
+            if file_path.parent != audio_dir:
+                continue
+            status, size = _history_status_from_file(file_path)
+
+            item = dict(row)
+            created = row.get("created_at")
+            created_dt = None
+            if isinstance(created, str):
+                try:
+                    created_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                except ValueError:
+                    created_dt = None
+            item["display_name"] = _display_name_from_meta(
+                created_at=created_dt,
+                filename=filename,
+                text_preview=str(row.get("text_preview") or ""),
+                voice=str(row.get("voice") or ""),
+                language=str(row.get("language") or ""),
+            )
+            item["status"] = status
+            item["file_size"] = int(size or row.get("file_size") or 0)
+            item["can_retry"] = status in {"missing", "corrupt"}
+            item["file_url"] = f"/audio/{quote(filename)}" if status == "ready" else None
+            visible_files.append(item)
+
+        return visible_files, source
+
+    def _render_history_cards_html(items: list[dict[str, Any]]) -> str:
+        if not items:
+            return (
+                '<article class="history-synth-card history-synth-card--empty" data-history-card>'
+                "<p>История пока пуста. Первый синтез появится здесь.</p>"
+                "</article>"
+            )
+
+        status_labels = {
+            "ready": "Готов",
+            "missing": "Нет файла",
+            "corrupt": "Поврежден",
+        }
+
+        cards: list[str] = []
+        for item in items:
+            filename = str(item.get("filename") or "")
+            key = html.escape(filename, quote=True)
+            preview = html.escape(str(item.get("text_preview") or "").strip() or "Без превью")
+            created_raw = str(item.get("created_at") or "")
+            created = html.escape(created_raw.replace("T", " ").replace("Z", "")[:19] or "-")
+            voice = html.escape(str(item.get("voice") or "-").strip() or "-")
+            size_bytes = int(item.get("file_size") or 0)
+            size = f"{size_bytes / 1024 / 1024:.1f} MB" if size_bytes > 0 else "-"
+            status = str(item.get("status") or "ready")
+            status_label = html.escape(status_labels.get(status, status))
+            file_url = str(item.get("file_url") or "")
+            safe_url = html.escape(file_url, quote=True)
+            can_retry = bool(item.get("can_retry"))
+            retry_hidden = "" if can_retry else " hidden"
+            retry_aria = "Повторить синтез"
+
+            cards.append(
+                (
+                    '<article class="history-synth-card" data-history-card data-history-card-id="{key}">'
+                    '<div class="history-synth-card__player" data-card-player></div>'
+                    '<div class="history-synth-card__content">'
+                    '<p class="history-synth-card__preview" data-card-preview>{preview}</p>'
+                    '<div class="history-synth-card__meta">'
+                    "<span data-card-date>{created}</span>"
+                    "<span data-card-voice>{voice}</span>"
+                    "<span data-card-size>{size}</span>"
+                    '<span data-card-status class="history-status-pill">{status_label}</span>'
+                    "</div>"
+                    "</div>"
+                    '<div class="history-synth-card__actions">'
+                    '<a class="history-card-btn" data-card-download href="{safe_url}" download>Скачать</a>'
+                    '<button type="button" class="history-card-btn history-card-btn--retry" data-retry-key="{key}" aria-label="{retry_aria}"{retry_hidden}>Повторить</button>'
+                    '<button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="{key}" aria-label="Удалить">Удалить</button>'
+                    "</div>"
+                    "</article>"
+                ).format(
+                    key=key,
+                    preview=preview,
+                    created=created,
+                    voice=voice,
+                    size=size,
+                    status_label=status_label,
+                    safe_url=safe_url,
+                    retry_aria=retry_aria,
+                    retry_hidden=retry_hidden,
+                )
+            )
+
+        return "".join(cards)
 
     frontend_diag = {
         "error_count": 0,
@@ -287,54 +404,31 @@ def register_static_routes(app, service: Any) -> None:
 
     @app.get("/api/history")
     async def get_history(request: Request):
-        session_id = request.cookies.get("session_id")
-        source = "global_fallback"
-        files = []
-
-        if session_id:
-            user_id = await async_get_or_create_user(session_id)
-            files = await async_get_user_files(user_id)
-            source = "session"
-
-        if not files:
-            files = await async_get_recent_audio_files(limit=300)
-            source = "global_fallback"
-
-        audio_dir = service.config.audio_dir.resolve()
-        visible_files = []
-
-        for row in files:
-            filename = (row or {}).get("filename")
-            if not filename:
-                continue
-
-            file_path = (audio_dir / filename).resolve()
-            if file_path.parent != audio_dir:
-                continue
-            status, size = _history_status_from_file(file_path)
-
-            item = dict(row)
-            created = row.get("created_at")
-            created_dt = None
-            if isinstance(created, str):
-                try:
-                    created_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-                except ValueError:
-                    created_dt = None
-            item["display_name"] = _display_name_from_meta(
-                created_at=created_dt,
-                filename=filename,
-                text_preview=str(row.get("text_preview") or ""),
-                voice=str(row.get("voice") or ""),
-                language=str(row.get("language") or ""),
-            )
-            item["status"] = status
-            item["file_size"] = int(size or row.get("file_size") or 0)
-            item["can_retry"] = status in {"missing", "corrupt"}
-            item["file_url"] = f"/audio/{quote(filename)}" if status == "ready" else None
-            visible_files.append(item)
+        visible_files, source = await _collect_history_payload(request)
 
         return {"files": visible_files, "source": source}
+
+    @app.get("/partials/history", response_class=HTMLResponse)
+    async def partial_history(request: Request):
+        visible_files, _ = await _collect_history_payload(request)
+        items_html = _render_history_cards_html(visible_files)
+        fragment_template = service.config.templates_dir / "history_fragment.html"
+
+        try:
+            with open(fragment_template, "r", encoding="utf-8") as f:
+                rendered = (
+                    f.read()
+                    .replace("{{ history_count }}", str(len(visible_files)))
+                    .replace("{{ history_items }}", items_html)
+                )
+        except (FileNotFoundError, OSError):
+            rendered = (
+                '<div id="history-list-container">'
+                '<div id="unifiedHistoryList" class="history-cards-grid" aria-live="polite" data-history-count="{count}">{items}</div>'
+                "</div>"
+            ).format(count=len(visible_files), items=items_html)
+
+        return HTMLResponse(content=rendered)
 
     @app.post("/history/repair")
     async def repair_history_index():

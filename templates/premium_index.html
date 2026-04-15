@@ -14,6 +14,8 @@
     <link rel="stylesheet" href="/static/css/highlight-player.css?v={{ css_v2 }}">
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/magnolia-tokens.css?v={{ css_v }}">
+    <script src="/static/js/htmx.min.js"></script>
+    <link rel="stylesheet" href="/static/css/tailwind.generated.css">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
@@ -358,8 +360,23 @@
             <div class="history-section-head">
                 <h3 class="history-section-title m-0">История синтезов</h3>
                 <span id="historyCount" class="history-count-num">0</span>
+                <button
+                    type="button"
+                    id="refreshHistoryBtn"
+                    class="history-card-btn"
+                    onclick="if (!window.htmx) { window.app?.history?.loadAll?.(); }"
+                    hx-get="/partials/history"
+                    hx-target="#history-list-container"
+                    hx-swap="outerHTML"
+                    hx-indicator=".htmx-indicator"
+                >
+                    Refresh History
+                </button>
+                <span class="htmx-indicator text-xs text-slate-400">Обновляем...</span>
             </div>
-            <div id="unifiedHistoryList" class="history-cards-grid" aria-live="polite"></div>
+            <div id="history-list-container">
+                <div id="unifiedHistoryList" class="history-cards-grid" aria-live="polite"></div>
+            </div>
 
             <template id="historyCardTemplate">
                 <article class="history-synth-card" data-history-card>
@@ -434,6 +451,27 @@
 
     <script src="/static/js/highlight-player.js?v=20260219-polish1"></script>
     <script src="https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.min.js"></script>
+    <script>
+        document.body.addEventListener("htmx:afterSwap", (event) => {
+            const target = event?.detail?.target;
+            if (!target || target.id !== "history-list-container") {
+                return;
+            }
+
+            const app = window.app;
+            const list = document.getElementById("unifiedHistoryList");
+            if (app && list) {
+                app.elements.unifiedHistoryList = list;
+                app.history?.bind?.();
+
+                const countEl = document.getElementById("historyCount");
+                const countAttr = Number(list.getAttribute("data-history-count") || "0");
+                if (countEl && Number.isFinite(countAttr)) {
+                    countEl.textContent = String(countAttr);
+                }
+            }
+        });
+    </script>
     <script type="module" src="/static/js/app.js?v=20260409-voicesfix1"></script>
 </body>
 </html> 
