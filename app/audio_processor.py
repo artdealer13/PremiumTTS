@@ -8,6 +8,8 @@ import threading
 import wave
 from typing import List
 from pydub import AudioSegment
+from pydub.effects import normalize
+from pydub.silence import detect_nonsilent
 from pydub.exceptions import CouldntDecodeError
 
 try:
@@ -225,6 +227,10 @@ class AudioProcessor:
                 combined += pause
             combined += segment
 
+        # === POST-PROCESSING ===
+        combined = self._trim_edges(combined)
+        combined = self._normalize_target_dbfs(combined, target_dbfs=-16.0)
+
         # Export
         buffer = io.BytesIO()
         if format == "oggopus":
@@ -241,3 +247,36 @@ class AudioProcessor:
             )
 
         return buffer.getvalue()
+
+    @staticmethod
+    def _trim_edges(
+        segment: AudioSegment,
+        silence_thresh_db: int = -45,
+        min_silence_ms: int = 90,
+        keep_ms: int = 60,
+    ) -> AudioSegment:
+        """Убирает тишину по краям аудио."""
+        ranges = detect_nonsilent(
+            segment,
+            min_silence_len=min_silence_ms,
+            silence_thresh=silence_thresh_db,
+        )
+        if not ranges:
+            return segment
+        start = max(0, ranges[0][0] - keep_ms)
+        end = min(len(segment), ranges[-1][1] + keep_ms)
+        return segment[start:end]
+
+    @staticmethod
+    def _normalize_target_dbfs(
+        segment: AudioSegment,
+        target_dbfs: float = -16.0,
+        max_gain_db: float = 8.0,
+    ) -> AudioSegment:
+        """Нормализует громкость до целевого уровня."""
+        if len(segment) == 0:
+            return segment
+        normalized = normalize(segment)
+        delta = target_dbfs - normalized.dBFS
+        delta = max(-max_gain_db, min(max_gain_db, delta))
+        return normalized.apply_gain(delta)
