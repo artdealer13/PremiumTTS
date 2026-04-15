@@ -77,6 +77,23 @@ class AppSettings(BaseSettings):
         default="service_account_key.json", description="Path to service account key file"
     )
 
+    YANDEX_LUFS_NORMALIZATION: bool = Field(
+        default=True,
+        description="Use LUFS loudness normalization in SpeechKit v3 for more consistent perceived volume",
+    )
+
+    YANDEX_USE_VOLUME_HINT: bool = Field(
+        default=True,
+        description="Include volume hint in SpeechKit v3 request hints",
+    )
+
+    YANDEX_UNIFIED_SSML_THRESHOLD: int = Field(
+        default=300,
+        ge=1,
+        le=10000,
+        description="Unified auto-SSML threshold (characters) used across routes and client",
+    )
+
     # ============ Audio Settings ============
 
     audio_files_dir: str = Field(

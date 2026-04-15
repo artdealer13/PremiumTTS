@@ -26,9 +26,6 @@ from .middleware.rate_limit import limiter
 from .services.synthesis_engine import build_partial_synthesis_status
 
 
-AUTO_SSML_CHARS_THRESHOLD = 300
-
-
 def register_synth_routes(app, service: Any) -> None:
     progress_states: dict[str, dict[str, Any]] = {}
     known_request_ids: set[str] = set()
@@ -128,7 +125,7 @@ def register_synth_routes(app, service: Any) -> None:
 
     def _resolve_effective_ssml(text: str, use_ssml: bool) -> Tuple[bool, bool]:
         text_len = len((text or "").strip())
-        auto_enabled = (not use_ssml) and text_len > AUTO_SSML_CHARS_THRESHOLD
+        auto_enabled = (not use_ssml) and text_len > settings.YANDEX_UNIFIED_SSML_THRESHOLD
         return use_ssml or auto_enabled, auto_enabled
 
     def _augment_tts_user_message(message: str, voice: str, style: str) -> str:
@@ -176,6 +173,7 @@ def register_synth_routes(app, service: Any) -> None:
         emotion: str,
         style: str,
         use_ssml: bool,
+        volume: float,
         pitch_shift: int,
         voice_ru: str,
         voice_en: str,
@@ -196,6 +194,7 @@ def register_synth_routes(app, service: Any) -> None:
             emotion=emotion,
             style=style,
             use_ssml=use_ssml,
+            volume=volume,
             pitch_shift=pitch_shift,
             tts_client=tts_client,
             request_id=request_id,
@@ -292,6 +291,7 @@ def register_synth_routes(app, service: Any) -> None:
         emotion: str = Form("neutral"),
         style: str = Form("default"),
         useSsml: bool = Form(False),
+        volume: float = Form(0.0),
         pitchShift: int = Form(0),
         requestId: Optional[str] = Form(None),
     ):
@@ -326,7 +326,7 @@ def register_synth_routes(app, service: Any) -> None:
         effective_use_ssml, ssml_auto_enabled = _resolve_effective_ssml(text, useSsml)
         provider_used, tts_client = service.resolve_provider_for_text(text)
         logger.info(
-            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={effective_use_ssml}, ssml_auto={ssml_auto_enabled}, pitch_shift={pitchShift}, output_type={output_type}, provider_used={provider_used}"
+            f"Synthesis: lang={language}, voice={voice}, voice_ru={voice_ru}, voice_en={voice_en}, speed={speed}, emotion={emotion}, style={style}, use_ssml={effective_use_ssml}, ssml_auto={ssml_auto_enabled}, volume={volume}, pitch_shift={pitchShift}, output_type={output_type}, provider_used={provider_used}"
         )
 
         try:
@@ -348,6 +348,7 @@ def register_synth_routes(app, service: Any) -> None:
                     emotion=emotion,
                     style=style,
                     use_ssml=effective_use_ssml,
+                    volume=volume,
                     pitch_shift=pitchShift,
                     voice_ru=voice_ru,
                     voice_en=voice_en,
@@ -569,6 +570,7 @@ def register_synth_routes(app, service: Any) -> None:
         emotion: str = Form("neutral"),
         style: str = Form("default"),
         useSsml: bool = Form(False),
+        volume: float = Form(0.0),
         pitchShift: int = Form(0),
         requestId: Optional[str] = Form(None),
     ):
@@ -622,6 +624,7 @@ def register_synth_routes(app, service: Any) -> None:
                     emotion=emotion,
                     style=style,
                     use_ssml=effective_use_ssml,
+                    volume=volume,
                     pitch_shift=pitchShift,
                     voice_ru=voice_ru,
                     voice_en=voice_en,

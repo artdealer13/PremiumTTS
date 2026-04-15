@@ -798,6 +798,86 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_v3_request_uses_lufs_and_volume_hint_when_toggles_enabled(self):
+        """v3 body should use LUFS and include volume hint when feature toggles are enabled."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    mock_settings.YANDEX_LUFS_NORMALIZATION = True
+                    mock_settings.YANDEX_USE_VOLUME_HINT = True
+
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="cheerful",
+                        volume=3.0,
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            body = mock_post.call_args.kwargs["json"]
+            self.assertEqual(body["loudnessNormalizationType"], "LUFS")
+            hints = body.get("hints", [])
+            self.assertTrue(any(h.get("volume") == 3.0 for h in hints if isinstance(h, dict)))
+
+        asyncio.run(run())
+
+    def test_v3_request_uses_max_peak_and_omits_volume_hint_when_disabled(self):
+        """v3 body should fallback to MAX_PEAK and skip volume hint when toggles are disabled."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    mock_settings.YANDEX_LUFS_NORMALIZATION = False
+                    mock_settings.YANDEX_USE_VOLUME_HINT = False
+
+                    out = await self.client.synthesize(
+                        text="test",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="cheerful",
+                        volume=3.0,
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            body = mock_post.call_args.kwargs["json"]
+            self.assertEqual(body["loudnessNormalizationType"], "MAX_PEAK")
+            hints = body.get("hints", [])
+            self.assertFalse(any("volume" in h for h in hints if isinstance(h, dict)))
+
+        asyncio.run(run())
+
     def test_premium_voice_with_default_style_uses_v3_endpoint(self):
         """Premium voice should use v3 even with default style and neutral emotion."""
 

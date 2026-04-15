@@ -9,13 +9,14 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Magnolia Voice Studio</title>
     <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/static/icons/icon-192.svg" type="image/svg+xml">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/tailwind.min.css?v={{ css_tw }}">
     <link rel="stylesheet" href="/static/css/highlight-player.css?v={{ css_v2 }}">
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/magnolia-tokens.css?v={{ css_v }}">
     <script src="/static/js/htmx.min.js"></script>
-    <link rel="stylesheet" href="/static/css/tailwind.generated.css">
+    <link rel="stylesheet" href="/static/css/tailwind.generated.css?v={{ css_tw_generated }}">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
@@ -148,8 +149,8 @@
                     <span id="fileUploadStatus" class="file-upload-status-inline" aria-live="polite"></span>
                 </div>
 
-                <div id="preflightPanel" class="preflight-panel hidden" role="status" aria-live="polite" hidden>
-                    <ul id="preflightList" class="preflight-panel__list"></ul>
+                <div id="preflightPanel" class="preflight-panel hidden mt-3 rounded-xl border border-brand-500/30 bg-slate-900/75 p-3 shadow-[0_10px_30px_rgba(23,70,162,0.2)] backdrop-blur-sm" role="status" aria-live="polite" hidden>
+                    <ul id="preflightList" class="preflight-panel__list space-y-2 text-xs text-slate-200 [&>li]:rounded-lg [&>li]:border [&>li]:border-white/10 [&>li]:bg-slate-800/60 [&>li]:px-3 [&>li]:py-2"></ul>
                 </div>
 
                 <!-- Sprint S1: формат и частота без открытия ⚙; клик открывает quick settings -->
@@ -197,11 +198,13 @@
                 </select>
                 <select id="style" name="style" class="hidden">
                     <option value="default" selected>Default</option>
+                    <option value="neutral">Neutral</option>
+                    <option value="good">Good</option>
                     <option value="friendly">Friendly</option>
+                    <option value="cheerful">Cheerful</option>
                     <option value="strict">Strict</option>
                     <option value="whisper">Whisper</option>
-                    <option value="modern">Modern</option>
-                    <option value="classic">Classic</option>
+                    <option value="oratory">Oratory</option>
                 </select>
                 <input type="checkbox" id="useSsml" name="useSsml" class="hidden">
                 <input type="radio" name="outputType" value="combined" checked class="hidden">
@@ -213,22 +216,28 @@
             <section class="form-section synthesis-action-wrap synthesis-action-wrap--minimal">
                 <div class="synthesis-primary-slot">
                     <button type="submit" id="synthesisBtn"
-                        class="btn-primary"
+                        class="btn-primary inline-flex items-center gap-2 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-60"
                         aria-label="Запустить синтез речи"
                         title="Синтезировать (Ctrl+Enter или ⌘+Enter)">
-                        Синтезировать
+                        <span id="synthesisBtnSpinner" class="hidden h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                        <span id="synthesisBtnLabel">Синтезировать</span>
                     </button>
-                    <button type="button" id="cancelBtn" class="btn-secondary hidden" hidden aria-label="Отменить синтез">
+                    <button type="button" id="cancelBtn" class="btn-secondary hidden transition-all duration-300" hidden aria-label="Отменить синтез">
                         Отменить
                     </button>
                 </div>
 
-                <div id="statusPanel" class="hidden synthesis-status-panel-hidden synthesis-status-panel mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-3 text-sm" aria-hidden="true">
+                <div id="statusPanel" class="hidden synthesis-status-panel-hidden synthesis-status-panel mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-3 text-sm transition-all duration-300" aria-hidden="true">
                     <div class="status-idle text-slate-300">Готово к синтезу</div>
                     <div class="status-processing hidden text-amber-300">Обрабатываем...</div>
                     <div class="status-success hidden text-emerald-300">Успех: файл создан</div>
                     <div class="status-error hidden text-rose-300">Ошибка: <span id="statusErrorText">—</span></div>
                     <div id="statusMessage" class="status-message mt-2"></div>
+                    <div id="statusRetryWrap" class="hidden mt-3">
+                        <button id="synthesisRetryBtn" type="button" class="inline-flex items-center rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-100 transition-colors duration-200 hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/40">
+                            Retry
+                        </button>
+                    </div>
                     <div id="bootProgress" class="boot-progress hidden" aria-hidden="true">
                         <div class="boot-progress__head">
                             <span id="bootProgressLabel">Подготовка запуска...</span>
@@ -246,7 +255,7 @@
                     </div>
                 </div>
 
-                <div id="progressSection" class="progress-section hidden mt-4">
+                <div id="progressSection" class="progress-section hidden mt-4 transition-all duration-300">
                     <div class="synth-loading-card" role="status" aria-live="polite">
                         <div class="synth-loading-card__head">
                             <span class="synth-loading-card__title">Синтез...</span>
@@ -356,14 +365,14 @@
             </div>
         </section>
 
-        <section class="history-section files-section rounded-2xl ring-1 ring-white/10">
-            <div class="history-section-head">
+        <section class="history-section files-section rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900/70 to-slate-950/70 p-4 shadow-[0_18px_45px_rgba(2,6,23,0.42)] ring-1 ring-white/5 backdrop-blur-sm">
+            <div class="history-section-head mb-3 flex items-center gap-3 flex-wrap">
                 <h3 class="history-section-title m-0">История синтезов</h3>
-                <span id="historyCount" class="history-count-num">0</span>
+                <span id="historyCount" class="history-count-num inline-flex items-center rounded-full border border-brand-500/35 bg-brand-500/15 px-2.5 py-1 text-xs font-semibold text-brand-50">0</span>
                 <button
                     type="button"
                     id="refreshHistoryBtn"
-                    class="history-card-btn"
+                    class="history-card-btn inline-flex items-center rounded-xl border border-brand-500/45 bg-brand-500/20 px-3 py-1.5 text-xs font-semibold text-brand-50 shadow-[0_10px_26px_rgba(23,70,162,0.24)] transition-all duration-300 hover:-translate-y-0.5 hover:bg-brand-500/35 hover:shadow-[0_14px_32px_rgba(23,70,162,0.3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
                     onclick="if (!window.htmx) { window.app?.history?.loadAll?.(); }"
                     hx-get="/partials/history"
                     hx-target="#history-list-container"
@@ -372,28 +381,28 @@
                 >
                     Refresh History
                 </button>
-                <span class="htmx-indicator text-xs text-slate-400">Обновляем...</span>
+                <span class="htmx-indicator inline-flex items-center rounded-full border border-white/10 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300">Обновляем...</span>
             </div>
             <div id="history-list-container">
-                <div id="unifiedHistoryList" class="history-cards-grid" aria-live="polite"></div>
+                <div id="unifiedHistoryList" class="history-cards-grid grid gap-3 sm:grid-cols-2" aria-live="polite"></div>
             </div>
 
             <template id="historyCardTemplate">
-                <article class="history-synth-card" data-history-card>
-                    <div class="history-synth-card__player" data-card-player></div>
-                    <div class="history-synth-card__content">
-                        <p class="history-synth-card__preview" data-card-preview></p>
-                        <div class="history-synth-card__meta">
-                            <span data-card-date></span>
-                            <span data-card-voice></span>
-                            <span data-card-size></span>
-                            <span data-card-status class="history-status-pill"></span>
+                <article class="history-synth-card group relative overflow-hidden rounded-2xl border border-white/10 bg-slate-900/75 p-4 shadow-[0_12px_35px_rgba(2,6,23,0.36)] transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-[0_18px_42px_rgba(23,70,162,0.28)] focus-within:ring-2 focus-within:ring-brand-500/40" data-history-card>
+                    <div class="history-synth-card__player mb-3 rounded-xl border border-white/10 bg-slate-950/70 p-2" data-card-player></div>
+                    <div class="history-synth-card__content min-w-0">
+                        <p class="history-synth-card__preview truncate text-sm font-medium text-slate-100" data-card-preview></p>
+                        <div class="history-synth-card__meta mt-2 flex flex-wrap gap-2 text-xs text-slate-400">
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-date></span>
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-voice></span>
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-size></span>
+                            <span data-card-status class="history-status-pill inline-flex items-center rounded-full border border-brand-500/30 bg-brand-500/15 px-2 py-1 text-[11px] font-semibold text-brand-50"></span>
                         </div>
                     </div>
-                    <div class="history-synth-card__actions">
-                        <a class="history-card-btn" data-card-download href="#" download>Скачать</a>
-                        <button type="button" class="history-card-btn history-card-btn--retry" data-retry-key="" aria-label="Повторить синтез" hidden>Повторить</button>
-                        <button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="" aria-label="Удалить">Удалить</button>
+                    <div class="history-synth-card__actions mt-3 flex flex-wrap gap-2">
+                        <a class="history-card-btn inline-flex items-center rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40" data-card-download href="#" download>Скачать</a>
+                        <button type="button" class="history-card-btn history-card-btn--retry inline-flex items-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition-colors duration-200 hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/40" data-retry-key="" aria-label="Повторить синтез" hidden>Повторить</button>
+                        <button type="button" class="history-card-btn history-card-btn--delete inline-flex items-center rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-100 transition-colors duration-200 hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/40" data-remove-key="" aria-label="Удалить">Удалить</button>
                     </div>
                 </article>
             </template>
@@ -449,7 +458,7 @@
         </div>
     </div>
 
-    <script src="/static/js/highlight-player.js?v=20260219-polish1"></script>
+    <script src="/static/js/highlight-player.js?v={{ js_highlight_v }}"></script>
     <script src="https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.min.js"></script>
     <script>
         document.body.addEventListener("htmx:afterSwap", (event) => {
@@ -472,6 +481,6 @@
             }
         });
     </script>
-    <script type="module" src="/static/js/app.js?v=20260409-voicesfix1"></script>
+    <script type="module" src="/static/js/app.js?v={{ js_app_v }}"></script>
 </body>
 </html> 

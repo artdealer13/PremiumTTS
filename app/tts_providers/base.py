@@ -34,6 +34,7 @@ class TTSProvider(ABC):
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         **kwargs: Any,
     ) -> bytes:
         raise NotImplementedError
@@ -53,6 +54,7 @@ class TTSProvider(ABC):
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         **kwargs: Any,
     ) -> bytes:
         raise NotImplementedError
@@ -71,6 +73,7 @@ class TTSProvider(ABC):
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         request_id: Optional[str] = None,
         session_id: Optional[str] = None,
         max_transport_retries: int = 3,
@@ -89,6 +92,7 @@ class TTSProvider(ABC):
             style=style,
             use_ssml=use_ssml,
             pitch_shift=pitch_shift,
+            volume=volume,
             request_id=request_id,
             session_id=session_id,
             max_transport_retries=max_transport_retries,

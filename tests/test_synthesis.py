@@ -415,7 +415,7 @@ class TestSynthesisPipeline(unittest.TestCase):
         mock_engine.assert_called_once()
 
     def test_run_forwards_allow_quality_degradation_to_engine(self):
-        """Pipeline should pass allow_quality_degradation flag to synthesis engine."""
+        """Pipeline should pass allow_quality_degradation and volume to synthesis engine."""
         with patch("app.synthesis.engine_synthesize_segments") as mock_engine:
             mock_engine.return_value = (
                 [b"\xff\xfb\x90\x00" + b"\x00" * 200],
@@ -433,10 +433,12 @@ class TestSynthesisPipeline(unittest.TestCase):
                     sample_rate="48000",
                     language="ru-RU",
                     allow_quality_degradation=False,
+                    volume=2.5,
                 )
             )
 
         self.assertFalse(mock_engine.call_args.kwargs["allow_quality_degradation"])
+        self.assertEqual(mock_engine.call_args.kwargs["volume"], 2.5)
 
     def test_run_delegates_cache_hit_lookup_to_audio_cache_service(self):
         """Pipeline should query app.services.audio_cache before provider calls."""

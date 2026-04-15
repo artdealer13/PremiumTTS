@@ -253,6 +253,7 @@ class SynthesisPipeline:
         emotion: str,
         style: str,
         use_ssml: bool,
+        volume: float,
         pitch_shift: int,
         tts_client,
         request_id: str,
@@ -276,6 +277,7 @@ class SynthesisPipeline:
             emotion=emotion,
             style=style,
             use_ssml=use_ssml,
+            volume=volume,
             pitch_shift=pitch_shift,
             yandex_client=tts_client,
             audio_processor=self.audio_processor,
@@ -337,6 +339,7 @@ class SynthesisPipeline:
         emotion: str = "neutral",
         style: str = "default",
         use_ssml: bool = False,
+        volume: float = 0.0,
         pitch_shift: int = 0,
         tts_client=None,
         request_id: str = "",
@@ -361,6 +364,7 @@ class SynthesisPipeline:
             emotion: Voice emotion ('neutral', 'good', 'evil')
             style: Speech role/style hint for supported voices
             use_ssml: If True, pass input as SSML markup
+            volume: Volume hint for v3 synthesis path
 
         Returns:
             Tuple of (file_path, file_name, segments_with_timing, errors)
@@ -500,6 +504,7 @@ class SynthesisPipeline:
                 emotion,
                 style,
                 use_ssml,
+                volume,
                 pitch_shift,
                 active_tts_client,
                 request_id=req_id,

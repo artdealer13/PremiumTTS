@@ -46,6 +46,31 @@ NO_KEY_MESSAGE = (
 )
 
 
+class _SimpleCircuitBreaker:
+    """Minimal in-process circuit breaker for Yandex API calls."""
+
+    def __init__(self, failure_threshold: int = 5, recovery_timeout_seconds: int = 30):
+        self._failure_threshold = max(1, int(failure_threshold))
+        self._recovery_timeout_seconds = max(1, int(recovery_timeout_seconds))
+        self._failure_count = 0
+        self._opened_at_monotonic = 0.0
+
+    def allow_request(self) -> bool:
+        if self._failure_count < self._failure_threshold:
+            return True
+        # Half-open after timeout expires.
+        return (time.monotonic() - self._opened_at_monotonic) >= self._recovery_timeout_seconds
+
+    def record_success(self) -> None:
+        self._failure_count = 0
+        self._opened_at_monotonic = 0.0
+
+    def record_failure(self) -> None:
+        self._failure_count += 1
+        if self._failure_count >= self._failure_threshold and self._opened_at_monotonic <= 0.0:
+            self._opened_at_monotonic = time.monotonic()
+
+
 class NoKeyYandexClient:
     """Заглушка когда ключа нет — приложение запускается, синтез возвращает понятную ошибку."""
 
@@ -643,7 +668,6 @@ class YandexClient:
         },
     }
     # ==================== QUALITY PROFILES v3 ====================
-    _AUTO_SSML_MIN_CHARS = 120
 
     _VOICE_QUALITY_PRESETS = {
         "alena": {"speed": 0.98, "pitch_shift": 16, "preferred_roles": ("neutral", "good")},
@@ -695,9 +719,8 @@ class YandexClient:
         else:
             role = self._select_compatible_role(voice, style) or style
 
-        # Авто-SSML для длинных текстов
-        force_ssml = len((text or "").strip()) >= self._AUTO_SSML_MIN_CHARS
-        use_ssml = force_ssml
+        # Auto-SSML threshold is resolved at route level to keep policy unified.
+        use_ssml = False
 
         logger.info(
             f"[QUALITY] voice={voice_norm} speed={resolved_speed} "
@@ -730,6 +753,10 @@ class YandexClient:
         self._degradation_by_request: Dict[str, list[str]] = {}
         self._fallback_policy = self._resolve_fallback_policy(
             os.environ.get("YANDEX_FALLBACK_POLICY", "all")
+        )
+        self._breaker = _SimpleCircuitBreaker(
+            failure_threshold=circuit_failure_threshold,
+            recovery_timeout_seconds=circuit_recovery_timeout_seconds,
         )
 
         self.client = httpx.AsyncClient(
@@ -1034,6 +1061,16 @@ class YandexClient:
         request_id: str,
         session_id: str,
     ) -> bool:
+        # Some v3 validation outcomes are operational/compatibility constraints,
+        # not user-requested quality degradation. Allow fallback to keep synthesis
+        # available even when strict quality degradation is disabled.
+        if reason_code in {
+            TTSReasonCode.EMPTY_UTTERANCE,
+            TTSReasonCode.TEXT_TOO_LONG,
+            TTSReasonCode.ROLE_REJECT,
+        }:
+            category = "availability"
+
         if category == "quality" and not allow_quality_degradation:
             logger.warning(
                 "[TTS:{}|sess:{}] reason_code={} fallback=blocked source=allow_quality_degradation",
@@ -1190,6 +1227,7 @@ class YandexClient:
         speed: str,
         role: str,
         use_ssml: bool,
+        volume: float,
         pitch_shift: int,
         request_timeout: float,
         ultra_intensity: str,
@@ -1203,11 +1241,20 @@ class YandexClient:
             hints.append({"role": role})
         if pitch_shift != 0:
             hints.append({"pitchShift": int(pitch_shift)})
+        if settings.YANDEX_USE_VOLUME_HINT:
+            try:
+                volume_value = float(volume)
+            except (TypeError, ValueError):
+                volume_value = 0.0
+            if volume_value != 0.0:
+                hints.append({"volume": volume_value})
+
+        loudness_mode = "LUFS" if settings.YANDEX_LUFS_NORMALIZATION else "MAX_PEAK"
 
         body: Dict[str, Any] = {
             "outputAudioSpec": self._build_v3_audio_spec(format, sample_rate),
             "hints": hints,
-            "loudnessNormalizationType": "MAX_PEAK",
+            "loudnessNormalizationType": loudness_mode,
         }
         if use_ssml:
             body["ssml"] = self._build_ssml(text, ultra_intensity=ultra_intensity)
@@ -1343,6 +1390,7 @@ class YandexClient:
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         max_retries: int = 3,
     ) -> bytes:
         """Synthesize text to speech with automatic retry.
@@ -1406,6 +1454,7 @@ class YandexClient:
                     style=style,
                     use_ssml=use_ssml,
                     pitch_shift=pitch_shift,
+                    volume=volume,
                 )
 
         raise YandexAPIError("Synthesis failed after retries")
@@ -1424,6 +1473,7 @@ class YandexClient:
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         request_id: Optional[str] = None,
         session_id: Optional[str] = None,
         max_transport_retries: int = 3,
@@ -1463,6 +1513,7 @@ class YandexClient:
                         style=style,
                         use_ssml=use_ssml,
                         pitch_shift=pitch_shift,
+                        volume=volume,
                         request_timeout=request_timeout,
                         _passthrough_transport_errors=True,
                         request_id=rid,
@@ -1506,6 +1557,7 @@ class YandexClient:
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         request_timeout: float = 60.0,
         _passthrough_transport_errors: bool = False,
         request_id: str = "no-id",
@@ -1636,6 +1688,7 @@ class YandexClient:
                         speed=speed,
                         role=effective_role,
                         use_ssml=effective_use_ssml,
+                        volume=volume,
                         pitch_shift=pitch_shift,
                         request_timeout=request_timeout,
                         ultra_intensity=resolved_ultra_intensity,

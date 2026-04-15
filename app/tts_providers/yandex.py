@@ -15,7 +15,13 @@ class YandexProvider(TTSProvider):
             if service_account or yandex_client_module.settings.yandex_api_key
             else yandex_client_module.NoKeyYandexClient
         )
-        self.client = client_cls(service_account or {"folder_id": yandex_client_module.settings.yandex_folder_id}) if client_cls is yandex_client_module.YandexClient else client_cls()
+        self.client = (
+            client_cls(
+                service_account or {"folder_id": yandex_client_module.settings.yandex_folder_id}
+            )
+            if client_cls is yandex_client_module.YandexClient
+            else client_cls()
+        )
 
     @property
     def needs_access_token(self) -> bool:
@@ -38,9 +44,12 @@ class YandexProvider(TTSProvider):
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         **kwargs: Any,
     ) -> bytes:
-        ultra_intensity = kwargs.pop("ultra_intensity", yandex_client_module.settings.ultra_intensity)
+        ultra_intensity = kwargs.pop(
+            "ultra_intensity", yandex_client_module.settings.ultra_intensity
+        )
         return await self.client.synthesize(
             text=text,
             voice=voice,
@@ -54,6 +63,7 @@ class YandexProvider(TTSProvider):
             style=style,
             use_ssml=use_ssml,
             pitch_shift=pitch_shift,
+            volume=volume,
             ultra_intensity=ultra_intensity,
             **kwargs,
         )
@@ -72,13 +82,16 @@ class YandexProvider(TTSProvider):
         style: str = "default",
         use_ssml: bool = False,
         pitch_shift: int = 0,
+        volume: float = 0.0,
         request_id: Optional[str] = None,
         session_id: Optional[str] = None,
         max_transport_retries: int = 3,
         allow_quality_degradation: bool = True,
         **kwargs: Any,
     ) -> bytes:
-        ultra_intensity = kwargs.pop("ultra_intensity", yandex_client_module.settings.ultra_intensity)
+        ultra_intensity = kwargs.pop(
+            "ultra_intensity", yandex_client_module.settings.ultra_intensity
+        )
         if hasattr(type(self.client), "synthesize_robust"):
             return await self.client.synthesize_robust(
                 text=text,
@@ -93,6 +106,7 @@ class YandexProvider(TTSProvider):
                 style=style,
                 use_ssml=use_ssml,
                 pitch_shift=pitch_shift,
+                volume=volume,
                 request_id=request_id,
                 session_id=session_id,
                 max_transport_retries=max_transport_retries,
@@ -113,6 +127,7 @@ class YandexProvider(TTSProvider):
             style,
             use_ssml,
             pitch_shift,
+            volume,
         )
 
     async def close(self) -> None:

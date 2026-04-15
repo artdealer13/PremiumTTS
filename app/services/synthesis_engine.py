@@ -45,6 +45,7 @@ async def synthesize_segments(
     style: str,
     use_ssml: bool,
     pitch_shift: int,
+    volume: float,
     yandex_client: Any,
     audio_processor: Any,
     provider_semaphore: asyncio.Semaphore,
@@ -107,6 +108,7 @@ async def synthesize_segments(
                         style=style,
                         use_ssml=use_ssml,
                         pitch_shift=seg_pitch_shift,
+                        volume=volume,
                         request_id=f"{request_id}-{segment_index}",
                         session_id=session_id,
                         allow_quality_degradation=allow_quality_degradation,
@@ -125,6 +127,7 @@ async def synthesize_segments(
                         style,
                         use_ssml,
                         seg_pitch_shift,
+                        volume,
                     )
                 if seg_language == "en-US":
                     elapsed = time.perf_counter() - started_at
