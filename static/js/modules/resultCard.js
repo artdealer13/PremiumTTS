@@ -316,6 +316,10 @@ export function createResultCardManager(app, api, openConfirmModal) {
             });
     };
 
+    const updateResultCardMethod = ({ status = "idle", message = "" } = {}) => {
+        return updateResultCard(app.elements, app.state, { status, message });
+    };
+
     return {
         updateRealtimeProgressCard,
         setResultRuntimeWarnings,
@@ -324,5 +328,6 @@ export function createResultCardManager(app, api, openConfirmModal) {
         deleteCurrentAudio,
         updatePartialSynthesisBadge,
         setupPartialSynthesisBadgeToggle,
+        updateResultCard: updateResultCardMethod,
     };
 }
