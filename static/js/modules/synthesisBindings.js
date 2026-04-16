@@ -17,8 +17,24 @@ export function installSynthesisSubmitBindings(app) {
         }
     });
 
-    app.elements.synthesisBtn?.addEventListener("click", () => {
-        // Keep explicit click binding in case button type/markup changes.
-        app.elements.ttsForm?.requestSubmit();
+    app.elements.synthesisBtn?.addEventListener("click", (event) => {
+        const btn = app.elements.synthesisBtn;
+        if (!btn) return;
+
+        if (app.state?.isProcessing || btn.dataset.clickLock === "1") {
+            event.preventDefault();
+            return;
+        }
+
+        btn.dataset.clickLock = "1";
+        setTimeout(() => {
+            if (btn) btn.dataset.clickLock = "0";
+        }, 700);
+
+        // For non-submit markup fallback only; submit buttons use native form submit.
+        if (btn.type !== "submit") {
+            event.preventDefault();
+            app.elements.ttsForm?.requestSubmit();
+        }
     });
 }

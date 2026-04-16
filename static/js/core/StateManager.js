@@ -1,4 +1,3 @@
-// @ts-nocheck
 import eventBus from "./EventBus.js";
 
 /**
@@ -205,6 +204,12 @@ export const stateManager = new StateManager({
     selectedVoiceRu: null,
     selectedVoiceEn: null,
 
+    // UI/режимы
+    mixedLanguageUI: false,
+    mixedLanguagePayload: false,
+    activePreset: "custom",
+    isApplyingPreset: false,
+
     // Файлы на синтез
     files: [],
 
@@ -216,6 +221,12 @@ export const stateManager = new StateManager({
 
     // Обработка
     isProcessing: false,
+    voicesLoading: true,
+    voicesLoadError: false,
+    voicesFallbackActive: false,
+    voiceLoadAttempts: 0,
+    lastSynthesisMeta: { ssmlEnabled: false, ssmlAuto: false },
+    resultCardWarnings: { preflight: [], runtime: [] },
 
     // Язык
     currentLanguage: "ru-RU",

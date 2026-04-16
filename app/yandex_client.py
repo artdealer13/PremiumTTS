@@ -594,7 +594,7 @@ class YandexClient:
     )
     _V1_EMOTION_SUPPORTED_VOICES = {"jane", "omazh"}
     _V1_SAFE_VOICE_BY_LANGUAGE = {
-        "ru-RU": "alena",
+        "ru-RU": "marina",
         "en-US": "john",
     }
     _VOICE_ROLE_CAPABILITIES = VOICE_ROLE_CAPABILITIES
@@ -604,6 +604,12 @@ class YandexClient:
         "kirill": ("cheerful", "strict", "neutral"),
         "alexander": ("cheerful", "neutral"),
         "alena": ("good", "neutral"),
+        "zamira_ru": ("cheerful", "friendly", "oratory", "neutral"),
+        "yulduz_ru": ("cheerful", "friendly", "oratory", "neutral"),
+        "saule_ru": ("friendly", "cheerful", "oratory", "neutral"),
+        "filipp": ("oratory", "friendly", "cheerful", "neutral"),
+        "ermil": ("oratory", "friendly", "cheerful", "neutral"),
+        "zahar": ("oratory", "friendly", "cheerful", "neutral"),
     }
     _VOICE_ULTRA_PROFILES = {
         "default": {
@@ -675,8 +681,59 @@ class YandexClient:
         "dasha": {"speed": 1.02, "pitch_shift": 26, "preferred_roles": ("cheerful", "friendly")},
         "kirill": {"speed": 0.99, "pitch_shift": 12, "preferred_roles": ("neutral", "strict")},
         "alexander": {"speed": 0.97, "pitch_shift": 10, "preferred_roles": ("neutral", "oratory")},
-        "default": {"speed": 1.00, "pitch_shift": 0, "preferred_roles": ("neutral",)},
+        "zamira_ru": {
+            "speed": 1.00,
+            "pitch_shift": 10,
+            "preferred_roles": ("cheerful", "friendly", "oratory", "neutral"),
+        },
+        "yulduz_ru": {
+            "speed": 1.00,
+            "pitch_shift": 10,
+            "preferred_roles": ("cheerful", "friendly", "oratory", "neutral"),
+        },
+        "saule_ru": {
+            "speed": 0.99,
+            "pitch_shift": 8,
+            "preferred_roles": ("friendly", "cheerful", "oratory", "neutral"),
+        },
+        "filipp": {
+            "speed": 0.99,
+            "pitch_shift": 6,
+            "preferred_roles": ("oratory", "friendly", "cheerful", "neutral"),
+        },
+        "ermil": {
+            "speed": 0.99,
+            "pitch_shift": 6,
+            "preferred_roles": ("oratory", "friendly", "cheerful", "neutral"),
+        },
+        "zahar": {
+            "speed": 0.99,
+            "pitch_shift": 6,
+            "preferred_roles": ("oratory", "friendly", "cheerful", "neutral"),
+        },
+        "default": {
+            "speed": 1.00,
+            "pitch_shift": 18,
+            "preferred_roles": ("friendly", "cheerful", "oratory", "neutral"),
+        },
     }
+    _NATURALNESS_ROLE_PRIORITY = {
+        "alena": ("good", "cheerful", "friendly", "neutral"),
+        "marina": ("friendly", "cheerful", "oratory", "neutral", "whisper"),
+        "dasha": ("cheerful", "friendly", "oratory", "neutral"),
+        "kirill": ("cheerful", "friendly", "oratory", "strict", "neutral"),
+        "alexander": ("cheerful", "friendly", "oratory", "neutral"),
+        "zamira_ru": ("cheerful", "friendly", "oratory", "neutral"),
+        "yulduz_ru": ("cheerful", "friendly", "oratory", "neutral"),
+        "saule_ru": ("friendly", "cheerful", "oratory", "neutral"),
+        "filipp": ("oratory", "friendly", "cheerful", "neutral"),
+        "ermil": ("oratory", "friendly", "cheerful", "neutral"),
+        "zahar": ("oratory", "friendly", "cheerful", "neutral"),
+        "default": ("cheerful", "friendly", "oratory", "good", "strict", "neutral", "whisper"),
+    }
+    _NATURALNESS_LONG_TEXT_THRESHOLD_WORDS = 15
+    _NATURALNESS_PITCH_JITTER_MIN = 5
+    _NATURALNESS_PITCH_JITTER_MAX = 10
 
     @classmethod
     def _clamp_speed(cls, speed: str | float | None) -> str:
@@ -713,7 +770,12 @@ class YandexClient:
         # Авто-роль
         role = None
         if not style or style == "default":
-            for candidate in preset["preferred_roles"]:
+            role_candidates = (
+                self._get_naturalness_role_candidates(voice)
+                if settings.YANDEX_ENHANCED_NATURALNESS
+                else preset["preferred_roles"]
+            )
+            for candidate in role_candidates:
                 role = self._select_compatible_role(voice, candidate) or candidate
                 break
         else:
@@ -883,7 +945,11 @@ class YandexClient:
     ) -> str:
         mode_key = mode or self._infer_ssml_mode(text)
         resolved_intensity = self._resolve_ultra_intensity(ultra_intensity)
+        if settings.YANDEX_ENHANCED_NATURALNESS and ultra_intensity is None:
+            resolved_intensity = "soft"
         ssml = self._ssml_builder.build(text, mode=mode_key, intensity=resolved_intensity)
+        if settings.YANDEX_ENHANCED_NATURALNESS:
+            ssml = self._apply_naturalness_ssml_tuning(text=text, ssml=ssml)
         logger.debug(
             "Advanced SSML built: mode={}, intensity={}, chars={}, preview={}",
             mode_key,
@@ -892,6 +958,34 @@ class YandexClient:
             ssml[:180],
         )
         return ssml
+
+    @staticmethod
+    def _count_words(text: str) -> int:
+        return len(re.findall(r"[A-Za-zА-Яа-яЁё0-9]+(?:[-'][A-Za-zА-Яа-яЁё0-9]+)?", text or ""))
+
+    def _has_long_sentence(self, text: str) -> bool:
+        for sentence in re.split(r"[.!?]+", text or ""):
+            if self._count_words(sentence) > self._NATURALNESS_LONG_TEXT_THRESHOLD_WORDS:
+                return True
+        return False
+
+    def _apply_naturalness_ssml_tuning(self, *, text: str, ssml: str) -> str:
+        source = text or ""
+        question_text = "?" in source
+        long_sentence = self._has_long_sentence(source)
+        if not (question_text or long_sentence):
+            return ssml
+
+        target_rate = "104%" if question_text else "102%"
+        target_pitch = "+3st" if question_text else "+2st"
+        tuned = re.sub(r'rate="[^"]+"', f'rate="{target_rate}"', ssml)
+        tuned = re.sub(r'pitch="[^"]+"', f'pitch="{target_pitch}"', tuned)
+        tuned = re.sub(
+            r'<break time="(?:230|240|260|280|360|390|400|520|640|700)ms"/>',
+            '<break time="300ms"/>',
+            tuned,
+        )
+        return tuned
 
     @staticmethod
     def _build_legacy_ssml(text: str) -> str:
@@ -941,7 +1035,10 @@ class YandexClient:
         if not available_roles:
             return ""
 
-        preferred_order = ("neutral", "cheerful", "friendly", "strict", "good", "whisper")
+        if settings.YANDEX_ENHANCED_NATURALNESS:
+            preferred_order = cls._NATURALNESS_ROLE_PRIORITY["default"]
+        else:
+            preferred_order = ("neutral", "cheerful", "friendly", "strict", "good", "whisper")
         for role in preferred_order:
             if role in available_roles:
                 return role
@@ -1118,6 +1215,42 @@ class YandexClient:
 
     def _should_use_v3(self, normalized_voice: str, effective_role: str) -> bool:
         return normalized_voice in self._VOICE_ROLE_CAPABILITIES
+
+    @classmethod
+    def _get_naturalness_role_candidates(cls, voice: str) -> tuple[str, ...]:
+        voice_norm = (voice or "").strip().lower()
+        available_roles = cls._VOICE_ROLE_CAPABILITIES.get(voice_norm)
+        preferred = cls._NATURALNESS_ROLE_PRIORITY.get(
+            voice_norm, cls._NATURALNESS_ROLE_PRIORITY["default"]
+        )
+        if not available_roles:
+            return preferred
+
+        filtered = tuple(role for role in preferred if role in available_roles)
+        return filtered or tuple(sorted(available_roles))
+
+    def _apply_naturalness_pitch_jitter(self, *, text: str, pitch_shift: int) -> int:
+        if not settings.YANDEX_ENHANCED_NATURALNESS:
+            return pitch_shift
+
+        if self._count_words(text) <= self._NATURALNESS_LONG_TEXT_THRESHOLD_WORDS:
+            return pitch_shift
+
+        jitter = random.randint(
+            self._NATURALNESS_PITCH_JITTER_MIN,
+            self._NATURALNESS_PITCH_JITTER_MAX,
+        )
+        if random.choice((True, False)):
+            jitter *= -1
+
+        jittered_pitch = self._clamp_pitch_shift((pitch_shift or 0) + jitter)
+        logger.debug(
+            "Naturalness pitch jitter applied: base={} jitter={} result={}",
+            pitch_shift,
+            jitter,
+            jittered_pitch,
+        )
+        return jittered_pitch
 
     @staticmethod
     def _infer_text_energy(text: str, mode: str) -> str:
@@ -1630,7 +1763,7 @@ class YandexClient:
         )
         effective_use_ssml = bool(use_ssml or effective_use_ssml)
         speed = resolved_speed
-        pitch_shift = resolved_pitch
+        pitch_shift = self._apply_naturalness_pitch_jitter(text=text, pitch_shift=resolved_pitch)
         if resolved_role and resolved_role != "default":
             effective_role = resolved_role
 

@@ -1,6 +1,6 @@
-const APP_CACHE = 'magnolia-app-v4';
-const AUDIO_CACHE = 'magnolia-audio-v4';
-const RUNTIME_CACHE = 'magnolia-runtime-v4';
+const APP_CACHE = 'magnolia-app-v6';
+const AUDIO_CACHE = 'magnolia-audio-v6';
+const RUNTIME_CACHE = 'magnolia-runtime-v6';
 
 const APP_SHELL = [
   '/',
@@ -16,8 +16,8 @@ const APP_SHELL = [
   '/static/js/modules/synthesis.js',
   '/static/js/modules/shortcuts.js',
   '/static/js/modules/dragDrop.js',
-  '/static/js/modules/quickActions.ts',
-  '/static/js/modules/settingsPersistence.ts',
+  '/static/js/modules/quickActions.js',
+  '/static/js/modules/settingsPersistence.js',
   '/static/js/modules/synthesisErrorRecovery.js',
   '/static/js/modules/resultCard.js',
   '/static/js/modules/preflight.js',
@@ -26,7 +26,8 @@ const APP_SHELL = [
   '/static/css/premium-main.css?v=20260219-polish1',
   '/static/css/ui-visual-tokens.css',
   '/static/css/magnolia-tokens.css',
-  '/static/css/tailwind.min.css'
+  '/static/css/tailwind.min.css',
+  '/static/css/tailwind.generated.css'
 ];
 
 self.addEventListener('install', (event) => {

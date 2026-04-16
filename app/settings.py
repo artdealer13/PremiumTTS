@@ -94,6 +94,11 @@ class AppSettings(BaseSettings):
         description="Unified auto-SSML threshold (characters) used across routes and client",
     )
 
+    YANDEX_ENHANCED_NATURALNESS: bool = Field(
+        default=True,
+        description="Enable naturalness boost for SSML prosody, role defaults, and long-text pitch jitter",
+    )
+
     # ============ Audio Settings ============
 
     audio_files_dir: str = Field(

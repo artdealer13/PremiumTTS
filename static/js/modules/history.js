@@ -282,6 +282,12 @@ export class HistoryModule {
 
     bind() {
         this.elements.unifiedHistoryList?.addEventListener("click", (event) => {
+            const retryLoadBtn = event.target.closest("[data-history-retry]");
+            if (retryLoadBtn) {
+                this.loadAll();
+                return;
+            }
+
             const removeBtn = event.target.closest("[data-remove-key]");
             if (removeBtn) {
                 const key = removeBtn.getAttribute("data-remove-key");
@@ -305,6 +311,19 @@ export class HistoryModule {
         const container = this.elements.unifiedHistoryList;
         if (!container) return;
 
+        container.innerHTML = `
+            <article class="history-synth-card rounded-2xl border border-white/10 bg-slate-900/60 p-4 animate-pulse">
+                <div class="h-10 rounded-lg bg-white/10"></div>
+                <div class="mt-3 h-4 w-3/4 rounded bg-white/10"></div>
+                <div class="mt-2 h-3 w-1/2 rounded bg-white/10"></div>
+            </article>
+            <article class="history-synth-card rounded-2xl border border-white/10 bg-slate-900/60 p-4 animate-pulse hidden sm:block">
+                <div class="h-10 rounded-lg bg-white/10"></div>
+                <div class="mt-3 h-4 w-2/3 rounded bg-white/10"></div>
+                <div class="mt-2 h-3 w-1/3 rounded bg-white/10"></div>
+            </article>
+        `;
+
         try {
             const [diskRaw, historyPayload] = await Promise.all([
                 this.api.getFiles().catch(() => []),
@@ -321,7 +340,12 @@ export class HistoryModule {
                 this.renderUnifiedList();
             }
         } catch (error) {
-            container.innerHTML = '<div class="empty-state">Не удалось загрузить список</div>';
+            container.innerHTML = `
+                <article class="history-synth-card rounded-2xl border border-rose-400/35 bg-rose-500/10 p-4 text-sm text-rose-100">
+                    <p class="m-0">Не удалось загрузить список</p>
+                    <button type="button" data-history-retry class="mt-3 inline-flex items-center rounded-lg border border-rose-300/40 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-50 transition-colors duration-200 hover:bg-rose-500/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/50">Retry</button>
+                </article>
+            `;
             this.notify?.show(`Ошибка списка: ${error.message}`, "error");
         }
     }
@@ -337,7 +361,7 @@ export class HistoryModule {
 
         if (!list.length) {
             if (countEl) countEl.textContent = "0";
-            container.innerHTML = '<article class="history-synth-card history-synth-card--empty"><p>История пока пуста. Первый синтез появится здесь.</p></article>';
+            container.innerHTML = '<article class="history-synth-card history-synth-card--empty rounded-2xl border border-dashed border-white/15 bg-slate-900/60 p-4 text-sm text-slate-400"><p>История пока пуста. Первый синтез появится здесь.</p></article>';
             return;
         }
         if (countEl) countEl.textContent = String(list.length);
@@ -351,22 +375,22 @@ export class HistoryModule {
 
             if (!(node instanceof HTMLElement)) {
                 const fallback = document.createElement("article");
-                fallback.className = "history-synth-card";
+                fallback.className = "history-synth-card group relative overflow-hidden rounded-2xl border border-white/10 bg-slate-900/75 p-4 shadow-[0_12px_35px_rgba(2,6,23,0.36)] transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-[0_18px_42px_rgba(23,70,162,0.28)]";
                 fallback.innerHTML = `
-                    <div class="history-synth-card__player" data-card-player></div>
-                    <div class="history-synth-card__content">
-                        <p class="history-synth-card__preview" data-card-preview></p>
-                        <div class="history-synth-card__meta">
-                            <span data-card-date></span>
-                            <span data-card-voice></span>
-                            <span data-card-size></span>
-                            <span data-card-status class="history-status-pill"></span>
+                    <div class="history-synth-card__player mb-3 rounded-xl border border-white/10 bg-slate-950/70 p-2" data-card-player></div>
+                    <div class="history-synth-card__content min-w-0">
+                        <p class="history-synth-card__preview truncate text-sm font-medium text-slate-100" data-card-preview></p>
+                        <div class="history-synth-card__meta mt-2 flex flex-wrap gap-2 text-xs text-slate-400">
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-date></span>
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-voice></span>
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-size></span>
+                            <span data-card-status class="history-status-pill inline-flex items-center rounded-full border border-brand-500/30 bg-brand-500/15 px-2 py-1 text-[11px] font-semibold text-brand-50"></span>
                         </div>
                     </div>
-                    <div class="history-synth-card__actions">
-                        <a class="history-card-btn" data-card-download href="#" download>Скачать</a>
-                        <button type="button" class="history-card-btn history-card-btn--retry" data-retry-key="" hidden>Повторить</button>
-                        <button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="">Удалить</button>
+                    <div class="history-synth-card__actions mt-3 flex flex-wrap gap-2">
+                        <a class="history-card-btn inline-flex items-center rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-200 hover:bg-white/10" data-card-download href="#" download>Скачать</a>
+                        <button type="button" class="history-card-btn history-card-btn--retry inline-flex items-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition-colors duration-200 hover:bg-emerald-500/25" data-retry-key="" hidden>Повторить</button>
+                        <button type="button" class="history-card-btn history-card-btn--delete inline-flex items-center rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-100 transition-colors duration-200 hover:bg-rose-500/25" data-remove-key="">Удалить</button>
                     </div>
                 `;
                 node = fallback;
@@ -553,7 +577,7 @@ export class HistoryModule {
         this._publishFilesState(nextFiles);
     }
 
-    _finalizeRemove(key) {
+    async _finalizeRemove(key) {
         const saved = this._pendingRemove.get(key);
         if (!saved) return;
         const player = this._players.get(key);
@@ -571,10 +595,14 @@ export class HistoryModule {
         const nextFiles = this._items.filter((item) => item.key !== key);
         this._publishFilesState(nextFiles);
         try {
-            this.api?.delete?.(removed.name);
-            this.api?.del?.(`/files/${encodeURIComponent(removed.name)}`);
+            if (typeof this.api?.del === "function") {
+                await this.api.del(`/files/${encodeURIComponent(removed.name)}`, {
+                    retry: 0,
+                    silent: true,
+                });
+            }
         } catch {
-            /* ignore */
+            // File may already be removed in another session; keep UI state.
         }
     }
 

@@ -176,7 +176,7 @@ def register_static_routes(app, service: Any) -> None:
     def _render_history_cards_html(items: list[dict[str, Any]]) -> str:
         if not items:
             return (
-                '<article class="history-synth-card history-synth-card--empty" data-history-card>'
+                '<article class="history-synth-card history-synth-card--empty rounded-2xl border border-dashed border-white/15 bg-slate-900/60 p-4 text-sm text-slate-400" data-history-card>'
                 "<p>История пока пуста. Первый синтез появится здесь.</p>"
                 "</article>"
             )
@@ -207,21 +207,21 @@ def register_static_routes(app, service: Any) -> None:
 
             cards.append(
                 (
-                    '<article class="history-synth-card" data-history-card data-history-card-id="{key}">'
-                    '<div class="history-synth-card__player" data-card-player></div>'
-                    '<div class="history-synth-card__content">'
-                    '<p class="history-synth-card__preview" data-card-preview>{preview}</p>'
-                    '<div class="history-synth-card__meta">'
-                    "<span data-card-date>{created}</span>"
-                    "<span data-card-voice>{voice}</span>"
-                    "<span data-card-size>{size}</span>"
-                    '<span data-card-status class="history-status-pill">{status_label}</span>'
+                    '<article class="history-synth-card group relative overflow-hidden rounded-2xl border border-white/10 bg-slate-900/75 p-4 shadow-[0_12px_35px_rgba(2,6,23,0.36)] transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-[0_18px_42px_rgba(23,70,162,0.28)]" data-history-card data-history-card-id="{key}">'
+                    '<div class="history-synth-card__player mb-3 rounded-xl border border-white/10 bg-slate-950/70 p-2" data-card-player></div>'
+                    '<div class="history-synth-card__content min-w-0">'
+                    '<p class="history-synth-card__preview truncate text-sm font-medium text-slate-100" data-card-preview>{preview}</p>'
+                    '<div class="history-synth-card__meta mt-2 flex flex-wrap gap-2 text-xs text-slate-400">'
+                    '<span class="rounded-md bg-white/5 px-2 py-1" data-card-date>{created}</span>'
+                    '<span class="rounded-md bg-white/5 px-2 py-1" data-card-voice>{voice}</span>'
+                    '<span class="rounded-md bg-white/5 px-2 py-1" data-card-size>{size}</span>'
+                    '<span data-card-status class="history-status-pill inline-flex items-center rounded-full border border-brand-500/30 bg-brand-500/15 px-2 py-1 text-[11px] font-semibold text-brand-50">{status_label}</span>'
                     "</div>"
                     "</div>"
-                    '<div class="history-synth-card__actions">'
-                    '<a class="history-card-btn" data-card-download href="{safe_url}" download>Скачать</a>'
-                    '<button type="button" class="history-card-btn history-card-btn--retry" data-retry-key="{key}" aria-label="{retry_aria}"{retry_hidden}>Повторить</button>'
-                    '<button type="button" class="history-card-btn history-card-btn--delete" data-remove-key="{key}" aria-label="Удалить">Удалить</button>'
+                    '<div class="history-synth-card__actions mt-3 flex flex-wrap gap-2">'
+                    '<a class="history-card-btn inline-flex items-center rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-200 hover:bg-white/10" data-card-download href="{safe_url}" download>Скачать</a>'
+                    '<button type="button" class="history-card-btn history-card-btn--retry inline-flex items-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition-colors duration-200 hover:bg-emerald-500/25" data-retry-key="{key}" aria-label="{retry_aria}"{retry_hidden}>Повторить</button>'
+                    '<button type="button" class="history-card-btn history-card-btn--delete inline-flex items-center rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-100 transition-colors duration-200 hover:bg-rose-500/25" data-remove-key="{key}" aria-label="Удалить">Удалить</button>'
                     "</div>"
                     "</article>"
                 ).format(
@@ -255,6 +255,13 @@ def register_static_routes(app, service: Any) -> None:
             css_v = css_version(str(service.config.base_dir / "static/css/premium-main.css"))
             css_v2 = css_version(str(service.config.base_dir / "static/css/highlight-player.css"))
             css_tw = css_version(str(service.config.base_dir / "static/css/tailwind.min.css"))
+            css_tw_generated = css_version(
+                str(service.config.base_dir / "static/css/tailwind.generated.css")
+            )
+            js_app_v = css_version(str(service.config.base_dir / "static/js/app.js"))
+            js_highlight_v = css_version(
+                str(service.config.base_dir / "static/js/highlight-player.js")
+            )
             with open(
                 service.config.templates_dir / "premium_index.html", "r", encoding="utf-8"
             ) as f:
@@ -263,6 +270,9 @@ def register_static_routes(app, service: Any) -> None:
                     .replace("{{ css_v }}", css_v)
                     .replace("{{ css_v2 }}", css_v2)
                     .replace("{{ css_tw }}", css_tw)
+                    .replace("{{ css_tw_generated }}", css_tw_generated)
+                    .replace("{{ js_app_v }}", js_app_v)
+                    .replace("{{ js_highlight_v }}", js_highlight_v)
                 )
                 return HTMLResponse(
                     content=rendered,
@@ -285,6 +295,17 @@ def register_static_routes(app, service: Any) -> None:
             path=str(manifest_path),
             media_type="application/manifest+json",
             headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/favicon.ico")
+    async def favicon():
+        favicon_path = service.config.static_dir / "icons/icon-192.svg"
+        if not favicon_path.exists():
+            raise HTTPException(status_code=404, detail="Favicon not found")
+        return FileResponse(
+            path=str(favicon_path),
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=3600"},
         )
 
     @app.get("/sw.js")
@@ -424,7 +445,7 @@ def register_static_routes(app, service: Any) -> None:
         except (FileNotFoundError, OSError):
             rendered = (
                 '<div id="history-list-container">'
-                '<div id="unifiedHistoryList" class="history-cards-grid" aria-live="polite" data-history-count="{count}">{items}</div>'
+                '<div id="unifiedHistoryList" class="history-cards-grid grid gap-3 sm:grid-cols-2" aria-live="polite" data-history-count="{count}">{items}</div>'
                 "</div>"
             ).format(count=len(visible_files), items=items_html)
 

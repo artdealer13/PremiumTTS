@@ -10,6 +10,7 @@ const shared = {
 export default defineConfig({
     test: {
         ...shared,
+        exclude: ["tests/playwright/**", "node_modules/**"],
         projects: [
             {
                 test: {

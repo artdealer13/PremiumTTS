@@ -12,7 +12,7 @@ export function installAppEventBindings(app) {
 
     document.getElementById("retryVoicesBtn")?.addEventListener("click", () => {
         app.state.voicesLoadError = false;
-        app.loadVoices();
+        app.voiceCoordinator?.loadVoices?.() ?? app.loadVoices();
     });
 
     app.elements.readerModeToggle?.addEventListener("click", () => {
