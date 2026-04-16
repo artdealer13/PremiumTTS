@@ -8,6 +8,11 @@ from .base import TTSProvider
 
 
 class YandexProvider(TTSProvider):
+    """
+    Phase 2: Full YandexClient replacement with IAM token caching, circuit breaker, retry logic.
+    Delegates core functionality to YandexClient or NoKeyYandexClient.
+    """
+
     provider_name = "yandex"
 
     def __init__(self, service_account: Optional[dict[str, Any]] = None):
@@ -25,10 +30,12 @@ class YandexProvider(TTSProvider):
         )
 
     def __getattr__(self, item: str) -> Any:
+        """Fallback delegation to wrapped client for any unmapped methods."""
         return getattr(self.client, item)
 
     @staticmethod
     async def _maybe_await(value: Any) -> Any:
+        """Helper to handle both sync and async methods."""
         if inspect.isawaitable(value):
             return await value
         return value
@@ -38,6 +45,7 @@ class YandexProvider(TTSProvider):
         return not bool(yandex_client_module.settings.yandex_api_key)
 
     async def get_iam_token(self) -> str:
+        """Get IAM token with caching."""
         return await self._maybe_await(self.client.get_iam_token())
 
     async def synthesize(
