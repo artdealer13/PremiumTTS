@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from loguru import logger
 
 from ..exceptions import SynthesisError, YandexAPIError, YandexAuthError
+from ..tts_providers import TTSProvider
 from ..yandex_client import resolve_adaptive_segment_params
 
 
@@ -46,7 +47,7 @@ async def synthesize_segments(
     use_ssml: bool,
     pitch_shift: int,
     volume: float,
-    yandex_client: Any,
+    yandex_client: TTSProvider,
     audio_processor: Any,
     provider_semaphore: asyncio.Semaphore,
     synthesis_batch_size: int,
@@ -94,8 +95,9 @@ async def synthesize_segments(
 
             started_at = time.perf_counter()
             try:
-                if hasattr(type(yandex_client), "synthesize_robust"):
-                    audio_data = await yandex_client.synthesize_robust(
+                synthesize_robust = getattr(yandex_client, "synthesize_robust", None)
+                if inspect.iscoroutinefunction(synthesize_robust):
+                    audio_data = await synthesize_robust(
                         text=text,
                         voice=seg_voice,
                         language=seg_language,
@@ -304,7 +306,7 @@ def handle_partial_synthesis_errors(
 
 async def resolve_provider_context(
     *,
-    yandex_client: Any,
+    yandex_client: TTSProvider,
     folder_id: str,
 ) -> Tuple[str, str]:
     """Resolve IAM token and folder id for provider calls."""

@@ -22,6 +22,7 @@ from .http_validation import ensure_preview_language
 from .constants import serialize_tts_reason_codes
 from .settings import settings
 from .voice_roles import get_supported_roles
+from .tts_providers import TTSProvider
 from .middleware.rate_limit import limiter
 from .services.synthesis_engine import build_partial_synthesis_status
 
@@ -177,7 +178,7 @@ def register_synth_routes(app, service: Any) -> None:
         pitch_shift: int,
         voice_ru: str,
         voice_en: str,
-        tts_client: Any,
+        tts_client: TTSProvider,
         request_id: str,
         session_id: str,
         allow_quality_degradation: bool,

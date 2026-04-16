@@ -17,6 +17,7 @@ from app.yandex_client import (
     YandexRetryPolicy,
     resolve_adaptive_segment_params,
 )
+from app.tts_providers import YandexProvider
 from app.exceptions import (
     YandexAuthError,
     YandexAPIError,
@@ -39,19 +40,65 @@ class TestYandexClient(unittest.TestCase):
             "folder_id": "test_folder",
         }
         self.client = YandexClient(self.mock_sa)
+        self.provider = YandexProvider(self.mock_sa)
 
     def tearDown(self):
-        if hasattr(self.client, "client"):
-            try:
-                self._test_loop.run_until_complete(self.client.close())
-            except Exception:
-                pass
+        for active_client in (getattr(self, "client", None), getattr(self, "provider", None)):
+            if active_client is None:
+                continue
+            if hasattr(active_client, "client"):
+                try:
+                    self._test_loop.run_until_complete(active_client.close())
+                except Exception:
+                    pass
         if hasattr(self, "_test_loop"):
             try:
                 self._test_loop.close()
             except Exception:
                 pass
             asyncio.set_event_loop(None)
+
+    def test_provider_exposes_yandex_client_ssml_builder(self):
+        built = self.provider._build_ssml("Привет, мир. Как дела?")
+
+        self.assertTrue(built.startswith("<speak>"))
+        self.assertIn("<prosody", built)
+
+    def test_provider_uses_client_quality_profile(self):
+        with patch("app.yandex_client.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            mock_settings.ultra_intensity = "medium"
+            resolved = self.provider._resolve_quality_profile(
+                text="Привет! Как дела?",
+                voice="marina",
+                style="default",
+                speed="1.0",
+                pitch_shift=0,
+            )
+
+        self.assertEqual(resolved[2], "friendly")
+        self.assertEqual(resolved[3], False)
+
+    def test_provider_pitch_jitter_delegates_to_client(self):
+        with patch("app.yandex_client.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            mock_settings.ultra_intensity = "medium"
+            jittered = self.provider._apply_naturalness_pitch_jitter(
+                text="".join(["слово "] * 20),
+                pitch_shift=10,
+            )
+
+        self.assertGreaterEqual(jittered, 10)
+
+    def test_provider_get_iam_token_delegates(self):
+        async def run():
+            with patch.object(
+                self.provider.client, "get_iam_token", new_callable=AsyncMock, return_value="token"
+            ):
+                token = await self.provider.get_iam_token()
+            self.assertEqual(token, "token")
+
+        asyncio.run(run())
 
     def test_token_caching(self):
         self.client._iam_token = "cached_token"
@@ -496,6 +543,32 @@ class TestYandexClient(unittest.TestCase):
         """Existing SSML document should not be wrapped a second time."""
         source = '<speak><break time="500ms"/>Hello</speak>'
         self.assertEqual(self.client._build_ssml(source), source)
+
+    def test_build_ssml_uses_soft_profile_when_naturalness_enabled(self):
+        """Naturalness toggle should enforce lighter SSML profile by default."""
+        with patch("app.yandex_client.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            mock_settings.ultra_intensity = "medium"
+            ssml = self.client._build_ssml("Привет! Как дела?")
+
+        self.assertIn('rate="106%"', ssml)
+        self.assertIn('pitch="+3st"', ssml)
+        self.assertIn('<break time="300ms"/>', ssml)
+
+    def test_build_ssml_applies_light_prosody_for_long_sentence(self):
+        """Long sentences should be tuned with lighter prosody when naturalness is enabled."""
+        long_sentence = (
+            "Это очень длинное предложение которое специально содержит больше пятнадцати слов "
+            "чтобы проверить мягкую просодию и заметную паузу в триста миллисекунд."
+        )
+        with patch("app.yandex_client.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            mock_settings.ultra_intensity = "medium"
+            ssml = self.client._build_ssml(long_sentence)
+
+        self.assertIn('rate="102%"', ssml)
+        self.assertIn('pitch="+2st"', ssml)
+        self.assertIn('<break time="300ms"/>', ssml)
 
     def test_build_legacy_ssml_strips_advanced_tags(self):
         source = (
@@ -952,6 +1025,61 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_default_style_prefers_expressive_role_when_naturalness_enabled(self):
+        """Naturalness toggle should prioritize expressive role over neutral for default style."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.content = b"audio_data"
+            ok.text = ""
+
+            with patch.object(
+                self.client.client,
+                "post",
+                new_callable=AsyncMock,
+                return_value=ok,
+            ) as mock_post:
+                with patch("app.yandex_client.settings") as mock_settings:
+                    mock_settings.yandex_api_key = ""
+                    mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+                    mock_settings.YANDEX_LUFS_NORMALIZATION = True
+                    mock_settings.YANDEX_USE_VOLUME_HINT = True
+                    mock_settings.ultra_intensity = "medium"
+
+                    out = await self.client.synthesize(
+                        text="Это тестовый текст для проверки выразительной роли.",
+                        voice="alexander",
+                        language="ru-RU",
+                        format="mp3",
+                        sample_rate="48000",
+                        folder_id="folder",
+                        iam_token="token",
+                        style="default",
+                    )
+
+            self.assertEqual(out, b"audio_data")
+            hints = mock_post.call_args.kwargs["json"].get("hints", [])
+            role_hints = [h.get("role") for h in hints if "role" in h]
+            self.assertTrue(role_hints)
+            self.assertEqual(role_hints[0], "cheerful")
+
+        asyncio.run(run())
+
+    def test_long_text_pitch_jitter_applied_when_naturalness_enabled(self):
+        """Naturalness toggle should add small random pitch jitter for long texts."""
+        long_text = "Один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать"
+        with patch("app.yandex_client.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            with patch("app.yandex_client.random.randint", return_value=7):
+                with patch("app.yandex_client.random.choice", return_value=True):
+                    jittered = self.client._apply_naturalness_pitch_jitter(
+                        text=long_text,
+                        pitch_shift=20,
+                    )
+
+        self.assertEqual(jittered, 13)
+
     def test_v3_payload_includes_pitch_shift_hint_when_set(self):
         """Non-zero pitch_shift should be forwarded into v3 hints."""
 
@@ -1202,7 +1330,7 @@ class TestYandexClient(unittest.TestCase):
             first_data = mock_post.call_args_list[0].kwargs["data"]
             second_data = mock_post.call_args_list[1].kwargs["data"]
             self.assertEqual(first_data["voice"], "dasha")
-            self.assertEqual(second_data["voice"], "alena")
+            self.assertEqual(second_data["voice"], "marina")
             self.assertNotIn("role", second_data)
 
         asyncio.run(run())
