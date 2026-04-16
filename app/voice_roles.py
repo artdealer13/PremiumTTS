@@ -8,6 +8,12 @@ VOICE_ROLE_CAPABILITIES: Dict[str, Set[str]] = {
     "dasha": {"neutral", "cheerful", "friendly"},
     "kirill": {"neutral", "strict", "cheerful"},
     "alexander": {"neutral", "cheerful"},
+    "zamira_ru": {"neutral", "cheerful", "friendly", "oratory"},
+    "yulduz_ru": {"neutral", "cheerful", "friendly", "oratory"},
+    "saule_ru": {"neutral", "friendly", "cheerful", "oratory"},
+    "filipp": {"neutral", "friendly", "cheerful", "oratory"},
+    "ermil": {"neutral", "friendly", "cheerful", "oratory"},
+    "zahar": {"neutral", "friendly", "cheerful", "oratory"},
 }
 
 

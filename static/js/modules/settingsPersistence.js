@@ -1,19 +1,20 @@
 // @ts-check
 /**
- * Sprint P3.1 — автосохранение настроек magnolia_settings_v1
+ * Sprint P3.1 - autosave settings magnolia_settings_v1
  */
 
+import { SETTINGS_PREFIX, SETTINGS_VERSION_KEY } from "../constants/storageKeys.js";
+
 const VERSION = 1;
-const PREFIX = "magnolia_settings_";
 
 export function settingsKey(name) {
-    return `${PREFIX}${name}`;
+    return `${SETTINGS_PREFIX}${name}`;
 }
 
 export function saveSetting(name, value) {
     try {
         localStorage.setItem(settingsKey(name), typeof value === "string" ? value : JSON.stringify(value));
-        localStorage.setItem(settingsKey("version"), String(VERSION));
+        localStorage.setItem(settingsKey(SETTINGS_VERSION_KEY), String(VERSION));
     } catch {
         /* quota */
     }
@@ -33,6 +34,6 @@ export function loadSetting(name, fallback = null) {
 }
 
 export function resetAllSettings() {
-    const keys = Object.keys(localStorage).filter((k) => k.startsWith(PREFIX));
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith(SETTINGS_PREFIX));
     keys.forEach((k) => localStorage.removeItem(k));
 }

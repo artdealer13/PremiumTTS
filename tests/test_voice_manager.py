@@ -28,7 +28,7 @@ class TestVoiceManager(unittest.TestCase):
     def test_default_voice_russian(self):
         """Test default voice for Russian"""
         voice = self.manager.get_voice_for_language("unknown", "ru-RU")
-        self.assertEqual(voice, "alena")  # Default
+        self.assertEqual(voice, "marina")  # Default
 
     def test_default_voice_english(self):
         """Test default voice for English"""

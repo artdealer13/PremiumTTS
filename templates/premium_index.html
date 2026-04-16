@@ -197,14 +197,18 @@
                     <option value="evil">Evil</option>
                 </select>
                 <select id="style" name="style" class="hidden">
-                    <option value="default" selected>Default</option>
-                    <option value="neutral">Neutral</option>
-                    <option value="good">Good</option>
-                    <option value="friendly">Friendly</option>
-                    <option value="cheerful">Cheerful</option>
-                    <option value="strict">Strict</option>
-                    <option value="whisper">Whisper</option>
-                    <option value="oratory">Oratory</option>
+                    <option value="default" selected>Auto (Natural)</option>
+                    <optgroup label="Expressive">
+                        <option value="cheerful">Cheerful</option>
+                        <option value="friendly">Friendly</option>
+                        <option value="oratory">Oratory</option>
+                    </optgroup>
+                    <optgroup label="Neutral / Informative">
+                        <option value="neutral">Neutral</option>
+                        <option value="good">Good</option>
+                        <option value="strict">Strict</option>
+                        <option value="whisper">Whisper</option>
+                    </optgroup>
                 </select>
                 <input type="checkbox" id="useSsml" name="useSsml" class="hidden">
                 <input type="radio" name="outputType" value="combined" checked class="hidden">

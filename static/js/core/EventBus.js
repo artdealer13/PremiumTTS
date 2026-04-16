@@ -26,8 +26,13 @@ class EventBus {
         for (const listener of bucket) {
             try {
                 listener(payload);
-            } catch {
-                // Listener failures should never break boot/runtime flow.
+            } catch (error) {
+                // Log listener failures for debugging, but don't break flow
+                console.error(
+                    `[EventBus] Listener error for event "${eventName}":`,
+                    error instanceof Error ? error.message : String(error),
+                    { payload, error }
+                );
             }
         }
     }

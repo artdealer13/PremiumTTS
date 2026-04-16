@@ -22,7 +22,7 @@ class VoiceManager:
         "en-US": {"john": "john"},
     }
 
-    DEFAULT_VOICES = {"ru-RU": "alena", "en-US": "john"}
+    DEFAULT_VOICES = {"ru-RU": "marina", "en-US": "john"}
 
     def get_voice_for_language(
         self,
@@ -46,6 +46,15 @@ class VoiceManager:
         return {
             "ru-RU": {
                 "voices": [
+                    {
+                        "id": "marina",
+                        "name": "Марина",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["friendly", "cheerful", "oratory", "neutral", "whisper"],
+                        "backup": False,
+                        "description": "Нейросетевой голос с мягкой подачей (default v3)",
+                    },
                     {
                         "id": "alena",
                         "name": "Алёна",
@@ -72,15 +81,6 @@ class VoiceManager:
                         "roles": ["neutral", "strict", "cheerful"],
                         "backup": False,
                         "description": "Нейросетевой голос для технических текстов",
-                    },
-                    {
-                        "id": "marina",
-                        "name": "Марина",
-                        "gender": "female",
-                        "tier": "premium",
-                        "roles": ["neutral", "whisper", "friendly"],
-                        "backup": False,
-                        "description": "Нейросетевой голос с мягкой подачей",
                     },
                     {
                         "id": "alexander",

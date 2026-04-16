@@ -32,7 +32,7 @@ describe("HistoryModule removeWithUndo / undoRemove", () => {
     beforeEach(() => {
         vi.useFakeTimers();
         mountDom();
-        api = { delete: vi.fn(), getFiles: vi.fn(), getHistory: vi.fn(), getStats: vi.fn() };
+        api = { del: vi.fn(), getFiles: vi.fn(), getHistory: vi.fn(), getStats: vi.fn() };
         history = new HistoryModule({
             api,
             notify: { show: vi.fn() },
@@ -59,7 +59,10 @@ describe("HistoryModule removeWithUndo / undoRemove", () => {
         history.removeWithUndo("1");
         vi.advanceTimersByTime(5000);
         expect(document.querySelector('[data-id="1"]')).toBeNull();
-        expect(api.delete).toHaveBeenCalledWith("1.mp3");
+        expect(api.del).toHaveBeenCalledWith("/files/1.mp3", {
+            retry: 0,
+            silent: true,
+        });
     });
 
     it("undoRemove до таймаута — элемент восстановлен (нет .removing)", () => {
@@ -69,14 +72,14 @@ describe("HistoryModule removeWithUndo / undoRemove", () => {
         expect(document.querySelector('[data-id="1"]').classList.contains("removing")).toBe(false);
     });
 
-    it("undoRemove вызывает clearTimeout; api.delete не вызывается", () => {
+    it("undoRemove вызывает clearTimeout; api.del не вызывается", () => {
         const clearSpy = vi.spyOn(globalThis, "clearTimeout");
         history.removeWithUndo("1");
         history.undoRemove("1");
         expect(clearSpy).toHaveBeenCalled();
-        expect(api.delete).not.toHaveBeenCalled();
+        expect(api.del).not.toHaveBeenCalled();
         vi.advanceTimersByTime(5000);
-        expect(api.delete).not.toHaveBeenCalled();
+        expect(api.del).not.toHaveBeenCalled();
     });
 
     it("removeWithUndo с несуществующим id — не падает", () => {
