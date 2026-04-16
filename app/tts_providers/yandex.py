@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import time
 from typing import Any, Optional
 
 from .. import yandex_client as yandex_client_module
