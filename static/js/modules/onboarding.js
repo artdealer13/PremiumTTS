@@ -2,18 +2,18 @@
  * Sprint P3.2 — onboarding первого визита
  */
 
-const KEY = "magnolia_onboarding_completed";
+import { ONBOARDING_COMPLETED_KEY } from "../constants/storageKeys.js";
 
 export function isOnboardingDone() {
-    return localStorage.getItem(KEY) === "1";
+    return localStorage.getItem(ONBOARDING_COMPLETED_KEY) === "1";
 }
 
 export function setOnboardingDone() {
-    localStorage.setItem(KEY, "1");
+    localStorage.setItem(ONBOARDING_COMPLETED_KEY, "1");
 }
 
 export function resetOnboarding() {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(ONBOARDING_COMPLETED_KEY);
 }
 
 export function startOnboardingFlow() {
