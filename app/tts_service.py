@@ -31,6 +31,7 @@ from .synthesis import SynthesisPipeline
 from .routes_synth import register_synth_routes
 from .routes_static import register_static_routes
 from .tts_providers import TTSProvider, YandexProvider
+from . import yandex_client as yandex_client_module
 from .middleware.auth import APIKeyMiddleware
 from .middleware.rate_limit import (
     RateLimitExceeded,
@@ -85,7 +86,28 @@ class TTSService:
 
         self.voice_manager = VoiceManager()
 
-        self.yandex_client = YandexProvider(self.config.service_account)
+        # Phase 3: YandexProvider is primary, with fallback to legacy YandexClient
+        if settings.use_new_yandex_provider:
+            self.yandex_client = YandexProvider(self.config.service_account)
+            logger.info(
+                "TTS provider: YandexProvider (Phase 2+, with IAM token caching and circuit breaker)"
+            )
+        else:
+            # Fallback to legacy YandexClient for backward compatibility
+            client_cls = (
+                yandex_client_module.YandexClient
+                if self.config.service_account or settings.yandex_api_key
+                else yandex_client_module.NoKeyYandexClient
+            )
+            self.yandex_client = (
+                client_cls(self.config.service_account or {"folder_id": settings.yandex_folder_id})
+                if client_cls is yandex_client_module.YandexClient
+                else client_cls()
+            )
+            logger.info(
+                "TTS provider: Legacy YandexClient (fallback mode, use_new_yandex_provider=False)"
+            )
+
         self.audio_processor = AudioProcessor()
         self.language_detector = LanguageDetector()
         self.pipeline = SynthesisPipeline(

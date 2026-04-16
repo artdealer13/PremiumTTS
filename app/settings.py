@@ -153,6 +153,11 @@ class AppSettings(BaseSettings):
         description="Allow quality fallback degradation (role/ssml/text) in premium synthesis mode",
     )
 
+    use_new_yandex_provider: bool = Field(
+        default=True,
+        description="Use new YandexProvider with IAM token caching and circuit breaker (Phase 2+), false = fallback to legacy YandexClient",
+    )
+
     # ============ Mixed Detection Thresholds ============
 
     mixed_segment_limit: int = Field(
