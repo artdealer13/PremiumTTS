@@ -1,3 +1,9 @@
+import {
+    SESSION_ID_KEY,
+    TELEMETRY_HEALTH_OK,
+    TELEMETRY_QUICK_SETTINGS_FIRST,
+} from "./constants/storageKeys.js";
+
 import api from "./modules/api.js";
 import NotificationCenter from "./modules/notifications.js";
 import VoicePresets from "./modules/presets.js";
@@ -46,20 +52,20 @@ let voices = { "ru-RU": [], "en-US": [] };
 const byId = (id) => document.getElementById(id);
 
 function ensureSessionId() {
-    let id = localStorage.getItem("session_id");
+    let id = localStorage.getItem(SESSION_ID_KEY);
     if (!id) {
         id = crypto.randomUUID
             ? crypto.randomUUID()
             : (Date.now().toString(36) + Math.random().toString(36).slice(2));
-        localStorage.setItem("session_id", id);
+        localStorage.setItem(SESSION_ID_KEY, id);
     }
     return id;
 }
 const SESSION_ID = ensureSessionId();
 
 /** D1 telemetry — флаги в sessionStorage (без текста пользователя). */
-const SS_TELEMETRY_HEALTH_OK = "premiumtts_telemetry_health_ok";
-const SS_TELEMETRY_QUICK_SETTINGS_FIRST = "premiumtts_telemetry_quick_settings_first";
+const SS_TELEMETRY_HEALTH_OK = TELEMETRY_HEALTH_OK;
+const SS_TELEMETRY_QUICK_SETTINGS_FIRST = TELEMETRY_QUICK_SETTINGS_FIRST;
 
 /** Синхронно с `app/constants.py` → TEXT_MAX_LENGTH */
 const TEXT_MAX_LENGTH = 50_000;
