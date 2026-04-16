@@ -1,17 +1,21 @@
+// @ts-check
 /**
- * Sprint P1.3 — Quick actions: последний синтез, избранные голоса, недавние тексты
+ * Sprint P1.3 - Quick actions: last synthesis, favorite voices, recent texts
  */
 
-const K_LAST = "magnolia_lastSynthesis";
-const K_FAV = "magnolia_favoriteVoices";
-const K_RECENT = "magnolia_recentTexts";
+import {
+    QUICK_ACTIONS_FAVORITE_VOICES,
+    QUICK_ACTIONS_LAST_SYNTHESIS,
+    QUICK_ACTIONS_RECENT_TEXTS,
+} from "../constants/storageKeys.js";
+
 const MAX_FAV = 3;
 const MAX_RECENT = 5;
 const SNIP = 200;
 
 export function loadFavoriteVoiceIds() {
     try {
-        const raw = localStorage.getItem(K_FAV);
+        const raw = localStorage.getItem(QUICK_ACTIONS_FAVORITE_VOICES);
         const arr = raw ? JSON.parse(raw) : [];
         return Array.isArray(arr) ? arr.slice(0, MAX_FAV) : [];
     } catch {
@@ -20,7 +24,7 @@ export function loadFavoriteVoiceIds() {
 }
 
 export function saveFavoriteVoiceIds(ids) {
-    localStorage.setItem(K_FAV, JSON.stringify(ids.slice(0, MAX_FAV)));
+    localStorage.setItem(QUICK_ACTIONS_FAVORITE_VOICES, JSON.stringify(ids.slice(0, MAX_FAV)));
 }
 
 export function toggleFavoriteVoice(voiceId) {
@@ -48,7 +52,7 @@ export function saveLastSynthesisSnapshot(state, elements) {
             mixed: state.mixedLanguageUI,
             at: Date.now(),
         };
-        localStorage.setItem(K_LAST, JSON.stringify(payload));
+        localStorage.setItem(QUICK_ACTIONS_LAST_SYNTHESIS, JSON.stringify(payload));
     } catch {
         /* ignore */
     }
@@ -56,7 +60,7 @@ export function saveLastSynthesisSnapshot(state, elements) {
 
 export function loadLastSynthesisSnapshot() {
     try {
-        const raw = localStorage.getItem(K_LAST);
+        const raw = localStorage.getItem(QUICK_ACTIONS_LAST_SYNTHESIS);
         return raw ? JSON.parse(raw) : null;
     } catch {
         return null;
@@ -68,12 +72,12 @@ export function pushRecentText(text) {
     if (!t) return;
     try {
         let list = [];
-        const raw = localStorage.getItem(K_RECENT);
+        const raw = localStorage.getItem(QUICK_ACTIONS_RECENT_TEXTS);
         if (raw) list = JSON.parse(raw);
         if (!Array.isArray(list)) list = [];
         const item = { text: t.slice(0, SNIP), at: Date.now() };
         list = [item, ...list.filter((x) => x.text !== item.text)].slice(0, MAX_RECENT);
-        localStorage.setItem(K_RECENT, JSON.stringify(list));
+        localStorage.setItem(QUICK_ACTIONS_RECENT_TEXTS, JSON.stringify(list));
     } catch {
         /* ignore */
     }
@@ -81,7 +85,7 @@ export function pushRecentText(text) {
 
 export function loadRecentTexts() {
     try {
-        const raw = localStorage.getItem(K_RECENT);
+        const raw = localStorage.getItem(QUICK_ACTIONS_RECENT_TEXTS);
         const list = raw ? JSON.parse(raw) : [];
         return Array.isArray(list) ? list : [];
     } catch {

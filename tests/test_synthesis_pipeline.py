@@ -48,7 +48,9 @@ def _make_pipeline(tmp_path):
     audio_processor.combine_chunks = AsyncMock(return_value=b"combined-audio")
 
     voice_manager = MagicMock()
-    voice_manager.get_voice_for_language.side_effect = lambda voice, _lang: voice
+    voice_manager.get_voice_for_language.side_effect = (
+        lambda voice, _lang, strict_unknown=False: voice
+    )
 
     language_detector = MagicMock()
     language_detector.detect_segments.return_value = []
@@ -410,6 +412,50 @@ async def test_long_text_multiple_segments_and_merge(tmp_path):
     audio_processor.combine_chunks.assert_awaited_once()
     assert len(timed_segments) == len(chunks)
     assert output_path.read_bytes() == b"abc-merged"
+
+
+async def test_mixed_segments_use_adaptive_speed_and_pitch(tmp_path):
+    """Mixed RU/EN segments should receive adaptive speed/pitch values per segment."""
+    pipeline, yandex_client, _audio_processor = _make_pipeline(tmp_path)
+    mixed_text = "Привет, world! " + (
+        "Это очень длинный повествовательный фрагмент без вопросов. " * 6
+    )
+
+    segments = [
+        {"text": "— Привет, как дела?", "language": "ru-RU"},
+        {
+            "text": (
+                "This is a long narrative segment that should sound slower and calmer. "
+                "It is intentionally extended to trigger the narrative slowdown rule. "
+                "The current sentence keeps going so that the segment stays long enough. "
+                "Another sentence extends the segment further so the adaptive speed falls "
+                "into the slowest bucket for long narration."
+            ),
+            "language": "en-US",
+        },
+    ]
+
+    yandex_client.synthesize_with_retry = AsyncMock(side_effect=[b"chunk-1", b"chunk-2"])
+
+    with patch("app.synthesis.prepare_segments", return_value=segments):
+        await pipeline.run(
+            text=mixed_text,
+            voice="oksana",
+            voice_ru="oksana",
+            voice_en="john",
+            format="mp3",
+            sample_rate="48000",
+            language="mixed",
+            style="friendly",
+        )
+
+    first_call = yandex_client.synthesize_with_retry.await_args_list[0].args
+    second_call = yandex_client.synthesize_with_retry.await_args_list[1].args
+
+    assert first_call[7] == "1.10"
+    assert first_call[11] == 12
+    assert second_call[7] == "0.92"
+    assert second_call[11] == 4
 
 
 async def test_all_segments_success_produces_complete_audio_file(tmp_path):

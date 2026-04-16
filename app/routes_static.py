@@ -1,17 +1,28 @@
 import hashlib
+import html
 import json
 import logging
+import re
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import quote
 
 from fastapi import Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from loguru import logger
 
-from .database import async_get_or_create_user, async_get_user_files, async_get_user_stats
+from .database import (
+    async_count_audio_files,
+    async_get_audio_file_by_filename,
+    async_get_or_create_user,
+    async_get_recent_audio_files,
+    async_get_user_files,
+    async_get_user_stats,
+    async_save_audio_file,
+    async_update_audio_file_state,
+)
 from .http_presenters import build_cleanup_response
 
 
@@ -28,6 +39,206 @@ def css_version(path: str) -> str:
 
 
 def register_static_routes(app, service: Any) -> None:
+    def _slug(value: str, fallback: str = "tts", max_len: int = 28) -> str:
+        raw = re.sub(r"[^0-9a-zA-Zа-яА-Я]+", "_", (value or "").strip())
+        raw = raw.strip("_").lower()
+        if not raw:
+            return fallback
+        return raw[:max_len]
+
+    def _display_name_from_meta(
+        *,
+        created_at: Optional[datetime],
+        filename: str,
+        text_preview: str = "",
+        voice: str = "",
+        language: str = "",
+    ) -> str:
+        safe_name = filename or "audio.mp3"
+        ext = Path(safe_name).suffix.lstrip(".") or "mp3"
+
+        is_cache = safe_name.upper().startswith("CACHE_")
+        if not is_cache:
+            return safe_name
+
+        ts = (created_at or datetime.now()).strftime("%Y-%m-%d_%H%M")
+        lang_tag = _slug((language or "ru-RU").replace("-", "_"), fallback="ru")
+        voice_tag = _slug(voice, fallback="voice")
+        snippet = _slug((text_preview or "")[:70], fallback="text", max_len=36)
+        return f"synthesis_{ts}_{voice_tag}_{lang_tag}_{snippet}.{ext}"
+
+    def _history_status_from_file(file_path: Path) -> tuple[str, int]:
+        """Classify file state for history rendering and repair workflow."""
+        try:
+            if not file_path.is_file():
+                return "missing", 0
+            stat = file_path.stat()
+            if stat.st_size <= 0:
+                return "corrupt", 0
+            return "ready", int(stat.st_size)
+        except OSError:
+            return "corrupt", 0
+
+    async def _repair_history_index(limit: int = 2000) -> dict[str, int]:
+        audio_dir = service.config.audio_dir.resolve()
+        indexed_rows = await async_get_recent_audio_files(limit=limit)
+
+        checked = 0
+        updated = 0
+        indexed_new = 0
+
+        for row in indexed_rows:
+            filename = str((row or {}).get("filename") or "").strip()
+            row_id = row.get("id")
+            if not filename or not isinstance(row_id, int):
+                continue
+            safe_path = (audio_dir / filename).resolve()
+            if safe_path.parent != audio_dir:
+                continue
+            status, size = _history_status_from_file(safe_path)
+            checked += 1
+            if str(row.get("status") or "ready") != status:
+                await async_update_audio_file_state(row_id, status=status, file_size=size or None)
+                updated += 1
+
+        for file_path in service._iter_safe_audio_files():
+            existing = await async_get_audio_file_by_filename(file_path.name)
+            if existing:
+                continue
+            status, size = _history_status_from_file(file_path)
+            await async_save_audio_file(
+                user_id=None,
+                filename=file_path.name,
+                text_preview="",
+                voice="unknown",
+                language="unknown",
+                format=file_path.suffix.lstrip(".") or "mp3",
+                file_size=size,
+                output_type="combined",
+                duration_ms=None,
+                request_id=None,
+                status=status,
+            )
+            indexed_new += 1
+
+        return {"checked": checked, "updated": updated, "indexed_new": indexed_new}
+
+    async def _collect_history_payload(request: Request) -> tuple[list[dict[str, Any]], str]:
+        session_id = request.cookies.get("session_id")
+        source = "global_fallback"
+        files = []
+
+        if session_id:
+            user_id = await async_get_or_create_user(session_id)
+            files = await async_get_user_files(user_id)
+            source = "session"
+
+        if not files:
+            files = await async_get_recent_audio_files(limit=300)
+            source = "global_fallback"
+
+        audio_dir = service.config.audio_dir.resolve()
+        visible_files = []
+
+        for row in files:
+            filename = (row or {}).get("filename")
+            if not filename:
+                continue
+
+            file_path = (audio_dir / filename).resolve()
+            if file_path.parent != audio_dir:
+                continue
+            status, size = _history_status_from_file(file_path)
+
+            item = dict(row)
+            created = row.get("created_at")
+            created_dt = None
+            if isinstance(created, str):
+                try:
+                    created_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                except ValueError:
+                    created_dt = None
+            item["display_name"] = _display_name_from_meta(
+                created_at=created_dt,
+                filename=filename,
+                text_preview=str(row.get("text_preview") or ""),
+                voice=str(row.get("voice") or ""),
+                language=str(row.get("language") or ""),
+            )
+            item["status"] = status
+            item["file_size"] = int(size or row.get("file_size") or 0)
+            item["can_retry"] = status in {"missing", "corrupt"}
+            item["file_url"] = f"/audio/{quote(filename)}" if status == "ready" else None
+            visible_files.append(item)
+
+        return visible_files, source
+
+    def _render_history_cards_html(items: list[dict[str, Any]]) -> str:
+        if not items:
+            return (
+                '<article class="history-synth-card history-synth-card--empty rounded-2xl border border-dashed border-white/15 bg-slate-900/60 p-4 text-sm text-slate-400" data-history-card>'
+                "<p>История пока пуста. Первый синтез появится здесь.</p>"
+                "</article>"
+            )
+
+        status_labels = {
+            "ready": "Готов",
+            "missing": "Нет файла",
+            "corrupt": "Поврежден",
+        }
+
+        cards: list[str] = []
+        for item in items:
+            filename = str(item.get("filename") or "")
+            key = html.escape(filename, quote=True)
+            preview = html.escape(str(item.get("text_preview") or "").strip() or "Без превью")
+            created_raw = str(item.get("created_at") or "")
+            created = html.escape(created_raw.replace("T", " ").replace("Z", "")[:19] or "-")
+            voice = html.escape(str(item.get("voice") or "-").strip() or "-")
+            size_bytes = int(item.get("file_size") or 0)
+            size = f"{size_bytes / 1024 / 1024:.1f} MB" if size_bytes > 0 else "-"
+            status = str(item.get("status") or "ready")
+            status_label = html.escape(status_labels.get(status, status))
+            file_url = str(item.get("file_url") or "")
+            safe_url = html.escape(file_url, quote=True)
+            can_retry = bool(item.get("can_retry"))
+            retry_hidden = "" if can_retry else " hidden"
+            retry_aria = "Повторить синтез"
+
+            cards.append(
+                (
+                    '<article class="history-synth-card group relative overflow-hidden rounded-2xl border border-white/10 bg-slate-900/75 p-4 shadow-[0_12px_35px_rgba(2,6,23,0.36)] transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-[0_18px_42px_rgba(23,70,162,0.28)]" data-history-card data-history-card-id="{key}">'
+                    '<div class="history-synth-card__player mb-3 rounded-xl border border-white/10 bg-slate-950/70 p-2" data-card-player></div>'
+                    '<div class="history-synth-card__content min-w-0">'
+                    '<p class="history-synth-card__preview truncate text-sm font-medium text-slate-100" data-card-preview>{preview}</p>'
+                    '<div class="history-synth-card__meta mt-2 flex flex-wrap gap-2 text-xs text-slate-400">'
+                    '<span class="rounded-md bg-white/5 px-2 py-1" data-card-date>{created}</span>'
+                    '<span class="rounded-md bg-white/5 px-2 py-1" data-card-voice>{voice}</span>'
+                    '<span class="rounded-md bg-white/5 px-2 py-1" data-card-size>{size}</span>'
+                    '<span data-card-status class="history-status-pill inline-flex items-center rounded-full border border-brand-500/30 bg-brand-500/15 px-2 py-1 text-[11px] font-semibold text-brand-50">{status_label}</span>'
+                    "</div>"
+                    "</div>"
+                    '<div class="history-synth-card__actions mt-3 flex flex-wrap gap-2">'
+                    '<a class="history-card-btn inline-flex items-center rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-200 hover:bg-white/10" data-card-download href="{safe_url}" download>Скачать</a>'
+                    '<button type="button" class="history-card-btn history-card-btn--retry inline-flex items-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition-colors duration-200 hover:bg-emerald-500/25" data-retry-key="{key}" aria-label="{retry_aria}"{retry_hidden}>Повторить</button>'
+                    '<button type="button" class="history-card-btn history-card-btn--delete inline-flex items-center rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-100 transition-colors duration-200 hover:bg-rose-500/25" data-remove-key="{key}" aria-label="Удалить">Удалить</button>'
+                    "</div>"
+                    "</article>"
+                ).format(
+                    key=key,
+                    preview=preview,
+                    created=created,
+                    voice=voice,
+                    size=size,
+                    status_label=status_label,
+                    safe_url=safe_url,
+                    retry_aria=retry_aria,
+                    retry_hidden=retry_hidden,
+                )
+            )
+
+        return "".join(cards)
+
     frontend_diag = {
         "error_count": 0,
         "fatal_count": 0,
@@ -44,6 +255,13 @@ def register_static_routes(app, service: Any) -> None:
             css_v = css_version(str(service.config.base_dir / "static/css/premium-main.css"))
             css_v2 = css_version(str(service.config.base_dir / "static/css/highlight-player.css"))
             css_tw = css_version(str(service.config.base_dir / "static/css/tailwind.min.css"))
+            css_tw_generated = css_version(
+                str(service.config.base_dir / "static/css/tailwind.generated.css")
+            )
+            js_app_v = css_version(str(service.config.base_dir / "static/js/app.js"))
+            js_highlight_v = css_version(
+                str(service.config.base_dir / "static/js/highlight-player.js")
+            )
             with open(
                 service.config.templates_dir / "premium_index.html", "r", encoding="utf-8"
             ) as f:
@@ -52,6 +270,9 @@ def register_static_routes(app, service: Any) -> None:
                     .replace("{{ css_v }}", css_v)
                     .replace("{{ css_v2 }}", css_v2)
                     .replace("{{ css_tw }}", css_tw)
+                    .replace("{{ css_tw_generated }}", css_tw_generated)
+                    .replace("{{ js_app_v }}", js_app_v)
+                    .replace("{{ js_highlight_v }}", js_highlight_v)
                 )
                 return HTMLResponse(
                     content=rendered,
@@ -74,6 +295,17 @@ def register_static_routes(app, service: Any) -> None:
             path=str(manifest_path),
             media_type="application/manifest+json",
             headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/favicon.ico")
+    async def favicon():
+        favicon_path = service.config.static_dir / "icons/icon-192.svg"
+        if not favicon_path.exists():
+            raise HTTPException(status_code=404, detail="Favicon not found")
+        return FileResponse(
+            path=str(favicon_path),
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=3600"},
         )
 
     @app.get("/sw.js")
@@ -117,11 +349,18 @@ def register_static_routes(app, service: Any) -> None:
             files = []
             for file_path in service._iter_safe_audio_files():
                 stat = file_path.stat()
+                if stat.st_size <= 0:
+                    continue
+                created_dt = datetime.fromtimestamp(stat.st_mtime)
                 files.append(
                     {
                         "name": file_path.name,
+                        "display_name": _display_name_from_meta(
+                            created_at=created_dt,
+                            filename=file_path.name,
+                        ),
                         "size": f"{stat.st_size / 1024 / 1024:.1f} MB",
-                        "time": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                        "time": created_dt.strftime("%Y-%m-%d %H:%M:%S"),
                     }
                 )
             files.sort(key=lambda x: x["time"], reverse=True)
@@ -181,33 +420,52 @@ def register_static_routes(app, service: Any) -> None:
             "voices": service.voice_manager.get_voice_definitions(),
             "supported_formats": ["mp3", "oggopus", "lpcm"],
             "sample_rates": [8000, 16000, 48000],
-            "features": ["mixed_language", "tts_voices", "batch_processing"],
+            "features": ["mixed_language", "tts_voices"],
         }
 
     @app.get("/api/history")
     async def get_history(request: Request):
-        session_id = request.cookies.get("session_id")
-        if not session_id:
-            return {"files": []}
-        user_id = await async_get_or_create_user(session_id)
-        files = await async_get_user_files(user_id)
-        audio_dir = service.config.audio_dir.resolve()
-        visible_files = []
+        visible_files, source = await _collect_history_payload(request)
 
-        for row in files:
-            filename = (row or {}).get("filename")
-            if not filename:
-                continue
+        return {"files": visible_files, "source": source}
 
-            file_path = (audio_dir / filename).resolve()
-            if file_path.parent != audio_dir or not file_path.is_file():
-                continue
+    @app.get("/partials/history", response_class=HTMLResponse)
+    async def partial_history(request: Request):
+        visible_files, _ = await _collect_history_payload(request)
+        items_html = _render_history_cards_html(visible_files)
+        fragment_template = service.config.templates_dir / "history_fragment.html"
 
-            item = dict(row)
-            item["file_url"] = f"/audio/{quote(filename)}"
-            visible_files.append(item)
+        try:
+            with open(fragment_template, "r", encoding="utf-8") as f:
+                rendered = (
+                    f.read()
+                    .replace("{{ history_count }}", str(len(visible_files)))
+                    .replace("{{ history_items }}", items_html)
+                )
+        except (FileNotFoundError, OSError):
+            rendered = (
+                '<div id="history-list-container">'
+                '<div id="unifiedHistoryList" class="history-cards-grid grid gap-3 sm:grid-cols-2" aria-live="polite" data-history-count="{count}">{items}</div>'
+                "</div>"
+            ).format(count=len(visible_files), items=items_html)
 
-        return {"files": visible_files}
+        return HTMLResponse(content=rendered)
+
+    @app.post("/history/repair")
+    async def repair_history_index():
+        stats = await _repair_history_index(limit=5000)
+        return {"ok": True, "stats": stats}
+
+    async def bootstrap_history_index():
+        try:
+            total = await async_count_audio_files()
+            if total == 0:
+                stats = await _repair_history_index(limit=5000)
+                logger.info(f"History index auto-repair completed: {stats}")
+        except Exception as e:
+            logger.warning(f"History index auto-repair skipped: {e}")
+
+    app.state.bootstrap_history_index = bootstrap_history_index
 
     @app.get("/api/stats")
     async def get_stats(request: Request):
@@ -237,7 +495,7 @@ def register_static_routes(app, service: Any) -> None:
         source_url = str(body.get("url", "")).strip()
 
         event_payload = {
-            "ts": datetime.utcnow().isoformat() + "Z",
+            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "service": "frontend",
             "event": body.get("event"),
             "severity": body.get("severity", "info"),
@@ -253,8 +511,12 @@ def register_static_routes(app, service: Any) -> None:
 
         if event == "app_boot_ok" and source == "browser":
             logger.info("frontend boot ok")
-            frontend_diag["last_boot_ok"] = datetime.utcnow().isoformat()
-            frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+            frontend_diag["last_boot_ok"] = (
+                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
+            frontend_diag["updated_at"] = (
+                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
             return {"status": "ok"}
 
         if severity in {"error", "fatal"}:
@@ -263,9 +525,11 @@ def register_static_routes(app, service: Any) -> None:
                 "event": event,
                 "message": message,
                 "url": source_url,
-                "ts": datetime.now().isoformat(),
+                "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             }
-            frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+            frontend_diag["updated_at"] = (
+                datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            )
         if severity == "fatal":
             frontend_diag["fatal_count"] += 1
             if source == "browser":
@@ -291,7 +555,7 @@ def register_static_routes(app, service: Any) -> None:
         frontend_diag["last_error"] = None
         frontend_diag["last_source"] = None
         frontend_diag["last_boot_ok"] = None
-        frontend_diag["updated_at"] = datetime.utcnow().isoformat()
+        frontend_diag["updated_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         return {
             "ok": True,
             "status": frontend_diag,
@@ -307,7 +571,7 @@ def register_static_routes(app, service: Any) -> None:
     @app.get("/api/frontend/events_debug")
     async def frontend_events_debug(
         hours: int = Query(default=24, ge=1, le=168),
-        severity: str | None = Query(default=None),
+        severity: Optional[str] = Query(default=None),
     ):
         severity_rank = {
             "info": 0,
@@ -327,7 +591,7 @@ def register_static_routes(app, service: Any) -> None:
                 )
             min_rank = severity_rank[normalized]
 
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         log_path = service.config.logs_dir / "frontend_events.log"
         if not log_path.exists():
             return {"events": []}

@@ -259,3 +259,61 @@ describe("ApiClient endpoint contracts (P0)", () => {
         expect(err.requestId).toBe("r1");
     });
 });
+
+describe("ApiClient stress scenarios (P0)", () => {
+    let client;
+    let reportFrontendEvent;
+
+    beforeEach(() => {
+        stubWindowLocation();
+        reportFrontendEvent = vi.fn();
+        window.app = {
+            reportFrontendEvent,
+            notifyFrontendHealth: vi.fn(),
+        };
+        globalThis.fetch = vi.fn();
+        client = new ApiClient();
+        window.__magnoliaBootQuietUntil = 0;
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        window.__magnoliaBootQuietUntil = 0;
+    });
+
+    it("GET retries and succeeds after transient failures", async () => {
+        fetch
+            .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+            .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+            .mockResolvedValueOnce(okJsonResponse({ ok: true }));
+
+        const data = await client.request("/health", { retryDelayMs: 0, retryBackoff: 1 });
+
+        expect(data).toEqual({ ok: true });
+        expect(fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it("POST does not retry by default", async () => {
+        fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+        await expect(client.request("/synthesize_premium", { method: "POST" })).rejects.toThrow(
+            "Failed to fetch",
+        );
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("silent boot mode suppresses api_network_error spam on transient boot failures", async () => {
+        window.__magnoliaBootQuietUntil = Date.now() + 10_000;
+        fetch
+            .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+            .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+            .mockResolvedValueOnce(okJsonResponse({ voices: [] }));
+
+        await client.request("/voices", { retryDelayMs: 0, retryBackoff: 1 });
+
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(reportFrontendEvent).not.toHaveBeenCalledWith(
+            expect.objectContaining({ event: "api_network_error" }),
+        );
+    });
+});

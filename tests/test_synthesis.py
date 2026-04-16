@@ -55,6 +55,8 @@ class TestSynthesisPipeline(unittest.TestCase):
     """SynthesisPipeline с моками — без реального Yandex."""
 
     def setUp(self):
+        self._test_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._test_loop)
         self.tmp_dir = Path(tempfile.mkdtemp())
         self.pipeline = SynthesisPipeline(
             yandex_client=_mock_yandex(),
@@ -69,9 +71,15 @@ class TestSynthesisPipeline(unittest.TestCase):
 
         if self.tmp_dir.exists():
             shutil.rmtree(self.tmp_dir)
+        if hasattr(self, "_test_loop"):
+            try:
+                self._test_loop.close()
+            except Exception:
+                pass
+            asyncio.set_event_loop(None)
 
     def _run(self, coro):
-        return asyncio.run(coro)
+        return self._test_loop.run_until_complete(coro)
 
     def test_run_returns_path_and_filename(self):
         """Успешный синтез возвращает (path, filename)."""
@@ -90,6 +98,66 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertIn(".mp3", filename)
         self.assertTrue(filename.startswith("CACHE_"))
+
+    def test_run_emits_progress_events_when_callback_provided(self):
+        """Pipeline should emit chunk/progress/finished events for SSE consumers."""
+        events = []
+
+        def on_progress(event):
+            events.append(event)
+
+        self._run(
+            self.pipeline.run(
+                text="Привет мир. Это тест прогресса.",
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+                request_id="req-progress-1",
+                progress_callback=on_progress,
+            )
+        )
+
+        chunk_events = [e for e in events if e.get("event") == "chunk_done"]
+        progress_events = [e for e in events if e.get("event") == "progress"]
+        finished_events = [e for e in events if e.get("event") == "finished"]
+
+        self.assertGreaterEqual(len(chunk_events), 1)
+        self.assertGreaterEqual(len(progress_events), 1)
+        self.assertEqual(len(finished_events), 1)
+        self.assertEqual(finished_events[0].get("request_id"), "req-progress-1")
+
+    def test_run_emits_finished_on_cache_hit(self):
+        """Cache hit should still notify subscribers with finished event."""
+        events = []
+
+        def on_progress(event):
+            events.append(event)
+
+        payload = dict(
+            text="cache-me",
+            voice="oksana",
+            voice_ru="oksana",
+            voice_en="john",
+            format="mp3",
+            sample_rate="48000",
+            language="ru-RU",
+        )
+
+        self._run(self.pipeline.run(**payload))
+        self._run(
+            self.pipeline.run(
+                **payload,
+                request_id="req-cache-1",
+                progress_callback=on_progress,
+            )
+        )
+
+        finished_events = [e for e in events if e.get("event") == "finished"]
+        self.assertEqual(len(finished_events), 1)
+        self.assertEqual(finished_events[0].get("request_id"), "req-cache-1")
 
     def test_run_empty_text_raises_validation_error(self):
         """Пустой текст → ValidationError."""
@@ -345,6 +413,32 @@ class TestSynthesisPipeline(unittest.TestCase):
             )
 
         mock_engine.assert_called_once()
+
+    def test_run_forwards_allow_quality_degradation_to_engine(self):
+        """Pipeline should pass allow_quality_degradation and volume to synthesis engine."""
+        with patch("app.synthesis.engine_synthesize_segments") as mock_engine:
+            mock_engine.return_value = (
+                [b"\xff\xfb\x90\x00" + b"\x00" * 200],
+                [],
+                [{"text": "Привет", "language": "ru-RU", "start_ms": 0, "end_ms": 2000}],
+            )
+
+            self._run(
+                self.pipeline.run(
+                    text="Привет",
+                    voice="oksana",
+                    voice_ru="oksana",
+                    voice_en="john",
+                    format="mp3",
+                    sample_rate="48000",
+                    language="ru-RU",
+                    allow_quality_degradation=False,
+                    volume=2.5,
+                )
+            )
+
+        self.assertFalse(mock_engine.call_args.kwargs["allow_quality_degradation"])
+        self.assertEqual(mock_engine.call_args.kwargs["volume"], 2.5)
 
     def test_run_delegates_cache_hit_lookup_to_audio_cache_service(self):
         """Pipeline should query app.services.audio_cache before provider calls."""
@@ -850,6 +944,17 @@ class TestSynthesisPipeline(unittest.TestCase):
 
         self.pipeline._map_errors_to_exception.assert_not_called()
 
+    def test_build_degradation_message_returns_empty_for_no_reasons(self):
+        self.assertEqual(self.pipeline.build_degradation_message(""), "")
+
+    def test_build_degradation_message_returns_human_readable_message(self):
+        message = self.pipeline.build_degradation_message("EMPTY_UTTERANCE,ROLE_REJECT")
+
+        self.assertIn("Аудио создано", message)
+        self.assertIn("безопасной адаптацией", message)
+        self.assertIn("SSML", message)
+        self.assertIn("роль", message)
+
     def test_run_propagates_auth_error_from_segment_failures(self):
         """Auth failure inside gather() must be surfaced as YandexAuthError (401), not 500."""
         self.pipeline.yandex_client.synthesize_with_retry = AsyncMock(side_effect=YandexAuthError())
@@ -869,8 +974,11 @@ class TestSynthesisPipeline(unittest.TestCase):
 
     def test_resolve_provider_context_uses_api_key_without_iam_fetch(self):
         """With API key configured, pipeline should skip IAM token retrieval."""
+        self.pipeline.yandex_client.needs_access_token = False
         with patch("app.synthesis.settings.yandex_api_key", "test_api_key"):
-            iam_token, folder_id = self._run(self.pipeline._resolve_provider_context())
+            iam_token, folder_id = self._run(
+                self.pipeline._resolve_provider_context(self.pipeline.yandex_client)
+            )
 
         self.assertEqual(iam_token, "")
         self.assertEqual(folder_id, "")
@@ -881,7 +989,9 @@ class TestSynthesisPipeline(unittest.TestCase):
         self.pipeline._folder_id = "folder-123"
 
         with patch("app.synthesis.settings.yandex_api_key", ""):
-            iam_token, folder_id = self._run(self.pipeline._resolve_provider_context())
+            iam_token, folder_id = self._run(
+                self.pipeline._resolve_provider_context(self.pipeline.yandex_client)
+            )
 
         self.assertEqual(iam_token, "fake_token")
         self.assertEqual(folder_id, "folder-123")

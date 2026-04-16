@@ -10,6 +10,33 @@ Professional text-to-speech application for Russian and English with Yandex Spee
 - [РАЗДЕЛ_2_ПРАКТИЧЕСКАЯ_ЧАСТЬ.md](РАЗДЕЛ_2_ПРАКТИЧЕСКАЯ_ЧАСТЬ.md) — Раздел 2 (практическая часть): БД, архитектура, алгоритмы, UI, тесты, развёртывание
 - [БИЗНЕС_ЛОГИКА.md](БИЗНЕС_ЛОГИКА.md) — Architecture and business logic
 
+## Quick Start
+
+```bash
+git clone <your-repo> PremiumTTS
+cd PremiumTTS
+
+python3 -m venv .venv
+source .venv/bin/activate
+
+pip install -r requirements.txt -r requirements-dev.txt
+npm ci
+
+./start_premium.sh
+```
+
+If you prefer the direct entry point instead of the wrapper script:
+
+```bash
+python3 run_app.py
+```
+
+Open the app at http://127.0.0.1:8084.
+
+You also need one of these credential setups before synthesis will work:
+- `service_account_key.json` in the project root
+- or `yandex_api_env.sh` / exported `YANDEX_API_KEY` and `YANDEX_FOLDER_ID`
+
 ## Features
 
 ### Core
@@ -118,7 +145,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 # Install dependencies
-pip install -r config/requirements.txt
+pip install -r requirements.txt -r requirements-dev.txt
+npm ci
 
 # Run application
 python3 run_app.py
@@ -237,7 +265,7 @@ Interactive text synchronization with audio playback — word-by-word highlighti
 - Responsive design for all screen sizes
 - Keyboard accessible (Space, arrow keys)
 
-## �🔧 Troubleshooting
+## Troubleshooting
 
 ### Common Issues:
 
@@ -249,7 +277,7 @@ lsof -ti:8084 | xargs kill -9
 
 #### Missing Dependencies:
 ```bash
-pip install --upgrade -r config/requirements.txt
+pip install --upgrade -r requirements.txt -r requirements-dev.txt
 ```
 
 #### Service Account / 401 Errors:
@@ -290,7 +318,7 @@ lsof -ti:8084 | xargs kill -9
 
 **Missing dependencies**
 ```bash
-pip install --upgrade -r config/requirements.txt
+pip install --upgrade -r requirements.txt -r requirements-dev.txt
 ```
 
 **Yandex authentication errors (401)**
@@ -341,6 +369,9 @@ The project uses automated checks to prevent breaking changes:
 
 # Pytest + Vitest (полный автотест backend + JS-модулей)
 npm run test:all
+
+# Frontend smoke gate used by CI
+npx vitest run tests/e2e/fileUpload.test.js tests/e2e/template.test.js --config vitest.config.js
 ```
 
 Подробнее: **[docs/TESTING.md](docs/TESTING.md)** (два слоя: `pytest` и `vitest`).
@@ -373,7 +404,8 @@ PremiumTTS/
 ├── static/
 │   └── js/premium-app.js          # Frontend logic
 ├── scripts/                       # Automation scripts
-├── config/requirements.txt        # Python dependencies
+├── requirements.txt                # Python dependencies
+├── requirements-dev.txt            # Dev/test dependencies
 ├── audio_files/                   # Generated audio (cache)
 ├── tts_database.db                # SQLite database
 └── start_premium.sh               # Quick start script

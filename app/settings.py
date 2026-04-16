@@ -62,7 +62,10 @@ class AppSettings(BaseSettings):
 
     # ============ Yandex Cloud Settings ============
 
-    tts_provider: str = Field(default="yandex", description="TTS provider: yandex or sber")
+    ultra_intensity: str = Field(
+        default="medium",
+        description="Ultra expressiveness intensity: soft, medium, max",
+    )
 
     yandex_api_key: str = Field(
         default="", description="Yandex Cloud API key (alternative to service account)"
@@ -74,22 +77,26 @@ class AppSettings(BaseSettings):
         default="service_account_key.json", description="Path to service account key file"
     )
 
-    # ============ Sber SaluteSpeech Settings ============
-
-    sber_client_id: str = Field(default="", description="SaluteSpeech OAuth client id")
-
-    sber_client_secret: str = Field(default="", description="SaluteSpeech OAuth client secret")
-
-    sber_scope: str = Field(default="SALUTE_SPEECH_PERS", description="SaluteSpeech OAuth scope")
-
-    sber_oauth_url: str = Field(
-        default="https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
-        description="SaluteSpeech OAuth token URL",
+    YANDEX_LUFS_NORMALIZATION: bool = Field(
+        default=True,
+        description="Use LUFS loudness normalization in SpeechKit v3 for more consistent perceived volume",
     )
 
-    sber_tts_url: str = Field(
-        default="https://smartspeech.sber.ru/rest/v1/text:synthesize",
-        description="SaluteSpeech synthesis URL",
+    YANDEX_USE_VOLUME_HINT: bool = Field(
+        default=True,
+        description="Include volume hint in SpeechKit v3 request hints",
+    )
+
+    YANDEX_UNIFIED_SSML_THRESHOLD: int = Field(
+        default=300,
+        ge=1,
+        le=10000,
+        description="Unified auto-SSML threshold (characters) used across routes and client",
+    )
+
+    YANDEX_ENHANCED_NATURALNESS: bool = Field(
+        default=True,
+        description="Enable naturalness boost for SSML prosody, role defaults, and long-text pitch jitter",
     )
 
     # ============ Audio Settings ============
@@ -99,7 +106,7 @@ class AppSettings(BaseSettings):
     )
 
     default_format: str = Field(
-        default="lpcm", description="Default audio format: lpcm, oggopus, mp3"
+        default="oggopus", description="Default audio format: oggopus, mp3, lpcm"
     )
 
     default_sample_rate: str = Field(
@@ -145,6 +152,16 @@ class AppSettings(BaseSettings):
     enable_voice_preview: bool = Field(default=True, description="Enable voice preview feature")
 
     enable_mixed_language: bool = Field(default=True, description="Enable mixed language detection")
+
+    allow_quality_degradation: bool = Field(
+        default=False,
+        description="Allow quality fallback degradation (role/ssml/text) in premium synthesis mode",
+    )
+
+    use_new_yandex_provider: bool = Field(
+        default=True,
+        description="Use new YandexProvider with IAM token caching and circuit breaker (Phase 2+), false = fallback to legacy YandexClient",
+    )
 
     # ============ Mixed Detection Thresholds ============
 
@@ -224,14 +241,14 @@ class AppSettings(BaseSettings):
             raise ValueError(f"Environment must be one of {allowed}")
         return v_lower
 
-    @field_validator("tts_provider")
+    @field_validator("ultra_intensity")
     @classmethod
-    def validate_tts_provider(cls, v: str) -> str:
-        """Validate TTS provider value."""
-        allowed = {"yandex", "sber"}
+    def validate_ultra_intensity(cls, v: str) -> str:
+        """Validate ultra expressiveness intensity value."""
+        allowed = {"soft", "medium", "max"}
         v_lower = v.lower()
         if v_lower not in allowed:
-            raise ValueError(f"tts_provider must be one of {allowed}")
+            raise ValueError(f"ultra_intensity must be one of {allowed}")
         return v_lower
 
     @field_validator("default_format")

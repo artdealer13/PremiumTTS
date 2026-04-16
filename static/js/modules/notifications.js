@@ -10,7 +10,7 @@ export class NotificationCenter {
     show(message, type = "info", options = {}) {
         if (this.statusEl) {
             this.statusEl.className = `status-message status-${type}`;
-            this.statusEl.innerHTML = message;
+            this.statusEl.textContent = message;
         }
 
         if (!this.toastContainer) return;

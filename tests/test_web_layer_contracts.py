@@ -1,6 +1,7 @@
 """Web-layer contract tests: helper invariants and route wiring."""
 
 import asyncio
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -109,6 +110,22 @@ class TestWebLayerContracts(unittest.TestCase):
             "/api/stats",
         }
         self.assertTrue(expected.issubset(routes))
+
+    def test_offline_shell_contract_is_present(self):
+        root = Path(__file__).parent.parent
+        template = (root / "templates" / "premium_index.html").read_text(encoding="utf-8")
+        sw = (root / "static" / "sw.js").read_text(encoding="utf-8")
+        offline = (root / "templates" / "offline.html").read_text(encoding="utf-8")
+
+        self.assertIn('id="offlineShell"', template)
+        self.assertIn('id="onlineAppShell"', template)
+        app_js_match = re.search(r'/static/js/app\.js\?v=([^"\']+)', template)
+        self.assertIsNotNone(app_js_match)
+        app_js_version = app_js_match.group(1)
+        self.assertIn(f"/static/js/app.js?v={app_js_version}", sw)
+        self.assertIn("/static/js/modules/history.js", sw)
+        self.assertIn("Приложение работает из кэша", offline)
+        self.assertNotIn("cdn.tailwindcss.com", offline)
 
 
 if __name__ == "__main__":

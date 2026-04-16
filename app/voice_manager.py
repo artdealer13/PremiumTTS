@@ -12,18 +12,17 @@ class VoiceManager:
 
     VOICE_MAP = {
         "ru-RU": {
-            "jane": "jane",
-            "filipp": "filipp",
-            "ermil": "ermil",
-            "zahar": "zahar",
-            "oksana": "oksana",
             "alena": "alena",
+            "marina": "marina",
+            "dasha": "dasha",
+            "kirill": "kirill",
+            "alexander": "alexander",
         },
         # Yandex SpeechKit v1 currently supports only john for en-US.
         "en-US": {"john": "john"},
     }
 
-    DEFAULT_VOICES = {"ru-RU": "jane", "en-US": "john"}
+    DEFAULT_VOICES = {"ru-RU": "marina", "en-US": "john"}
 
     def get_voice_for_language(
         self,
@@ -43,27 +42,54 @@ class VoiceManager:
         return self.DEFAULT_VOICES.get(language, "jane" if language == "ru-RU" else "john")
 
     def get_voice_definitions(self) -> Dict[str, Any]:
-        """Get voice definitions for RU/EN with curated priorities."""
+        """Get voice definitions for RU/EN with best-by-default voice list."""
         return {
             "ru-RU": {
                 "voices": [
                     {
-                        "id": "jane",
-                        "name": "Джейн",
+                        "id": "marina",
+                        "name": "Марина",
                         "gender": "female",
-                        "description": "Более живой и выразительный женский голос",
+                        "tier": "premium",
+                        "roles": ["friendly", "cheerful", "oratory", "neutral", "whisper"],
+                        "backup": False,
+                        "description": "Нейросетевой голос с мягкой подачей (default v3)",
                     },
                     {
-                        "id": "filipp",
-                        "name": "Филипп",
-                        "gender": "male",
-                        "description": "Спокойный мужской голос для длинных текстов",
+                        "id": "alena",
+                        "name": "Алёна",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["neutral", "good"],
+                        "backup": False,
+                        "description": "Нейросетевой голос, универсален для учебных текстов",
                     },
                     {
-                        "id": "ermil",
-                        "name": "Ермил",
+                        "id": "dasha",
+                        "name": "Даша",
+                        "gender": "female",
+                        "tier": "premium",
+                        "roles": ["neutral", "cheerful", "friendly"],
+                        "backup": False,
+                        "description": "Нейросетевой голос с живой интонацией",
+                    },
+                    {
+                        "id": "kirill",
+                        "name": "Кирилл",
                         "gender": "male",
-                        "description": "Четкая мужская дикция для учебных и деловых текстов",
+                        "tier": "premium",
+                        "roles": ["neutral", "strict", "cheerful"],
+                        "backup": False,
+                        "description": "Нейросетевой голос для технических текстов",
+                    },
+                    {
+                        "id": "alexander",
+                        "name": "Александр",
+                        "gender": "male",
+                        "tier": "premium",
+                        "roles": ["neutral", "oratory"],
+                        "backup": False,
+                        "description": "Нейросетевой голос для выразительной подачи",
                     },
                 ]
             },
@@ -73,6 +99,9 @@ class VoiceManager:
                         "id": "john",
                         "name": "John",
                         "gender": "male",
+                        "tier": "standard",
+                        "roles": [],
+                        "backup": False,
                         "description": "Classic American male voice",
                     },
                 ]

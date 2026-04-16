@@ -1,4 +1,26 @@
 /**
+ * @typedef {{
+ *   text: string;
+ *   language: "ru-RU" | "en-US" | string;
+ *   start_ms: number;
+ *   end_ms: number;
+ * }} HighlightSegment
+ */
+
+/**
+ * @typedef {{
+ *   word: string;
+ *   start_ms: number;
+ *   end_ms: number;
+ *   lang?: string;
+ * }} WordAlignmentItem
+ */
+
+/**
+ * @typedef {{ wordLevel?: boolean; autoScroll?: boolean }} HighlightPlayerOptions
+ */
+
+/**
  * HighlightPlayer — синхронная подсветка текста с аудио
  *
  * API:
@@ -11,6 +33,10 @@
  * wordLevel: false → подсветка по сегментам (старое поведение)
  */
 class HighlightPlayer {
+    /**
+     * @param {HTMLElement} containerElement
+     * @param {HighlightPlayerOptions} [options]
+     */
     constructor(containerElement, options = {}) {
         this.container = containerElement;
         this.wordLevel = options.wordLevel !== false; // default: true
@@ -26,21 +52,21 @@ class HighlightPlayer {
     // ── DOM skeleton ─────────────────────────────────────────────────────────
     _render() {
         this.container.innerHTML = `
-            <div class="highlight-player">
-                <div class="audio-controls">
-                    <button class="btn-play" title="Play/Pause">
+            <div class="highlight-player rounded-2xl border border-white/10 bg-slate-900/75 p-4 shadow-[0_14px_34px_rgba(2,6,23,0.36)] backdrop-blur-sm">
+                <div class="audio-controls flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/70 p-3">
+                    <button class="btn-play inline-flex h-10 w-10 items-center justify-center rounded-full border border-brand-500/45 bg-brand-500/20 text-brand-50 transition-all duration-300 hover:-translate-y-0.5 hover:bg-brand-500/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50" title="Play/Pause">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
                              stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                             <polygon points="5 3 19 12 5 21 5 3"></polygon>
                         </svg>
                     </button>
-                    <div class="progress-bar">
-                        <div class="progress-fill"></div>
-                        <div class="progress-handle"></div>
+                    <div class="progress-bar relative h-2 flex-1 cursor-pointer overflow-hidden rounded-full bg-white/10">
+                        <div class="progress-fill absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-brand-500 to-brand-700"></div>
+                        <div class="progress-handle absolute top-1/2 -translate-y-1/2 h-3 w-3 rounded-full border border-white/80 bg-brand-50 shadow-[0_0_0_4px_rgba(45,108,223,0.25)]"></div>
                     </div>
-                    <span class="time-display">0:00 / 0:00</span>
+                    <span class="time-display min-w-24 text-right text-xs font-semibold text-slate-300">0:00 / 0:00</span>
                 </div>
-                <div class="text-display"></div>
+                <div class="text-display mt-3 max-h-52 overflow-auto rounded-xl border border-white/10 bg-slate-950/60 p-3 text-sm leading-relaxed text-slate-200"></div>
             </div>
         `;
 
@@ -59,8 +85,8 @@ class HighlightPlayer {
 
     /**
      * @param {string} audioUrl
-     * @param {Array}  segments      - [{text, language, start_ms, end_ms}]
-     * @param {Array}  [wordAlignment] - optional pre-computed [{word, start_ms, end_ms, lang}]
+        * @param {HighlightSegment[]} segments
+        * @param {WordAlignmentItem[] | null} [wordAlignment] - optional pre-computed [{word, start_ms, end_ms, lang}]
      *                                  from the backend; more accurate than client-side interpolation.
      */
     load(audioUrl, segments, wordAlignment = null) {
@@ -106,7 +132,7 @@ class HighlightPlayer {
         const hasData = this.segments.length || this._wordAlignment?.length;
         if (!hasData) {
             this._textDisplay.innerHTML =
-                '<p class="no-segments">Нет данных для подсветки</p>';
+                '<p class="no-segments rounded-lg border border-dashed border-white/20 bg-white/5 px-3 py-2 text-sm text-slate-400">Нет данных для подсветки</p>';
             return;
         }
         if (this.wordLevel && this._wordAlignment?.length) {
@@ -141,7 +167,7 @@ class HighlightPlayer {
                 const wStart = Math.round(seg.start_ms + j * msPerWord);
                 const wEnd   = Math.round(seg.start_ms + (j + 1) * msPerWord);
                 const id = `hp-w-${globalIdx}`;
-                html += `<span class="word ${langClass}" id="${id}" `
+                    html += `<span class="word ${langClass} inline-block rounded-md px-1.5 py-0.5 transition-colors duration-200" id="${id}" `
                       + `data-start="${wStart}" data-end="${wEnd}">`
                       + _escHtml(words[j]) + `</span> `;
                 this.wordData.push({ id, start_ms: wStart, end_ms: wEnd });
@@ -182,7 +208,7 @@ class HighlightPlayer {
             const w = wordAlignment[i];
             const id = `hp-w-${i}`;
             const langClass = w.lang === 'en-US' ? 'lang-en' : 'lang-ru';
-            html += `<span class="word ${langClass}" id="${id}" `
+            html += `<span class="word ${langClass} inline-block rounded-md px-1.5 py-0.5 transition-colors duration-200" id="${id}" `
                   + `data-start="${w.start_ms}" data-end="${w.end_ms}">`
                   + _escHtml(w.word) + `</span> `;
             this.wordData.push({ id, start_ms: w.start_ms, end_ms: w.end_ms });
@@ -204,7 +230,7 @@ class HighlightPlayer {
     _renderSegmentBlocks() {
         this._textDisplay.innerHTML = this.segments.map((seg, idx) => {
             const langClass = seg.language === 'en-US' ? 'lang-en' : 'lang-ru';
-            return `<span class="segment ${langClass}" data-index="${idx}">`
+              return `<span class="segment ${langClass} inline-block rounded-lg border border-white/10 bg-white/5 px-3 py-2 transition-colors duration-200" data-index="${idx}">`
                  + _escHtml(seg.text) + `</span>`;
         }).join(' ');
 

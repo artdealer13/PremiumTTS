@@ -5,15 +5,17 @@
 """
 
 import asyncio
+import inspect
 import time
 import uuid
 from pathlib import Path
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Callable, Optional
 
 from loguru import logger
 
 from .constants import (
     SYNTHESIS_BATCH_SIZE,
+    build_tts_degradation_message,
 )
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
@@ -39,8 +41,6 @@ from .services.text_splitter import prepare_segments
 from .services.text_validator import ValidationResult, validate_and_sanitize_input
 from .settings import settings
 
-# EN segments in mixed mode are synthesized slightly slower for clarity.
-_ADAPTIVE_SPEED_EN_FACTOR = 0.85
 _MIXED_SEGMENTATION_CACHE_VERSION = "lingua-v3"
 _DEFAULT_PROVIDER_CONCURRENCY = 4
 
@@ -71,9 +71,17 @@ class SynthesisPipeline:
         max_provider_concurrency = int(
             getattr(settings, "tts_provider_max_concurrency", _DEFAULT_PROVIDER_CONCURRENCY)
         )
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.set_event_loop(asyncio.new_event_loop())
         self._provider_semaphore = asyncio.Semaphore(max(1, max_provider_concurrency))
         self._inflight_lock = asyncio.Lock()
         self._inflight_requests: Dict[str, asyncio.Future] = {}
+
+    @classmethod
+    def build_degradation_message(cls, degradation_reason: str) -> str:
+        return build_tts_degradation_message(degradation_reason)
 
     @staticmethod
     def _normalize_for_hash(value: str) -> str:
@@ -245,7 +253,14 @@ class SynthesisPipeline:
         emotion: str,
         style: str,
         use_ssml: bool,
+        volume: float,
         pitch_shift: int,
+        tts_client,
+        request_id: str,
+        session_id: str = "",
+        allow_quality_degradation: bool = True,
+        progress_callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        synthesis_started_at: float = 0.0,
     ) -> Tuple[List[bytes], List[str], List[Dict[str, Any]]]:
         """Синтез сегментов батчами. Returns (audio_chunks, errors, timed_segments)."""
         return await engine_synthesize_segments(
@@ -262,13 +277,29 @@ class SynthesisPipeline:
             emotion=emotion,
             style=style,
             use_ssml=use_ssml,
+            volume=volume,
             pitch_shift=pitch_shift,
-            yandex_client=self.yandex_client,
+            yandex_client=tts_client,
             audio_processor=self.audio_processor,
             provider_semaphore=self._provider_semaphore,
             synthesis_batch_size=SYNTHESIS_BATCH_SIZE,
-            adaptive_speed_en_factor=_ADAPTIVE_SPEED_EN_FACTOR,
+            request_id=request_id,
+            session_id=session_id,
+            allow_quality_degradation=allow_quality_degradation,
+            progress_callback=progress_callback,
+            synthesis_started_at=synthesis_started_at,
         )
+
+    async def _emit_progress_event(
+        self,
+        progress_callback: Optional[Callable[[Dict[str, Any]], Any]],
+        event: Dict[str, Any],
+    ) -> None:
+        if progress_callback is None:
+            return
+        maybe_awaitable = progress_callback(event)
+        if inspect.isawaitable(maybe_awaitable):
+            await maybe_awaitable
 
     def _map_errors_to_exception(self, errors: List[str]) -> None:
         """Преобразует список ошибок в типизированное исключение."""
@@ -288,11 +319,10 @@ class SynthesisPipeline:
             map_errors=self._map_errors_to_exception,
         )
 
-    async def _resolve_provider_context(self) -> Tuple[str, str]:
+    async def _resolve_provider_context(self, tts_client) -> Tuple[str, str]:
         """Resolve IAM token and folder_id for provider calls."""
         return await engine_resolve_provider_context(
-            yandex_client=self.yandex_client,
-            yandex_api_key=settings.yandex_api_key,
+            yandex_client=tts_client or self.yandex_client,
             folder_id=self._folder_id,
         )
 
@@ -309,7 +339,13 @@ class SynthesisPipeline:
         emotion: str = "neutral",
         style: str = "default",
         use_ssml: bool = False,
+        volume: float = 0.0,
         pitch_shift: int = 0,
+        tts_client=None,
+        request_id: str = "",
+        session_id: str = "",
+        allow_quality_degradation: bool = True,
+        progress_callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> Tuple[Path, str, List[Dict[str, Any]], List[str]]:
         """
         Выполнить синтез. Возвращает (путь_к_файлу, имя_файла, сегменты_с_таймингами, errors).
@@ -328,14 +364,27 @@ class SynthesisPipeline:
             emotion: Voice emotion ('neutral', 'good', 'evil')
             style: Speech role/style hint for supported voices
             use_ssml: If True, pass input as SSML markup
+            volume: Volume hint for v3 synthesis path
 
         Returns:
             Tuple of (file_path, file_name, segments_with_timing, errors)
             segments_with_timing: [{text, language, start_ms, end_ms}, ...]
         """
         t_start = time.perf_counter()
+        req_id = request_id or uuid.uuid4().hex[:8]
         synth_id = uuid.uuid4().hex[:8]
         logger.info(f"[SYNTH:{synth_id}] START voice={voice} " f"lang={language} chars={len(text)}")
+
+        await self._emit_progress_event(
+            progress_callback,
+            {
+                "event": "progress",
+                "request_id": req_id,
+                "progress": 0,
+                "seconds_elapsed": 0,
+                "estimated_remaining": 0,
+            },
+        )
 
         # Validate and sanitize input
         sanitized_text = self._validate(
@@ -401,6 +450,18 @@ class SynthesisPipeline:
             except OSError:
                 size_kb_cached = 0
             logger.info(f"[SYNTH:{synth_id}] DONE ok bytes={int(size_kb_cached * 1024)}")
+            await self._emit_progress_event(
+                progress_callback,
+                {
+                    "event": "finished",
+                    "request_id": req_id,
+                    "progress": 100,
+                    "seconds_elapsed": max(0, int(time.perf_counter() - t_start)),
+                    "estimated_remaining": 0,
+                    "chunk_done": len(timed_segments_cached),
+                    "total_chunks": len(timed_segments_cached),
+                },
+            )
             return path_cached, filename_cached, timed_segments_cached, []
 
         # Deduplicate concurrent identical synthesis requests.
@@ -423,7 +484,8 @@ class SynthesisPipeline:
             return result
 
         try:
-            iam_token, folder_id = await self._resolve_provider_context()
+            active_tts_client = tts_client or self.yandex_client
+            iam_token, folder_id = await self._resolve_provider_context(active_tts_client)
 
             segments = self._prepare_segments(sanitized_text, language, voice_ru, voice_en)
             logger.debug(f"Prepared {len(segments)} segments for synthesis")
@@ -442,7 +504,14 @@ class SynthesisPipeline:
                 emotion,
                 style,
                 use_ssml,
+                volume,
                 pitch_shift,
+                active_tts_client,
+                request_id=req_id,
+                session_id=session_id,
+                allow_quality_degradation=allow_quality_degradation,
+                progress_callback=progress_callback,
+                synthesis_started_at=t_start,
             )
 
             if not audio_chunks:
@@ -479,6 +548,19 @@ class SynthesisPipeline:
             else:
                 logger.info(f"[SYNTH:{synth_id}] DONE ok bytes={len(audio_bytes)}")
 
+            await self._emit_progress_event(
+                progress_callback,
+                {
+                    "event": "finished",
+                    "request_id": req_id,
+                    "progress": 100,
+                    "seconds_elapsed": max(0, int(time.perf_counter() - t_start)),
+                    "estimated_remaining": 0,
+                    "chunk_done": len(audio_chunks),
+                    "total_chunks": len(segments),
+                },
+            )
+
             result = (path, filename, timed_segments, errors)
             inflight_future.set_result(result)
             return result
@@ -487,6 +569,17 @@ class SynthesisPipeline:
             logger.error(
                 f"[SYNTH:{synth_id}] FAIL | {elapsed_fail:.2f}s | "
                 f"{type(exc).__name__}: {str(exc)[:200]}"
+            )
+            await self._emit_progress_event(
+                progress_callback,
+                {
+                    "event": "failed",
+                    "request_id": req_id,
+                    "progress": 100,
+                    "seconds_elapsed": max(0, int(elapsed_fail)),
+                    "estimated_remaining": 0,
+                    "error": str(exc)[:300],
+                },
             )
             inflight_future.set_exception(exc)
             raise

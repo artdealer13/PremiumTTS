@@ -9,26 +9,23 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Magnolia Voice Studio</title>
     <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/static/icons/icon-192.svg" type="image/svg+xml">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/tailwind.min.css?v={{ css_tw }}">
     <link rel="stylesheet" href="/static/css/highlight-player.css?v={{ css_v2 }}">
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
+    <link rel="stylesheet" href="/static/css/magnolia-tokens.css?v={{ css_v }}">
+    <script src="/static/js/htmx.min.js"></script>
+    <link rel="stylesheet" href="/static/css/tailwind.generated.css?v={{ css_tw_generated }}">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/ui-visual-sprint.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/sprint4-product.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/design-polish.css?v={{ css_v }}">
-    <link rel="stylesheet" href="/static/css/salute-standard.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
-    <div id="offlineBar" role="status" aria-live="polite">Нет подключения к интернету</div>
-    <div class="bg-animation"></div>
     <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
     <header class="header header--visual">
         <div class="container">
             <div class="header__inner header__inner--bar flex items-center justify-between gap-3 flex-wrap">
-                <span class="header-brand">Magnolia TTS</span>
+                <span class="header-brand">Magnolia</span>
                 <div class="flex items-center gap-3 flex-wrap justify-end header-actions">
                     <div class="quick-settings-wrap relative header-quick-settings">
                         <button type="button" id="quickSettingsBtn" class="quick-settings-btn quick-settings-btn--header" aria-expanded="false" aria-controls="quickSettingsPopover" aria-label="Дополнительные настройки синтеза">
@@ -64,13 +61,46 @@
         </div>
     </header>
 
-    <main class="container">
+    <main id="appShell" class="container app-shell">
+        <section id="offlineShell" class="offline-shell hidden" hidden aria-live="polite">
+            <div class="offline-shell__hero">
+                <span class="offline-shell__badge">Офлайн-состояние</span>
+                <h1 class="offline-shell__title">Приложение работает из кэша</h1>
+                <p id="offlineShellStatus" class="offline-shell__lead">
+                    Синтез, обновление голосов и серверная история недоступны. Локальные действия продолжают работать.
+                </p>
+            </div>
+            <div class="offline-shell__grid">
+                <article class="offline-shell__card offline-shell__card--available">
+                    <p class="offline-shell__card-label">Доступно без сети</p>
+                    <ul class="offline-shell__list">
+                        <li>Ввод и редактирование текста</li>
+                        <li>Импорт локальных файлов</li>
+                        <li>Режим чтения</li>
+                        <li>Воспроизведение уже загруженного аудио</li>
+                    </ul>
+                </article>
+                <article class="offline-shell__card offline-shell__card--limited">
+                    <p class="offline-shell__card-label">Недоступно без сети</p>
+                    <ul class="offline-shell__list">
+                        <li>Синтез речи</li>
+                        <li>Обновление списка голосов</li>
+                        <li>Серверная история</li>
+                        <li>Удаление и очистка на сервере</li>
+                    </ul>
+                </article>
+            </div>
+            <div class="offline-shell__actions">
+                <button type="button" class="offline-shell__button" onclick="window.location.reload()">Обновить приложение</button>
+                <p class="offline-shell__note">После восстановления сети приложение вернётся в обычный режим автоматически.</p>
+            </div>
+        </section>
+
+        <div id="onlineAppShell" class="online-app-shell">
         <form id="ttsForm" class="main-card rounded-3xl shadow-premium ring-1 ring-white/10">
             <!-- Block A: Text Input -->
             <section class="form-section form-section--text-hero">
-                <div id="quickRepeatRow" class="quick-actions-bar hidden">
-                    <button type="button" id="quickRepeatBtn" class="btn-quick-repeat" title="Применить голос и пресет последнего успешного синтеза"></button>
-                </div>
+                <div id="quickRepeatRow" class="quick-actions-bar hidden" hidden></div>
                 <div class="voice-row">
                     <label class="sr-only" for="voiceSelectRu">Основной голос</label>
                     <select id="voiceSelectRu" class="header-voice-select voice-row-select" aria-label="Выбор основного голоса">
@@ -102,16 +132,10 @@
                 </div>
                 <div class="ssml-pill-row ssml-pill-row--spread" role="group" aria-label="Быстрые настройки синтеза">
                     <div class="ssml-pill-row__pills">
-                    <button type="button" class="ssml-pill" data-pill-group="ssml" data-pill-value="pause">Пауза</button>
-                    <button type="button" class="ssml-pill" data-pill-group="ssml" data-pill-value="stress">Ударение</button>
-                    <button type="button" class="ssml-pill" data-pill-group="ssml" data-pill-value="whisper">Шёпот</button>
                     <button type="button" class="ssml-pill" data-pill-group="emotion" data-pill-value="neutral">Нейтральный</button>
-                    <button type="button" class="ssml-pill" data-pill-group="emotion" data-pill-value="good">Радость</button>
-                    <button type="button" class="ssml-pill" data-pill-group="emotion" data-pill-value="evil">Грусть</button>
                     <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="0.8">0.8x</button>
                     <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="1.0">1.0x</button>
                     <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="1.2">1.2x</button>
-                    <button type="button" class="ssml-pill" data-pill-group="speed" data-pill-value="1.5">1.5x</button>
                     <input type="file" id="textFile" accept=".txt,.srt,.ssml,.xml,.md" class="hidden" aria-label="Загрузить текстовый файл">
                     <button type="button" id="uploadBtn" class="upload-btn upload-btn--link ssml-upload-link" aria-label="Загрузить текстовый файл" aria-controls="text">
                         Загрузить файл
@@ -124,30 +148,11 @@
                 <div class="file-upload-status-row">
                     <span id="fileUploadStatus" class="file-upload-status-inline" aria-live="polite"></span>
                 </div>
-                <!-- Sprint S5: пакетный синтез (разделитель ---) -->
-                <div class="batch-mode-row" id="batchModeRow">
-                    <label class="batch-mode-label">
-                        <input
-                            type="checkbox"
-                            id="batchModeCheckbox"
-                            autocomplete="off"
-                            aria-describedby="batchModeHelpText"
-                        />
-                        <span>Несколько фрагментов (разделитель <code>---</code> на отдельной строке)</span>
-                    </label>
-                    <div
-                        id="batchFragmentCountWrap"
-                        class="batch-mode-count hidden"
-                        aria-live="polite"
-                        hidden
-                    >
-                        Фрагментов: <strong id="batchFragmentCount">1</strong>
-                    </div>
-                    <p id="batchModeHelpText" class="batch-mode-help">
-                        Каждый блок синтезируется отдельно; в плеере останется последний файл. Пример: первый абзац, строка
-                        <code>---</code>, второй абзац.
-                    </p>
+
+                <div id="preflightPanel" class="preflight-panel hidden mt-3 rounded-xl border border-brand-500/30 bg-slate-900/75 p-3 shadow-[0_10px_30px_rgba(23,70,162,0.2)] backdrop-blur-sm" role="status" aria-live="polite" hidden>
+                    <ul id="preflightList" class="preflight-panel__list space-y-2 text-xs text-slate-200 [&>li]:rounded-lg [&>li]:border [&>li]:border-white/10 [&>li]:bg-slate-800/60 [&>li]:px-3 [&>li]:py-2"></ul>
                 </div>
+
                 <!-- Sprint S1: формат и частота без открытия ⚙; клик открывает quick settings -->
                 <div class="synthesis-format-summary-row">
                     <button
@@ -163,8 +168,7 @@
                 </div>
             </section>
 
-            <section id="compatLayer" class="form-section hidden" aria-hidden="true">
-                <!-- Compatibility layer: legacy ids kept for current JS wiring -->
+            <div id="synthesisHiddenInputs" class="hidden" aria-hidden="true">
                 <input type="checkbox" id="mixedLanguageCheckbox" class="sr-only" name="mixedLanguage" autocomplete="off" />
                 <div id="voiceLoadError" class="hidden"></div>
                 <button type="button" id="retryVoicesBtn" class="hidden">Retry</button>
@@ -193,54 +197,82 @@
                     <option value="evil">Evil</option>
                 </select>
                 <select id="style" name="style" class="hidden">
-                    <option value="default" selected>Default</option>
-                    <option value="friendly">Friendly</option>
-                    <option value="strict">Strict</option>
-                    <option value="whisper">Whisper</option>
-                    <option value="modern">Modern</option>
-                    <option value="classic">Classic</option>
+                    <option value="default" selected>Auto (Natural)</option>
+                    <optgroup label="Expressive">
+                        <option value="cheerful">Cheerful</option>
+                        <option value="friendly">Friendly</option>
+                        <option value="oratory">Oratory</option>
+                    </optgroup>
+                    <optgroup label="Neutral / Informative">
+                        <option value="neutral">Neutral</option>
+                        <option value="good">Good</option>
+                        <option value="strict">Strict</option>
+                        <option value="whisper">Whisper</option>
+                    </optgroup>
                 </select>
                 <input type="checkbox" id="useSsml" name="useSsml" class="hidden">
                 <input type="radio" name="outputType" value="combined" checked class="hidden">
                 <input type="radio" name="outputType" value="separate" class="hidden">
                 <p id="synthesisStatusHint" class="sr-only" aria-hidden="true"></p>
-            </section>
+            </div>
 
             <!-- Block C: Main Action -->
             <section class="form-section synthesis-action-wrap synthesis-action-wrap--minimal">
                 <div class="synthesis-primary-slot">
                     <button type="submit" id="synthesisBtn"
-                        class="synthesis-btn synthesis-btn--quiet synthesis-btn--neutral-cta"
+                        class="btn-primary inline-flex items-center gap-2 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-60"
                         aria-label="Запустить синтез речи"
                         title="Синтезировать (Ctrl+Enter или ⌘+Enter)">
-                        Синтезировать
+                        <span id="synthesisBtnSpinner" class="hidden h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                        <span id="synthesisBtnLabel">Синтезировать</span>
                     </button>
-                    <button type="button" id="cancelBtn" class="synthesis-btn synthesis-btn--quiet synthesis-btn--neutral-cta hidden" hidden aria-label="Отменить синтез">
+                    <button type="button" id="cancelBtn" class="btn-secondary hidden transition-all duration-300" hidden aria-label="Отменить синтез">
                         Отменить
                     </button>
                 </div>
 
-                <div id="statusPanel" class="hidden synthesis-status-panel-hidden synthesis-status-panel mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-3 text-sm" aria-hidden="true">
+                <div id="statusPanel" class="hidden synthesis-status-panel-hidden synthesis-status-panel mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-3 text-sm transition-all duration-300" aria-hidden="true">
                     <div class="status-idle text-slate-300">Готово к синтезу</div>
                     <div class="status-processing hidden text-amber-300">Обрабатываем...</div>
                     <div class="status-success hidden text-emerald-300">Успех: файл создан</div>
                     <div class="status-error hidden text-rose-300">Ошибка: <span id="statusErrorText">—</span></div>
                     <div id="statusMessage" class="status-message mt-2"></div>
+                    <div id="statusRetryWrap" class="hidden mt-3">
+                        <button id="synthesisRetryBtn" type="button" class="inline-flex items-center rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-100 transition-colors duration-200 hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/40">
+                            Retry
+                        </button>
+                    </div>
+                    <div id="bootProgress" class="boot-progress hidden" aria-hidden="true">
+                        <div class="boot-progress__head">
+                            <span id="bootProgressLabel">Подготовка запуска...</span>
+                            <span id="bootProgressPercent">0%</span>
+                        </div>
+                        <div class="boot-progress__bar">
+                            <div id="bootProgressFill" class="boot-progress__fill"></div>
+                        </div>
+                        <div class="boot-progress__steps" aria-hidden="true">
+                            <span class="boot-progress__step" data-boot-step="health">health</span>
+                            <span class="boot-progress__step" data-boot-step="voices">voices</span>
+                            <span class="boot-progress__step" data-boot-step="files">files</span>
+                            <span class="boot-progress__step" data-boot-step="ready">ready</span>
+                        </div>
+                    </div>
                 </div>
 
-                <div id="progressSection" class="progress-section hidden mt-4">
-                    <div class="progress-container">
-                        <div class="progress-bar">
+                <div id="progressSection" class="progress-section hidden mt-4 transition-all duration-300">
+                    <div class="synth-loading-card" role="status" aria-live="polite">
+                        <div class="synth-loading-card__head">
+                            <span class="synth-loading-card__title">Синтез...</span>
+                            <span id="progressPercent" class="synth-loading-card__percent">0%</span>
+                        </div>
+                        <div class="synth-loading-card__bar">
                             <div class="progress-fill" id="progressFill"></div>
                         </div>
-                        <div class="progress-info">
-                            <span id="progressText">Подготовка фрагментов...</span>
-                            <span id="progressPercent">0%</span>
-                        </div>
-                        <div class="progress-details">
-                            <span>Фрагмент <span id="currentChunk">0</span> из <span id="totalChunks">0</span></span>
+                        <div class="synth-loading-card__meta">
+                            <span id="progressText">Подготавливаем аудио</span>
                             <span id="estimatedTime">Оценка времени...</span>
                         </div>
+                        <div class="synth-loading-card__chunks">Фрагмент <span id="currentChunk">0</span> / <span id="totalChunks">0</span></div>
                     </div>
                 </div>
             </section>
@@ -248,27 +280,47 @@
         </form>
 
         <!-- Block D: Result -->
-        <section id="audioSection" class="audio-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-6">
-            <h3 class="mb-4 flex items-center gap-2">
-                <i class="fas fa-volume-up text-indigo-400"></i>
-                <span class="bg-gradient-to-r from-indigo-200 to-purple-200 bg-clip-text text-transparent">Готовое аудио</span>
-            </h3>
-            <div id="audioWaitingBlock" class="hidden mb-3">
-                <div class="audio-waiting-pulse rounded-lg" role="progressbar" aria-label="Ожидание аудио"></div>
-                <p class="text-xs text-slate-400 mt-2">Подготовка аудио…</p>
-            </div>
-            <audio id="audioPlayer" class="audio-player" controls></audio>
-            <div class="audio-download-row">
-                <div class="audio-info" style="margin:0;border:none;padding:0;">
-                    <span id="audioFileName">filename.mp3</span>
-                    <span id="audioFileSize">0 MB</span>
+        <section id="audioSection" class="audio-section hidden mt-6">
+            <div id="synthesisResultCard" class="synthesis-result-card" role="status" aria-live="polite">
+                <div class="synthesis-result-card__head">
+                    <div class="synthesis-result-card__status-row">
+                        <span id="resultStatusDot" class="synthesis-result-card__dot synthesis-result-card__dot--idle" aria-hidden="true"></span>
+                        <span id="resultCardStatus" class="synthesis-result-card__status synthesis-result-card__status--idle">Ожидание</span>
+                    </div>
+                    <span class="synthesis-result-card__meta-line">
+                        <span id="resultCardVoice">—</span> · <span id="resultCardLanguage">—</span> · <span id="resultCardFormat">—</span> · <span id="audioFileSize">0 KB</span>
+                    </span>
                 </div>
-                <a id="audioDownloadBtn" href="#" download class="audio-download-btn btn-secondary">
-                    <i class="fas fa-download"></i> Скачать
-                </a>
-                <button type="button" id="shareAudioBtn" class="btn-secondary text-sm px-3 py-2 rounded-lg" title="Поделиться файлом">
-                    📤 Поделиться
-                </button>
+
+                <p id="resultCardMessage" class="synthesis-result-card__message">Ожидание синтеза</p>
+                <p id="resultTextPreview" class="synthesis-result-card__preview">Текст превью появится после синтеза</p>
+
+                <div id="audioWaitingBlock" class="audio-waiting hidden" role="progressbar" aria-label="Идёт синтез аудио">
+                    <span class="audio-waiting__bar"></span>
+                </div>
+
+                <div id="resultWaveform" class="result-waveform" aria-hidden="true">
+                    <div class="result-waveform__fallback">
+                        <span></span><span></span><span></span><span></span><span></span><span></span>
+                        <span></span><span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                </div>
+
+                <audio id="audioPlayer" class="audio-player" controls></audio>
+
+                <div id="resultCardWarnings" class="synthesis-result-card__warnings hidden" hidden>
+                    <ul id="resultCardWarningsList"></ul>
+                </div>
+
+                <div class="synthesis-result-card__actions">
+                    <button type="button" id="resultOpenReaderBtn" class="result-card-btn" aria-label="Открыть режим чтения">Читать</button>
+                    <a id="audioDownloadBtn" href="#" download class="result-card-btn">Скачать</a>
+                    <button type="button" id="resultDeleteBtn" class="result-card-btn result-card-btn--danger" aria-label="Удалить аудио">Удалить</button>
+                </div>
+
+                <div class="synthesis-result-card__fileline">
+                    <span id="audioFileName">audio.mp3</span>
+                </div>
             </div>
             <!-- Sprint S3: устойчивый бейдж до следующего полного синтеза -->
             <div
@@ -308,8 +360,8 @@
         <!-- Block E: Reader mode (V1.1 — одна точка входа) -->
         <section class="form-section mt-6 ui-section hidden">
             <div id="readerPanel" class="reader-section hidden rounded-2xl shadow-xl ring-1 ring-white/10 transition-all duration-300 hover:ring-white/20 mt-4">
-                <div class="reader-section-header bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-t-2xl">
-                    <div class="reader-section-title"><i class="fas fa-highlighter"></i> Режим чтения</div>
+                <div class="reader-section-header rounded-t-2xl">
+                    <div class="reader-section-title">▦ Режим чтения</div>
                     <div class="reader-stats" id="readerStats"></div>
                 </div>
                 <div id="readerPreview" class="reader-preview"></div>
@@ -317,10 +369,49 @@
             </div>
         </section>
 
-        <section class="history-section files-section rounded-2xl ring-1 ring-white/10">
-            <h3 class="history-section-title m-0 mb-3">История синтезов <span id="historyCount" class="history-count-num">0</span></h3>
-            <div id="unifiedHistoryList"></div>
+        <section class="history-section files-section rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900/70 to-slate-950/70 p-4 shadow-[0_18px_45px_rgba(2,6,23,0.42)] ring-1 ring-white/5 backdrop-blur-sm">
+            <div class="history-section-head mb-3 flex items-center gap-3 flex-wrap">
+                <h3 class="history-section-title m-0">История синтезов</h3>
+                <span id="historyCount" class="history-count-num inline-flex items-center rounded-full border border-brand-500/35 bg-brand-500/15 px-2.5 py-1 text-xs font-semibold text-brand-50">0</span>
+                <button
+                    type="button"
+                    id="refreshHistoryBtn"
+                    class="history-card-btn inline-flex items-center rounded-xl border border-brand-500/45 bg-brand-500/20 px-3 py-1.5 text-xs font-semibold text-brand-50 shadow-[0_10px_26px_rgba(23,70,162,0.24)] transition-all duration-300 hover:-translate-y-0.5 hover:bg-brand-500/35 hover:shadow-[0_14px_32px_rgba(23,70,162,0.3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+                    onclick="if (!window.htmx) { window.app?.history?.loadAll?.(); }"
+                    hx-get="/partials/history"
+                    hx-target="#history-list-container"
+                    hx-swap="outerHTML"
+                    hx-indicator=".htmx-indicator"
+                >
+                    Refresh History
+                </button>
+                <span class="htmx-indicator inline-flex items-center rounded-full border border-white/10 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300">Обновляем...</span>
+            </div>
+            <div id="history-list-container">
+                <div id="unifiedHistoryList" class="history-cards-grid grid gap-3 sm:grid-cols-2" aria-live="polite"></div>
+            </div>
+
+            <template id="historyCardTemplate">
+                <article class="history-synth-card group relative overflow-hidden rounded-2xl border border-white/10 bg-slate-900/75 p-4 shadow-[0_12px_35px_rgba(2,6,23,0.36)] transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-[0_18px_42px_rgba(23,70,162,0.28)] focus-within:ring-2 focus-within:ring-brand-500/40" data-history-card>
+                    <div class="history-synth-card__player mb-3 rounded-xl border border-white/10 bg-slate-950/70 p-2" data-card-player></div>
+                    <div class="history-synth-card__content min-w-0">
+                        <p class="history-synth-card__preview truncate text-sm font-medium text-slate-100" data-card-preview></p>
+                        <div class="history-synth-card__meta mt-2 flex flex-wrap gap-2 text-xs text-slate-400">
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-date></span>
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-voice></span>
+                            <span class="rounded-md bg-white/5 px-2 py-1" data-card-size></span>
+                            <span data-card-status class="history-status-pill inline-flex items-center rounded-full border border-brand-500/30 bg-brand-500/15 px-2 py-1 text-[11px] font-semibold text-brand-50"></span>
+                        </div>
+                    </div>
+                    <div class="history-synth-card__actions mt-3 flex flex-wrap gap-2">
+                        <a class="history-card-btn inline-flex items-center rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors duration-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40" data-card-download href="#" download>Скачать</a>
+                        <button type="button" class="history-card-btn history-card-btn--retry inline-flex items-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition-colors duration-200 hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/40" data-retry-key="" aria-label="Повторить синтез" hidden>Повторить</button>
+                        <button type="button" class="history-card-btn history-card-btn--delete inline-flex items-center rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-100 transition-colors duration-200 hover:bg-rose-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/40" data-remove-key="" aria-label="Удалить">Удалить</button>
+                    </div>
+                </article>
+            </template>
         </section>
+        </div>
     </main>
 
     <script>
@@ -358,145 +449,7 @@
             syncThemeToggleIcons();
         })();
 
-        // Enhanced error messages
-        function getErrorMessage(error) {
-            const errorMap = {
-                'Network request failed': '🌐 Ошибка сети: проверьте подключение к интернету',
-                'Failed to fetch': '🌐 Не удаётся подключиться к серверу',
-                '401': '🔑 Ошибка авторизации: проверьте ключи Yandex',
-                '403': '🚫 Доступ запрещён: некорректные API-учётные данные',
-                '429': '⏱️ Слишком много запросов: попробуйте чуть позже',
-                '500': '⚠️ Ошибка сервера: повторите попытку позже',
-                '503': '🔧 Сервис временно недоступен: идут технические работы'
-            };
-            
-            for (const [key, message] of Object.entries(errorMap)) {
-                if (error.includes(key)) {
-                    return message;
-                }
-            }
-            
-            return error; // Default: return original error
-        }
-
-        // Keyboard shortcuts hint
-        console.log('%c⌨️ Горячие клавиши:', 'font-weight: bold; font-size: 14px; color: #667eea');
-        console.log('Ctrl/Cmd + Enter — запустить синтез');
-        console.log('Escape — отменить синтез');
-        console.log('Tab — переход по элементам формы');
-        console.log('? — открыть подсказку');
-
-        // Keyboard Shortcuts Modal
-        function showShortcutsModal() {
-            const modal = document.getElementById('shortcutsModal');
-            modal.classList.add('show');
-            document.body.style.overflow = 'hidden';
-            
-            // Analytics
-            if (window.app && window.app.trackEvent) {
-                window.app.trackEvent('shortcuts_modal_opened');
-            }
-        }
-
-        function hideShortcutsModal() {
-            const modal = document.getElementById('shortcutsModal');
-            modal.classList.remove('show');
-            document.body.style.overflow = 'auto';
-        }
-
-        // Show modal on ? key
-        document.addEventListener('keydown', (e) => {
-            if (e.key === '?' && !e.target.matches('input, textarea')) {
-                e.preventDefault();
-                showShortcutsModal();
-            }
-            if (e.key === 'Escape') {
-                hideShortcutsModal();
-            }
-        });
-
-        // Close modal on backdrop click
-        document.querySelector('#shortcutsModal')?.addEventListener('click', (e) => {
-            if (e.target.id === 'shortcutsModal') {
-                hideShortcutsModal();
-            }
-        });
     </script>
-
-    <!-- Keyboard Shortcuts Modal -->
-    <div id="shortcutsModal" class="shortcuts-modal">
-        <div class="shortcuts-content">
-            <div class="shortcuts-header">
-                <h2 class="shortcuts-title">
-                    <i class="fas fa-keyboard" aria-hidden="true"></i>
-                    Горячие клавиши
-                </h2>
-                <button class="close-modal" onclick="hideShortcutsModal()" aria-label="Закрыть окно">
-                    <i class="fas fa-times" aria-hidden="true"></i>
-                </button>
-            </div>
-
-            <div class="shortcut-section">
-                <div class="shortcut-section-title">Синтез</div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Запустить синтез речи</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Ctrl</span>
-                        <span class="key">Enter</span>
-                    </div>
-                </div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Отменить синтез</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Esc</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="shortcut-section">
-                <div class="shortcut-section-title">Навигация</div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Переход по элементам формы</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Tab</span>
-                    </div>
-                </div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Открыть загрузку файла</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Ctrl</span>
-                        <span class="key">O</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="shortcut-section">
-                <div class="shortcut-section-title">Справка</div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Показать это окно</span>
-                    <div class="shortcut-keys">
-                        <span class="key">?</span>
-                    </div>
-                </div>
-                <div class="shortcut-item">
-                    <span class="shortcut-description">Закрыть окно</span>
-                    <div class="shortcut-keys">
-                        <span class="key">Esc</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="mt-4 text-center">
-                <button type="button" class="text-xs text-indigo-300 hover:underline" onclick="restartMagnoliaOnboarding?.()">
-                    Повторить обучение
-                </button>
-            </div>
-
-            <div class="mt-6 border-t border-slate-700 pt-4 text-center text-xs text-slate-400">
-                💡 Подсказка: нажмите <span class="key inline-block mx-1">?</span>, чтобы открыть горячие клавиши
-            </div>
-        </div>
-    </div>
 
     <div id="confirmModal" class="hidden fixed inset-0 z-[2100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="w-full max-w-md rounded-xl border border-rose-400/40 bg-slate-900 p-5 shadow-2xl">
@@ -509,7 +462,29 @@
         </div>
     </div>
 
-    <script src="/static/js/highlight-player.js?v=20260219-polish1"></script>
-    <script type="module" src="/static/js/app.js?v=20260314-modules3"></script>
+    <script src="/static/js/highlight-player.js?v={{ js_highlight_v }}"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.min.js"></script>
+    <script>
+        document.body.addEventListener("htmx:afterSwap", (event) => {
+            const target = event?.detail?.target;
+            if (!target || target.id !== "history-list-container") {
+                return;
+            }
+
+            const app = window.app;
+            const list = document.getElementById("unifiedHistoryList");
+            if (app && list) {
+                app.elements.unifiedHistoryList = list;
+                app.history?.bind?.();
+
+                const countEl = document.getElementById("historyCount");
+                const countAttr = Number(list.getAttribute("data-history-count") || "0");
+                if (countEl && Number.isFinite(countAttr)) {
+                    countEl.textContent = String(countAttr);
+                }
+            }
+        });
+    </script>
+    <script type="module" src="/static/js/app.js?v={{ js_app_v }}"></script>
 </body>
 </html> 

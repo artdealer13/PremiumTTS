@@ -1,3 +1,9 @@
+import {
+    SESSION_ID_KEY,
+    TELEMETRY_HEALTH_OK,
+    TELEMETRY_QUICK_SETTINGS_FIRST,
+} from "./constants/storageKeys.js";
+
 import api from "./modules/api.js";
 import NotificationCenter from "./modules/notifications.js";
 import VoicePresets from "./modules/presets.js";
@@ -6,42 +12,60 @@ import HistoryModule, { HISTORY_TEXT_KEY, HISTORY_VOICE_KEY } from "./modules/hi
 import SynthesisModule from "./modules/synthesis.js";
 import { installKeyboardShortcuts, formatShortcut } from "./modules/shortcuts.js";
 import { installGlobalDragDrop } from "./modules/dragDrop.js";
+import { installAppShell } from "./modules/appShell.js";
+import { copyTextToClipboard, tryWebShareFile } from "./modules/shareUi.js";
 import * as quickActions from "./modules/quickActions.js";
 import * as settingsPersistence from "./modules/settingsPersistence.js";
-import { startOnboardingFlow, resetOnboarding } from "./modules/onboarding.js";
-import { splitBatchText, countBatchFragments } from "./modules/batchMode.js";
 import { createSynthesisErrorHandler } from "./modules/synthesisErrorRecovery.js";
-import { tryWebShareFile, copyTextToClipboard } from "./modules/shareUi.js";
+import {
+    getResultCardLanguageLabel,
+    getResultCardVoiceLabel,
+    updateResultCard as updateResultCardView,
+    createResultCardManager,
+} from "./modules/resultCard.js";
+import {
+    collectPreflightWarnings as collectPreflightWarningsView,
+    renderPreflightPanel,
+} from "./modules/preflight.js";
+import {
+    ensureValidVoiceSelection as ensureValidVoiceSelectionView,
+    renderVoiceSelects as renderVoiceSelectsView,
+} from "./modules/voicesUI.js";
+import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
+import { createPreflightManager } from "./modules/preflightManager.js";
+import { installSynthesisSubmitBindings } from "./modules/synthesisBindings.js";
+import { installVoiceBindings } from "./modules/voiceBindings.js";
+import { installUiTrackingBindings } from "./modules/uiTrackingBindings.js";
+import { installAppEventBindings } from "./modules/appEventBindings.js";
+import BootSequence from "./core/BootSequence.js";
+import SynthesisCoordinator from "./coordinators/SynthesisCoordinator.js";
+import VoiceCoordinator from "./coordinators/VoiceCoordinator.js";
+import HistoryCoordinator from "./coordinators/HistoryCoordinator.js";
+import UICoordinator from "./coordinators/UICoordinator.js";
+import eventBus from "./core/EventBus.js";
+import EVENTS from "./core/Events.js";
+import stateManager from "./core/StateManager.js";
 
-const fallbackVoices = {
-    "ru-RU": [
-        { id: "jane", name: "Джейн", emoji: "👩" },
-        { id: "filipp", name: "Филипп", emoji: "👨" },
-        { id: "ermil", name: "Ермил", emoji: "👨" },
-    ],
-    "en-US": [
-        { id: "john", name: "John", emoji: "👨" },
-    ],
-};
+const FRONTEND_BUILD = "20260409-voicesfix1";
 /** Sprint S1.1/S1.2 — до ответа API показываем skeleton (пустые списки) */
 let voices = { "ru-RU": [], "en-US": [] };
 const byId = (id) => document.getElementById(id);
 
 function ensureSessionId() {
-    let id = localStorage.getItem("session_id");
+    let id = localStorage.getItem(SESSION_ID_KEY);
     if (!id) {
         id = crypto.randomUUID
             ? crypto.randomUUID()
             : (Date.now().toString(36) + Math.random().toString(36).slice(2));
-        localStorage.setItem("session_id", id);
+        localStorage.setItem(SESSION_ID_KEY, id);
     }
     return id;
 }
 const SESSION_ID = ensureSessionId();
 
 /** D1 telemetry — флаги в sessionStorage (без текста пользователя). */
-const SS_TELEMETRY_HEALTH_OK = "premiumtts_telemetry_health_ok";
-const SS_TELEMETRY_QUICK_SETTINGS_FIRST = "premiumtts_telemetry_quick_settings_first";
+const SS_TELEMETRY_HEALTH_OK = TELEMETRY_HEALTH_OK;
+const SS_TELEMETRY_QUICK_SETTINGS_FIRST = TELEMETRY_QUICK_SETTINGS_FIRST;
 
 /** Синхронно с `app/constants.py` → TEXT_MAX_LENGTH */
 const TEXT_MAX_LENGTH = 50_000;
@@ -66,6 +90,19 @@ const PRESET_LABELS = {
     fast: "Fast",
 };
 
+function isBootQuietActive() {
+    return typeof window !== "undefined" && Number(window.__magnoliaBootQuietUntil || 0) > Date.now();
+}
+
+const BOOT_PROGRESS_STEPS = ["health", "voices", "files", "ready"];
+
+const BOOT_PROGRESS_META = {
+    health: { percent: 25, label: "Проверяем доступность API (health)..." },
+    voices: { percent: 55, label: "Загружаем голоса (voices)..." },
+    files: { percent: 80, label: "Синхронизируем файлы и историю..." },
+    ready: { percent: 100, label: "Фронтенд готов к синтезу" },
+};
+
 export class PremiumApp {
     constructor() {
         this.frontendHealth = {
@@ -87,14 +124,17 @@ export class PremiumApp {
             language: null,
             completed: false,
         };
-        this.state = {
-            currentLanguage: localStorage.getItem("pref_language") || "ru-RU",
+        this.stateManager = stateManager || window.stateManager || this._createDummyStateManager();
+        const sm = this.stateManager;
+        const initialState = {
+            currentLanguage: sm?.get?.("currentLanguage") || "ru-RU",
+            isOffline: typeof navigator === "undefined" ? false : !navigator.onLine,
             mixedLanguageUI: false,
             mixedLanguagePayload: false,
             readerModeActive: false,
             selectedVoice: null,
-            selectedVoiceRu: localStorage.getItem("pref_voice_ru") || "jane",
-            selectedVoiceEn: localStorage.getItem("pref_voice_en") || "john",
+            selectedVoiceRu: sm?.get?.("selectedVoiceRu") || "marina",
+            selectedVoiceEn: sm?.get?.("selectedVoiceEn") || "john",
             isProcessing: false,
             activePreset: "custom",
             isApplyingPreset: false,
@@ -102,10 +142,26 @@ export class PremiumApp {
             voicesLoadError: false,
             voicesFallbackActive: false,
             voiceLoadAttempts: 0,
+            lastSynthesisMeta: { ssmlEnabled: false, ssmlAuto: false },
+            resultCardWarnings: { preflight: [], runtime: [] },
             /** Sprint P2.3 / S5 — пакет по разделителю --- */
-            batchMode:
-                typeof localStorage !== "undefined" && localStorage.getItem("pref_batch_mode") === "1",
         };
+        if (sm?.update) {
+            sm.update(initialState);
+        }
+        this.state = new Proxy(
+            {},
+            {
+                get: (_, key) => this.safeGetState(String(key), initialState[String(key)]),
+                set: (_, key, value) => {
+                    this.safeSetState(String(key), value);
+                    return true;
+                },
+            }
+        );
+        this.eventBus = eventBus;
+        this.synthesisCoordinator = null;
+        this.voiceCoordinator = null;
         /** Sprint S3.3 — принудительный сброс «залипшего» синтеза */
         this._processingSafetyTimer = null;
         /** Sprint L2 — автоскрытие зелёного статус-панели после успеха */
@@ -114,19 +170,29 @@ export class PremiumApp {
         this._charLimitWarned = false;
         /** Sprint 0.4 — дебаунс toast для disabled-клика по синтезу */
         this._lastDisabledSynthToastAt = 0;
+        /** Sprint reliability — антишторм для rage_click */
+        this._lastRageClickByElement = new Map();
         this.resources = {
             readerPlayer: null,
             currentAudioUrl: null,
             currentController: null,
             lastAudioBlob: null,
             lastAudioFilename: null,
+            resultWaveform: null,
         };
         this.elements = {
             // === Форма синтеза ===
             ttsForm: byId("ttsForm"),
             text: byId("text"),
             synthesisBtn: byId("synthesisBtn"),
+            synthesisBtnSpinner: byId("synthesisBtnSpinner"),
+            synthesisBtnLabel: byId("synthesisBtnLabel"),
+            synthesisRetryBtn: byId("synthesisRetryBtn"),
             statusMessage: byId("statusMessage"),
+            bootProgress: byId("bootProgress"),
+            bootProgressFill: byId("bootProgressFill"),
+            bootProgressLabel: byId("bootProgressLabel"),
+            bootProgressPercent: byId("bootProgressPercent"),
 
             // === Управление языком и режимами ===
             mixedLanguageCheckbox: byId("mixedLanguageCheckbox"),
@@ -135,6 +201,12 @@ export class PremiumApp {
 
             // === Уведомления ===
             toastContainer: byId("toastContainer"),
+
+            // === App shells ===
+            appShell: byId("appShell"),
+            onlineAppShell: byId("onlineAppShell"),
+            offlineShell: byId("offlineShell"),
+            offlineShellStatus: byId("offlineShellStatus"),
 
             // === Выбор голосов ===
             voiceSelectRu: byId("voiceSelectRu"),
@@ -175,11 +247,24 @@ export class PremiumApp {
             audioSection: byId("audioSection"),
             audioPlayer: byId("audioPlayer"),
             audioFileName: byId("audioFileName"),
+            audioFileSize: byId("audioFileSize"),
             audioDownloadBtn: byId("audioDownloadBtn"),
+            resultShareBtn: byId("resultShareBtn"),
+            resultDeleteBtn: byId("resultDeleteBtn"),
+            resultWaveform: byId("resultWaveform"),
+            resultTextPreview: byId("resultTextPreview"),
+            resultStatusDot: byId("resultStatusDot"),
+            resultCardStatus: byId("resultCardStatus"),
+            resultCardVoice: byId("resultCardVoice"),
+            resultCardLanguage: byId("resultCardLanguage"),
+            resultCardFormat: byId("resultCardFormat"),
+            resultCardMessage: byId("resultCardMessage"),
+            resultCardWarnings: byId("resultCardWarnings"),
+            resultCardWarningsList: byId("resultCardWarningsList"),
+            resultOpenReaderBtn: byId("resultOpenReaderBtn"),
+            preflightPanel: byId("preflightPanel"),
+            preflightList: byId("preflightList"),
 
-            batchModeCheckbox: byId("batchModeCheckbox"),
-            batchFragmentCount: byId("batchFragmentCount"),
-            batchFragmentCountWrap: byId("batchFragmentCountWrap"),
         };
 
         this.notify = new NotificationCenter({ statusEl: this.elements.statusMessage, toastContainer: this.elements.toastContainer });
@@ -197,44 +282,100 @@ export class PremiumApp {
             console.error("[Presets] Init failed:", err);
         }
         try {
-            this.history = new HistoryModule({ api, elements: this.elements, notify: this.notify, onPlayFile: (url, name) => this.playAudio(url, name) });
+            this.history = new HistoryModule({
+                api,
+                stateManager: this.stateManager,
+                elements: this.elements,
+                notify: this.notify,
+                onPlayFile: (url, name) => this.playAudio(url, name),
+                onRetrySynthesis: async (item) => this.retrySynthesisFromHistory(item),
+            });
         } catch (err) {
             console.error("[History] Init failed:", err);
             this.frontendHealth.modules.history = "failed";
         }
         try {
+            this.voiceSelection = createVoiceSelectionManager(this, voices);
+            this.resultCard = createResultCardManager(this, api, (opts) => this.openConfirmModal(opts));
+            this.preflight = createPreflightManager(this, detectMixedLanguageContent, TEXT_MAX_LENGTH);
+            this.stateManager.subscribe("selectedVoiceRu", ({ newValue }) => {
+                this.stateManager.set("selectedVoiceRu", newValue);
+                this.voiceCoordinator?.renderVoiceSelects?.() ?? this.renderVoiceSelects();
+            });
+            this.stateManager.subscribe("selectedVoiceEn", ({ newValue }) => {
+                this.stateManager.set("selectedVoiceEn", newValue);
+                this.voiceCoordinator?.renderVoiceSelects?.() ?? this.renderVoiceSelects();
+            });
+            this.stateManager.subscribe("currentLanguage", ({ newValue }) => {
+                this.handleLanguageChange(newValue);
+            });
+            this.stateManager.subscribe("isProcessing", ({ newValue }) => {
+                this.applyGlobalProcessingLock(Boolean(newValue));
+            });
+            // Initialize VoiceCoordinator
+            this.voiceCoordinator = new VoiceCoordinator({
+                stateManager: this.stateManager,
+                eventBus: this.eventBus,
+                elements: this.elements,
+                api,
+                voiceManager: null, // Not used in current architecture
+                voiceSelection: this.voiceSelection,
+                notify: this.notify,
+                logFrontend: (level, event, msg, data) => this.logFrontend(level, event, msg, data),
+                frontendHealth: this.frontendHealth,
+                voicesRef: voices,
+                app: this,
+            });
+        } catch (err) {
+            console.error("[VoiceSelection/ResultCard/Preflight/VoiceCoordinator] Init failed:", err);
+        }
+        try {
             this.synthesis = new SynthesisModule({
             api,
             state: this.state,
+            stateManager: this.stateManager,
             elements: this.elements,
             notify: this.notify,
             reader: this.reader,
             resources: this.resources,
             validateBeforeSynthesis: () => this.validateBeforeSynthesis(),
             applyValidationFailure: (g) => this.applyValidationFailure(g),
-            onSetProcessing: (v) => this.setProcessing(v),
+            onSetProcessing: (v) => this.synthesisCoordinator?.setProcessing(v) ?? this.setProcessing(v),
+            onSynthesisMeta: (meta) => {
+                this.stateManager.set("lastSynthesisMeta", {
+                    ssmlEnabled: Boolean(meta?.ssmlEnabled),
+                    ssmlAuto: Boolean(meta?.ssmlAuto),
+                });
+            },
             onSynthesisTelemetryStart: (d) => this.onSynthesisTelemetryStart(d),
             onSynthAudioWaiting: () => this.showAudioWaitingState(),
             onSynthesisErrorRecovery: createSynthesisErrorHandler(this),
             onPartialSynthesisUi: ({ active, message }) => {
-                this.updatePartialSynthesisBadge(active, message);
+                if (this.synthesisCoordinator) {
+                    this.synthesisCoordinator.handlePartialSynthesisUi({ active, message });
+                } else {
+                    this.updatePartialSynthesisBadge(active, message);
+                }
+            },
+            onSynthesisRealtimeProgress: (progressPayload) => {
+                this.resultCard?.updateRealtimeProgressCard?.(progressPayload);
             },
             onAudioReady: (payload) => {
                 this.synthesisTelemetry.completed = true;
-                this.onSynthesisSuccess();
                 if (payload.blob) {
                     this.resources.lastAudioBlob = payload.blob;
                     this.resources.lastAudioFilename = payload.filename;
                 }
                 const fn = payload.filename || this.resources.lastAudioFilename;
+                const displayFn = payload.displayFilename || fn;
                 const textRaw = (this.elements.text?.value || "").trim();
                 if (fn && textRaw) {
                     try {
                         localStorage.setItem(HISTORY_TEXT_KEY(fn), textRaw.slice(0, 2000));
                         const voiceKey =
-                            this.state.mixedLanguagePayload || this.state.mixedLanguageUI
-                                ? `${this.state.selectedVoiceRu || ""}|${this.state.selectedVoiceEn || ""}`
-                                : this.state.selectedVoice || "";
+                            this.stateManager.get("mixedLanguagePayload") || this.stateManager.get("mixedLanguageUI")
+                                ? `${this.stateManager.get("selectedVoiceRu") || ""}|${this.stateManager.get("selectedVoiceEn") || ""}`
+                                : this.stateManager.get("selectedVoice") || "";
                         if (voiceKey) localStorage.setItem(HISTORY_VOICE_KEY(fn), voiceKey);
                     } catch {
                         /* ignore quota */
@@ -243,8 +384,7 @@ export class PremiumApp {
                 quickActions.saveLastSynthesisSnapshot(this.state, this.elements);
                 quickActions.pushRecentText(this.elements.text?.value || "");
                 this.updatePartialSynthesisBadge(Boolean(payload.partial), payload.partialMessage || "");
-                this.playAudio(payload.audioUrl, payload.filename, payload.fileSize);
-                this.refreshQuickRepeatUI();
+                this.playAudio(payload.audioUrl, displayFn, payload.fileSize);
                 this.reportFrontendEvent({
                     event: "synthesis_completed",
                     severity: "info",
@@ -253,29 +393,45 @@ export class PremiumApp {
                         duration_ms: this.synthesisTelemetry.startedAt
                             ? Date.now() - this.synthesisTelemetry.startedAt
                             : null,
-                        language: this.synthesisTelemetry.language || this.state.currentLanguage,
+                        language: this.synthesisTelemetry.language || this.stateManager.get("currentLanguage"),
                         partial: Boolean(payload.partial),
                     },
                 });
             },
             onDone: () => {
-                this.onProcessingEnd();
-                if (this.synthesisTelemetry.startedAt && !this.synthesisTelemetry.completed) {
-                    const lastApiError = window.__lastApiError || {};
-                    this.onSynthesisError(lastApiError.message || "Synthesis failed");
-                    this.reportFrontendEvent({
-                        event: "synthesis_failed",
-                        severity: "error",
-                        data: {
-                            message: lastApiError.message || "Synthesis failed",
-                            code: lastApiError.code || null,
-                        },
-                    });
+                if (this.synthesisCoordinator) {
+                    this.synthesisCoordinator.handleSynthesisDone();
+                    return;
                 }
+                this.onProcessingEnd();
                 this.clearSynthesisStarted();
                 this.synthesisTelemetry.startedAt = null;
                 this.history?.loadAll();
             },
+            });
+            this.synthesisCoordinator = new SynthesisCoordinator({
+                stateManager: this.stateManager,
+                eventBus: this.eventBus,
+                notify: this.notify,
+                elements: this.elements,
+                resources: this.resources,
+                synthesisTelemetry: this.synthesisTelemetry,
+                frontendHealth: this.frontendHealth,
+                synthesisModule: this.synthesis,
+                updateSynthesisButtonState: () => this.updateSynthesisButtonState(),
+                setStatus: (type, message) => this.setStatus(type, message),
+                updateSynthesisHint: () => this.updateSynthesisHint(),
+                updateResultCard: (payload) => this.updateResultCard(payload),
+                setResultRuntimeWarnings: (warnings) => this.setResultRuntimeWarnings(warnings),
+                safeGetState: (key, defaultValue) => this.safeGetState(key, defaultValue),
+                safeSetState: (key, value) => this.safeSetState(key, value),
+                renderHealthIndicatorUI: () => this.renderHealthIndicatorUI(),
+                updatePartialSynthesisBadge: (active, message) =>
+                    this.updatePartialSynthesisBadge(active, message),
+                clearSynthesisStarted: () => this.clearSynthesisStarted(),
+                reportFrontendEvent: (payload) => this.reportFrontendEvent(payload),
+                history: this.history,
+                updateCharCount: () => this.updateCharCount(),
             });
         } catch (err) {
             console.error("[Synthesis] Init failed:", err);
@@ -283,13 +439,34 @@ export class PremiumApp {
             this.notify?.show("Модуль синтеза не инициализирован", "error");
         }
 
+        // Initialize HistoryCoordinator and UICoordinator
+        this.historyCoordinator = new HistoryCoordinator({
+            stateManager: this.stateManager,
+            notify: this.notify,
+            historyModule: this.history,
+            api,
+        });
+        this.uiCoordinator = new UICoordinator({
+            stateManager: this.stateManager,
+            notify: this.notify,
+            elements: this.elements,
+            resultCard: this.resultCard,
+            preflight: this.preflight,
+            api,
+            reader: this.reader,
+            frontendHealth: this.frontendHealth,
+            app: this,
+        });
+
         this.setupFrontendDiagnostics();
+        this.setupSynthesisEventBindings();
+        window.__magnoliaFrontendBuild = FRONTEND_BUILD;
+        console.info(`[Magnolia Frontend] build=${FRONTEND_BUILD}`);
+        this.appShell = installAppShell(this, this.elements, this.notify);
         this.reportAbandonedSynthesisIfAny();
         this.bindEvents();
-        this.loadVoices();
         try {
             this.history?.bind();
-            this.history?.loadAll();
         } catch (err) {
             console.error("[History] bind/load failed:", err);
         }
@@ -302,25 +479,70 @@ export class PremiumApp {
                 url: window.location.href,
             },
         });
-        this.setStatus("idle", "Готово к синтезу");
+        this.setStatus("processing", "Загрузка...");
         this.updateCharCount();
-        this.syncBatchModeCheckboxFromState();
-        this.updateBatchFragmentCountUI();
         this.syncMixedLanguagePayloadFromText();
-        this.setupVisualChrome();
         this.updateSynthesisHint();
         this.updateReaderEntryState();
+        this.updatePreflightPanel();
         if (this.elements.mixedLanguageCheckbox) {
-            this.elements.mixedLanguageCheckbox.checked = this.state.mixedLanguageUI;
+            this.elements.mixedLanguageCheckbox.checked = this.stateManager.get("mixedLanguageUI");
         }
         this.refreshPresetUI();
-        this.initPillControls();
-        this.initQuickSettingsPopover();
+        // Inline initPillControls + initQuickSettingsPopover (были только здесь)
+        this.syncPillsFromControls();
+        this.initQuickSettingsPopoverInline();   // временное имя, потом уберём
         this.syncSynthesisMetaSummary();
+        this.applyGlobalProcessingLock(Boolean(this.stateManager?.get("isProcessing")));
         this.setupFrontendHealthIndicator();
-        this.pingApiHealth();
-        setInterval(() => this.pingApiHealth(), 30_000);
+        window.__magnoliaBootQuietUntil = Date.now() + 6_000;
+        this._bootWarmupTimer = setTimeout(async () => {
+            await this.runBootSequence();
+            this._healthPingInterval = setInterval(() => this.pingApiHealth(), 30_000);
+        }, 400);
         this.initSprint4Features();
+    }
+
+    safeGetState(key, defaultValue = null) {
+        const value = this.stateManager?.get?.(key);
+        return value == null ? defaultValue : value;
+    }
+
+    safeSetState(key, value) {
+        this.stateManager?.set?.(key, value);
+    }
+
+    async runBootSequence() {
+        if (this._bootSequencePromise) {
+            return this._bootSequencePromise;
+        }
+        if (!this.bootSequence) {
+            this.bootSequence = new BootSequence({ api });
+        }
+        this._bootSequencePromise = (async () => {
+            await this.bootSequence.run(this);
+        })().finally(() => {
+            this._bootSequencePromise = null;
+        });
+        return this._bootSequencePromise;
+    }
+
+    setupSynthesisEventBindings() {
+        if (this._synthesisEventBindingsReady) return;
+        this._synthesisEventBindingsReady = true;
+
+        eventBus.on(EVENTS.SYNTHESIS.START, (payload = {}) => {
+            this.reportFrontendEvent({
+                event: "synthesis_started",
+                source: "browser",
+                severity: "info",
+                data: {
+                    requestId: payload.requestId || null,
+                    readerMode: Boolean(payload.readerMode),
+                    textLength: payload.textLength || 0,
+                },
+            });
+        });
     }
 
     setupFrontendDiagnostics() {
@@ -446,25 +668,15 @@ export class PremiumApp {
         if (text.length > TEXT_MAX_LENGTH) {
             errors.push({ field: "text", message: `Текст слишком длинный (макс. ${TEXT_MAX_LENGTH} символов).` });
         }
-        const mixedPayload = this.state.mixedLanguagePayload ?? this.state.mixedLanguageMode;
-        if (mixedPayload && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
+        const mixedPayload = this.stateManager.get("mixedLanguagePayload") ?? this.stateManager.get("mixedLanguageMode");
+        if (mixedPayload && (!this.stateManager.get("selectedVoiceRu") || !this.stateManager.get("selectedVoiceEn"))) {
             errors.push({ field: "voice", message: "Выберите голос для русского и для английского." });
         }
-        if (!mixedPayload && !this.state.selectedVoice) {
+        if (!mixedPayload && !this.stateManager.get("selectedVoice")) {
             errors.push({ field: "voice", message: "Выберите голос." });
         }
         if (typeof navigator !== "undefined" && !navigator.onLine) {
             errors.push({ field: "api", message: "Для синтеза нужно подключение к интернету." });
-        }
-        if (this.state.batchMode) {
-            const parts = splitBatchText(this.elements.text?.value || "");
-            if (parts.length < 2) {
-                errors.push({
-                    field: "text",
-                    message:
-                        "В пакетном режиме нужно минимум 2 фрагмента. Разделите блоки строкой из трёх дефисов (---) на отдельной строке.",
-                });
-            }
         }
         return { valid: errors.length === 0, errors };
     }
@@ -492,22 +704,26 @@ export class PremiumApp {
         this.markSynthesisStarted();
         this.synthesisTelemetry.startedAt = Date.now();
         this.synthesisTelemetry.textLength = data.textLength || 0;
-        this.synthesisTelemetry.language = this.state.currentLanguage;
+        this.synthesisTelemetry.language = this.stateManager.get("currentLanguage");
         this.synthesisTelemetry.completed = false;
         this.reportFrontendEvent({
             event: "synthesis_started",
             severity: "info",
             data: {
                 length: data.textLength || 0,
-                language: this.state.currentLanguage,
+                language: this.stateManager.get("currentLanguage"),
             },
         });
     }
 
     /** Sprint S3.3 */
     setProcessing(value) {
-        this.state.isProcessing = value;
+        if (this.synthesisCoordinator?.setProcessing) {
+            return this.synthesisCoordinator.setProcessing(value);
+        }
+        this.stateManager.set("isProcessing", Boolean(value));
         if (value) {
+            this.stateManager.set("lastSynthesisMeta", { ssmlEnabled: false, ssmlAuto: false });
             clearTimeout(this._statusSuccessTimer);
             this._statusSuccessTimer = null;
             clearTimeout(this._processingSafetyTimer);
@@ -530,23 +746,51 @@ export class PremiumApp {
     }
 
     updateSynthesisButtonState() {
-        const p = this.state.isProcessing;
+        const p = this.stateManager.get("isProcessing");
         const btn = this.elements.synthesisBtn;
+        const spinner = this.elements.synthesisBtnSpinner;
+        const label = this.elements.synthesisBtnLabel;
         const cancelBtn = document.getElementById("cancelBtn");
         if (btn) {
-            btn.hidden = Boolean(p);
-            btn.toggleAttribute("hidden", Boolean(p));
-            btn.disabled = false;
+            btn.disabled = Boolean(p);
             btn.classList.toggle("processing", p);
-            if (!p) {
-                btn.textContent = "Синтезировать";
-            }
+            btn.setAttribute("aria-busy", p ? "true" : "false");
         }
+        spinner?.classList.toggle("hidden", !p);
+        if (label) label.textContent = p ? "Синтез..." : "Синтезировать";
         if (cancelBtn) {
             cancelBtn.hidden = !p;
             cancelBtn.toggleAttribute("hidden", !p);
         }
+        this.applyGlobalProcessingLock(Boolean(p));
         this.updateSynthesisHint();
+    }
+
+    applyGlobalProcessingLock(isProcessing) {
+        const locked = Boolean(isProcessing);
+        const controls = document.querySelectorAll(
+            [
+                "#synthesisBtn",
+                "#resultDeleteBtn",
+                ".cleanup-btn",
+                "#uploadBtn",
+                "[data-remove-key]",
+                "[data-retry-key]",
+                "[data-action='cleanup']",
+                "[data-action='delete-all']",
+                "[onclick*='cleanupFiles']",
+                "[onclick*='deleteAllFiles']",
+            ].join(",")
+        );
+
+        controls.forEach((control) => {
+            if (control.id === "cancelBtn") return;
+            if (control instanceof HTMLButtonElement) {
+                control.disabled = locked;
+            }
+            control.setAttribute("aria-disabled", locked ? "true" : "false");
+            control.classList.toggle("disabled", locked);
+        });
     }
 
     reportAbandonedSynthesisIfAny() {
@@ -593,13 +837,64 @@ export class PremiumApp {
         }
     }
 
-    async loadVoices() {
-        this.state.voicesLoading = true;
-        this.state.voicesLoadError = false;
-        this.state.voicesFallbackActive = false;
+    async loadVoices(options = {}) {
+        // Delegate to coordinator if available (normal runtime), otherwise use built-in implementation (tests)
+        if (this.voiceCoordinator) {
+            return this.voiceCoordinator.loadVoices(options);
+        }
+
+        // Built-in implementation for tests and fallback
+        const silent = Boolean(options?.silent);
+        const bootQuiet = silent || isBootQuietActive();
+        const getState = (key, defaultValue = null) => {
+            if (typeof this.safeGetState === "function") {
+                return this.safeGetState(key, defaultValue);
+            }
+            const value = this.stateManager?.get?.(key);
+            const fallback = this.state?.[key];
+            const resolved = value == null ? fallback : value;
+            return resolved == null ? defaultValue : resolved;
+        };
+        const setState = (key, value) => {
+            if (typeof this.safeSetState === "function") {
+                this.safeSetState(key, value);
+                return;
+            }
+            if (this.stateManager?.set) {
+                this.stateManager.set(key, value);
+            }
+            if (this.state && typeof this.state === "object") {
+                this.state[key] = value;
+            }
+        };
+        setState("voicesLoading", true);
+        setState("voicesLoadError", false);
+        setState("voicesFallbackActive", false);
         const voiceErr = document.getElementById("voiceLoadError");
         if (voiceErr) voiceErr.classList.add("hidden");
         this.renderVoices();
+
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+            // Use fallback inline instead of calling this.applyFallbackVoices
+            if (voices) {
+                voices["ru-RU"] = [
+                    { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
+                    { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
+                    { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
+                    { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
+                    { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
+                ];
+                voices["en-US"] = [
+                    { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
+                ];
+            }
+            setState("voicesLoading", false);
+            setState("voicesFallbackActive", true);
+            if (this.frontendHealth) this.frontendHealth.modules.voices = "offline";
+            this.ensureValidVoiceSelection();
+            this.renderVoices();
+            return;
+        }
 
         const VOICE_LOAD_MS = 10_000;
         const controller = new AbortController();
@@ -609,54 +904,116 @@ export class PremiumApp {
             const payload = await api.getVoices({ signal: controller.signal });
             clearTimeout(timeoutId);
             const definitions = payload?.voices || {};
-            voices = {
-                "ru-RU": (definitions["ru-RU"]?.voices || fallbackVoices["ru-RU"])
+
+            const fallbackVoicesRu = [
+                { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
+                { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
+                { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
+                { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
+                { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
+            ];
+            const fallbackVoicesEn = [
+                { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
+            ];
+
+            if (voices) {
+                voices["ru-RU"] = (definitions["ru-RU"]?.voices || fallbackVoicesRu)
                     .map((voice) => ({
                         id: voice.id,
                         name: voice.name || voice.id,
                         emoji: voice.gender === "male" ? "👨" : "👩",
-                    })),
-                "en-US": (definitions["en-US"]?.voices || fallbackVoices["en-US"])
+                        tier: voice.tier || "standard",
+                        roles: Array.isArray(voice.roles) ? voice.roles : [],
+                        backup: Boolean(voice.backup),
+                    }));
+                voices["en-US"] = (definitions["en-US"]?.voices || fallbackVoicesEn)
                     .map((voice) => ({
                         id: voice.id,
                         name: voice.name || voice.id,
                         emoji: voice.gender === "male" ? "👨" : "👩",
-                    })),
+                        tier: voice.tier || "standard",
+                        roles: Array.isArray(voice.roles) ? voice.roles : [],
+                        backup: Boolean(voice.backup),
+                    }));
+            }
+
+            setState("voiceLoadAttempts", 0);
+            if (this.frontendHealth) this.frontendHealth.modules.voices = "ok";
+            window.__magnoliaVoicesState = {
+                build: FRONTEND_BUILD,
+                ruCount: voices["ru-RU"]?.length || 0,
+                enCount: voices["en-US"]?.length || 0,
+                loadedAt: new Date().toISOString(),
             };
-            this.state.voiceLoadAttempts = 0;
-            this.frontendHealth.modules.voices = "ok";
+            console.info(
+                `[Magnolia Voices] build=${FRONTEND_BUILD} ru=${window.__magnoliaVoicesState.ruCount} en=${window.__magnoliaVoicesState.enCount}`,
+            );
             this.logFrontend("info", "voices_loaded", "Voice definitions loaded", {
                 ruCount: voices["ru-RU"]?.length || 0,
                 enCount: voices["en-US"]?.length || 0,
             });
         } catch (err) {
             clearTimeout(timeoutId);
-            this.state.voiceLoadAttempts = Number(this.state.voiceLoadAttempts || 0) + 1;
-            this.showVoiceLoadError(err);
-            if (this.state.voiceLoadAttempts >= 2) {
+            const attempts = Number(getState("voiceLoadAttempts", 0) || 0) + 1;
+            setState("voiceLoadAttempts", attempts);
+
+            if (bootQuiet) {
                 this.applyFallbackVoices();
             } else {
-                voices = { "ru-RU": [], "en-US": [] };
+                this.showVoiceLoadError(err);
+                if (attempts >= 2) {
+                    this.applyFallbackVoices();
+                } else {
+                    voices["ru-RU"] = [];
+                    voices["en-US"] = [];
+                }
+                this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
+                    reason: err?.message || String(err),
+                    attempts,
+                });
             }
-            this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
-                reason: err?.message || String(err),
-                attempts: this.state.voiceLoadAttempts,
-            });
-            this.frontendHealth.modules.voices = "degraded";
+            if (this.frontendHealth) this.frontendHealth.modules.voices = "degraded";
         } finally {
-            this.state.voicesLoading = false;
+            setState("voicesLoading", false);
             this.ensureValidVoiceSelection();
             this.renderVoices();
         }
     }
 
     showVoiceLoadError(error) {
-        this.state.voicesLoadError = true;
+        if (this.voiceCoordinator) {
+            return this.voiceCoordinator.showVoiceLoadError(error);
+        }
+
+        // Built-in implementation for tests and fallback
+        const getState = (key, defaultValue = null) => {
+            if (typeof this.safeGetState === "function") {
+                return this.safeGetState(key, defaultValue);
+            }
+            const value = this.stateManager?.get?.(key);
+            const fallback = this.state?.[key];
+            const resolved = value == null ? fallback : value;
+            return resolved == null ? defaultValue : resolved;
+        };
+        const setState = (key, value) => {
+            if (typeof this.safeSetState === "function") {
+                this.safeSetState(key, value);
+                return;
+            }
+            if (this.stateManager?.set) {
+                this.stateManager.set(key, value);
+            }
+            if (this.state && typeof this.state === "object") {
+                this.state[key] = value;
+            }
+        };
+        setState("voicesLoadError", true);
         const voiceErr = document.getElementById("voiceLoadError");
         const retryBtn = document.getElementById("retryVoicesBtn");
+        const attempts = getState("voiceLoadAttempts", 0);
         if (voiceErr) {
             const text =
-                this.state.voiceLoadAttempts >= 2
+                attempts >= 2
                     ? "Голоса по умолчанию (сервер недоступен)."
                     : "Не удалось загрузить голоса.";
             voiceErr.textContent = text;
@@ -676,208 +1033,83 @@ export class PremiumApp {
     }
 
     applyFallbackVoices() {
-        voices = { ...fallbackVoices };
-        this.state.voicesFallbackActive = true;
+        if (this.voiceCoordinator) {
+            return this.voiceCoordinator.applyFallbackVoices();
+        }
+
+        // Built-in implementation for tests and fallback
+        if (voices) {
+            voices["ru-RU"] = [
+                { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
+                { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
+                { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
+                { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
+                { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
+            ];
+            voices["en-US"] = [
+                { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
+            ];
+        }
+        if (typeof this.safeSetState === "function") {
+            this.safeSetState("voicesFallbackActive", true);
+            return;
+        }
+        if (this.stateManager?.set) {
+            this.stateManager.set("voicesFallbackActive", true);
+        }
+        const stateObject = this["state"];
+        if (stateObject && typeof stateObject === "object") {
+            stateObject["voicesFallbackActive"] = true;
+        }
     }
 
-    ensureValidVoiceSelection() {
-        const ruVoices = voices["ru-RU"] || [];
-        const enVoices = voices["en-US"] || [];
-        const currentVoices = voices[this.state.currentLanguage] || [];
+    async retrySynthesisFromHistory(item) {
+        const text = String(item?.textPreview || item?._textFromStorage || "").trim();
+        if (!text) {
+            this.notify?.show("Нет текста для повтора синтеза", "warning");
+            return;
+        }
 
-        if (!ruVoices.some((voice) => voice.id === this.state.selectedVoiceRu)) {
-            this.state.selectedVoiceRu = ruVoices[0]?.id || null;
+        if (this.elements.text) {
+            this.elements.text.value = text;
+            this.updateCharCount();
         }
-        if (!enVoices.some((voice) => voice.id === this.state.selectedVoiceEn)) {
-            this.state.selectedVoiceEn = enVoices[0]?.id || null;
+
+        const voiceRaw = String(item?.voiceLabel || item?._voiceFromStorage || "").trim();
+        if (voiceRaw.includes("|")) {
+            const [ruVoice, enVoice] = voiceRaw.split("|");
+            this.applyMixedLanguageUI(true);
+            if (ruVoice) this.selectVoiceRu(ruVoice, { render: false });
+            if (enVoice) this.selectVoiceEn(enVoice, { render: false });
+        } else if (voiceRaw) {
+            this.applyMixedLanguageUI(false);
+            this.selectVoice(voiceRaw, { render: false });
         }
-        if (!currentVoices.some((voice) => voice.id === this.state.selectedVoice)) {
-            this.state.selectedVoice = currentVoices[0]?.id || null;
-        }
+
+        this.renderVoices();
+        this.notify?.show("Запущен повторный синтез", "info");
+        this.synthesisCoordinator?.startSynthesis();
+    }
+
+    synthesizeText(text, options = {}) {
+        return this.synthesisCoordinator?.startSynthesis(text, options);
     }
 
     bindEvents() {
-        const bootStart = performance.now();
-        window.addEventListener("load", () => {
-            const tti = Math.round(performance.now() - bootStart);
-            window.app?.reportFrontendEvent?.({
-                event: "perf_tti",
-                source: "browser",
-                severity: "info",
-                tti_ms: tti,
-            });
-        });
-
-        this.elements.ttsForm?.addEventListener("submit", async (event) => {
-            if (this.state.batchMode) {
-                event.preventDefault();
-                await this.runBatchSynthesis();
-                return;
-            }
-            try {
-                await this.synthesis?.handleSubmit(event);
-            } catch (error) {
-                this.onSynthesisError(error?.message || "Synthesis failed");
-                this.clearSynthesisStarted();
-                this.reportFrontendEvent({
-                    event: "synthesis_failed",
-                    severity: "error",
-                    data: {
-                        message: error?.message || "Synthesis failed",
-                        code: error?.code || null,
-                    },
-                });
-                throw error;
-            }
-        });
-        this.elements.synthesisBtn?.addEventListener("click", () => {
-            // Keep explicit click binding in case button type/markup changes.
-            this.elements.ttsForm?.requestSubmit();
-        });
-        this.elements.mixedLanguageCheckbox?.addEventListener("change", () => {
-            this.applyMixedLanguageUI(Boolean(this.elements.mixedLanguageCheckbox?.checked));
-        });
-        this.elements.batchModeCheckbox?.addEventListener("change", (e) => {
-            this.applyBatchMode(Boolean(e.target?.checked));
-        });
-        this.elements.headerEnToggle?.addEventListener("change", () => {
-            this.applyMixedLanguageUI(Boolean(this.elements.headerEnToggle?.checked));
-        });
-        this.elements.voiceSelectRu?.addEventListener("change", (event) => {
-            const voiceId = event?.target?.value;
-            if (!voiceId) return;
-            this.selectVoiceRu(voiceId);
-            if (!this.state.mixedLanguagePayload) {
-                this.selectVoice(voiceId);
-            }
-        });
-        this.elements.voiceSelectEn?.addEventListener("change", (event) => {
-            const voiceId = event?.target?.value;
-            if (!voiceId) return;
-            this.selectVoiceEn(voiceId);
-        });
-        document.getElementById("retryVoicesBtn")?.addEventListener("click", () => {
-            this.state.voicesLoadError = false;
-            this.loadVoices();
-        });
-        this.elements.readerModeToggle?.addEventListener("click", () => {
-            const text = (this.elements.text?.value || "").trim();
-            if (!text) {
-                this.notify.show("Сначала введите текст в поле выше.", "info");
-                return;
-            }
-            this.reader?.toggle();
-            const audioSection = this.elements.audioSection;
-            this.log("reader_mode_toggle", {
-                new_value: this.state.readerModeActive,
-                text_len: text.length,
-                has_audio_ready: Boolean(audioSection && !audioSection.classList.contains("hidden")),
-            });
-        });
-        this.elements.qualityPreset?.addEventListener("change", (event) => {
-            this.presets.apply(event.target.value);
-            this.refreshPresetUI();
-        });
-        [this.elements.format, this.elements.sampleRate, this.elements.speed, this.elements.emotion, this.elements.style, this.elements.useSsml].forEach((el) =>
-            el?.addEventListener(el.tagName === "INPUT" ? "input" : "change", () => {
-                this.presets.markCustom();
-                this.refreshPresetUI();
-                this.syncPillsFromControls();
-                this.syncSynthesisMetaSummary();
-            }),
-        );
-        this.elements.text?.addEventListener("input", () => this.reader?.updatePreview());
-        this.elements.text?.addEventListener("input", () => this.updateCharCount());
-        this.elements.text?.addEventListener("input", () => this.syncMixedLanguagePayloadFromText());
-        this.elements.text?.addEventListener("input", () => this.updateReaderEntryState());
+        installSynthesisSubmitBindings(this);
+        installVoiceBindings(this);
+        installAppEventBindings(this);
         this.setupUploadHandlers();
         this.setupCancelHandler();
         this.setupConfirmModal();
         this.setupPartialSynthesisBadgeToggle();
 
-        document.addEventListener("click", (e) => {
-            const btn = e.target.closest("button, [role='button'], .btn, [data-action]");
-            if (!btn) return;
+        installUiTrackingBindings(this);
 
-            const isDisabled = btn.disabled || btn.classList.contains("disabled") ||
-                               btn.getAttribute("aria-disabled") === "true";
-
-            const onclick = btn.getAttribute("onclick") || "";
-            const canBeBlocked =
-                btn.id === "synthesisBtn"
-                || onclick.includes("deleteAllFiles")
-                || onclick.includes("cleanupFiles")
-                || btn.dataset.action === "delete-all"
-                || btn.dataset.action === "cleanup";
-
-            if (isDisabled && canBeBlocked) {
-                const eventPayload = {
-                    event: "click_disabled_button",
-                    severity: "warn",
-                    data: {
-                        id: btn.id || null,
-                        text: btn.textContent?.trim().slice(0, 40) || null,
-                        classes: btn.className || null,
-                    },
-                };
-                window.app?.reportFrontendEvent?.({
-                    ...eventPayload,
-                });
-                console.warn("[DIAG] Click on disabled button:", eventPayload);
-            }
-        }, { capture: true });
-
-        // Sprint 0.4: disabled-кнопка не получает click — ловим hit-test по области #synthesisBtn
-        document.addEventListener("click", (e) => {
-            const btn = this.elements.synthesisBtn;
-            if (!btn || !btn.disabled) return;
-            const r = btn.getBoundingClientRect();
-            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-            const now = Date.now();
-            if (now - this._lastDisabledSynthToastAt < 2000) return;
-            this._lastDisabledSynthToastAt = now;
-            btn.classList.add("synthesis-btn--shake");
-            setTimeout(() => btn.classList.remove("synthesis-btn--shake"), 300);
-
-            const text = (this.elements.text?.value || "").trim();
-            const len = (this.elements.text?.value || "").length;
-            let msg = "Действие недоступно";
-            if (this.state.isProcessing) {
-                msg = "Синтез уже выполняется, дождитесь завершения";
-            } else if (!text) {
-                msg = "Введите текст или загрузите файл";
-            } else if (len > TEXT_MAX_LENGTH) {
-                msg = `Текст превышает лимит в ${TEXT_MAX_LENGTH} символов`;
-            } else if (this.state.mixedLanguagePayload && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
-                msg = "Выберите голос для синтеза";
-            } else if (!this.state.mixedLanguagePayload && !this.state.selectedVoice) {
-                msg = "Выберите голос для синтеза";
-            }
-            this.notify.show(msg, "warning");
-        }, true);
-
-        const clickLog = [];
-        document.addEventListener("click", (e) => {
-            const now = Date.now();
-            const el = e.target.closest("button, [data-action]");
-            if (!el) return;
-
-            clickLog.push({ el, ts: now });
-            const recent = clickLog.filter((x) => x.el === el && now - x.ts < 1000);
-            if (recent.length >= 3) {
-                window.app?.reportFrontendEvent?.({
-                    event: "rage_click",
-                    source: "browser",
-                    severity: "warn",
-                    data: {
-                        id: el.id || null,
-                        text: el.textContent?.trim().slice(0, 40) || null,
-                        classes: el.className || null,
-                    },
-                });
-                clickLog.length = 0;
-            }
-        }, { capture: true });
+        this.elements.synthesisRetryBtn?.addEventListener("click", () => {
+            if (this.stateManager.get("isProcessing")) return;
+            this.synthesisCoordinator?.startSynthesis();
+        });
     }
 
     setupUploadHandlers() {
@@ -1010,40 +1242,6 @@ export class PremiumApp {
         }
         this.updateSynthesisHint();
         this.updateReaderEntryState();
-        this.updateBatchFragmentCountUI();
-    }
-
-    /** Sprint S5 — UI пакетного режима (---) */
-    syncBatchModeCheckboxFromState() {
-        const cb = this.elements.batchModeCheckbox;
-        if (cb) cb.checked = Boolean(this.state.batchMode);
-    }
-
-    applyBatchMode(enabled) {
-        this.state.batchMode = Boolean(enabled);
-        try {
-            localStorage.setItem("pref_batch_mode", this.state.batchMode ? "1" : "0");
-        } catch {
-            /* ignore quota / private mode */
-        }
-        this.syncBatchModeCheckboxFromState();
-        this.updateBatchFragmentCountUI();
-        this.updateSynthesisHint();
-    }
-
-    updateBatchFragmentCountUI() {
-        const wrap = this.elements.batchFragmentCountWrap;
-        const countEl = this.elements.batchFragmentCount;
-        if (!wrap || !countEl) return;
-        if (!this.state.batchMode) {
-            wrap.classList.add("hidden");
-            wrap.setAttribute("hidden", "");
-            return;
-        }
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("hidden");
-        const n = countBatchFragments(this.elements.text?.value || "");
-        countEl.textContent = String(n);
     }
 
     setupConfirmModal() {
@@ -1106,7 +1304,7 @@ export class PremiumApp {
     setupCancelHandler() {
         document.getElementById("cancelBtn")?.addEventListener("click", () => {
             const controller = this.resources?.currentController;
-            if (this.state.isProcessing && controller) {
+            if (this.stateManager.get("isProcessing") && controller) {
                 controller.abort();
                 this.log("synthesis_cancelled_by_user", { ts: Date.now() });
             }
@@ -1117,11 +1315,12 @@ export class PremiumApp {
         const panel = document.getElementById("statusPanel");
         if (!panel) return;
         const base =
-            "synthesis-status-panel mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-3 text-sm";
+            "synthesis-status-panel mt-4 rounded-xl border bg-slate-900/60 p-3 text-sm transition-all duration-300";
         const idleEl = panel.querySelector(".status-idle");
         const procEl = panel.querySelector(".status-processing");
         const succEl = panel.querySelector(".status-success");
         const errEl = panel.querySelector(".status-error");
+        const retryWrap = document.getElementById("statusRetryWrap");
         const statusMessageEl = document.getElementById("statusMessage");
 
         const hideRows = () => {
@@ -1137,14 +1336,25 @@ export class PremiumApp {
             hideRows();
             panel.className = `hidden synthesis-status-panel-hidden ${base}`;
             panel.setAttribute("aria-hidden", "true");
+            if (typeof this.hideBootProgress === "function") {
+                this.hideBootProgress();
+            }
             if (idleEl) idleEl.textContent = "Готово к синтезу";
+            retryWrap?.classList.add("hidden");
             if (statusMessageEl) statusMessageEl.textContent = "";
             return;
         }
 
-        panel.className = `status-panel ${base} status-${type}`;
+        const tone =
+            type === "success"
+                ? "border-emerald-500/45 shadow-[0_8px_26px_rgba(16,185,129,0.18)]"
+                : type === "error"
+                    ? "border-rose-500/45 shadow-[0_8px_26px_rgba(244,63,94,0.18)]"
+                    : "border-amber-500/45 shadow-[0_8px_26px_rgba(245,158,11,0.16)]";
+        panel.className = `status-panel ${base} ${tone} status-${type}`;
         panel.removeAttribute("aria-hidden");
         hideRows();
+        retryWrap?.classList.toggle("hidden", type !== "error");
 
         if (type === "processing" && procEl) {
             procEl.classList.remove("hidden");
@@ -1159,6 +1369,40 @@ export class PremiumApp {
             if (errSpan) errSpan.textContent = plain || "—";
         }
         if (statusMessageEl) statusMessageEl.textContent = message || "";
+
+        if (type !== "processing" && typeof this.hideBootProgress === "function") {
+            this.hideBootProgress();
+        }
+    }
+
+    updateBootProgress(step) {
+        const wrap = this.elements.bootProgress;
+        const fill = this.elements.bootProgressFill;
+        const label = this.elements.bootProgressLabel;
+        const percentEl = this.elements.bootProgressPercent;
+        if (!wrap || !fill || !label || !percentEl) return;
+
+        const meta = BOOT_PROGRESS_META[step] || BOOT_PROGRESS_META.health;
+        wrap.classList.remove("hidden");
+        wrap.removeAttribute("aria-hidden");
+        fill.style.width = `${meta.percent}%`;
+        label.textContent = meta.label;
+        percentEl.textContent = `${meta.percent}%`;
+
+        const stepIndex = Math.max(0, BOOT_PROGRESS_STEPS.indexOf(step));
+        wrap.querySelectorAll("[data-boot-step]").forEach((node) => {
+            const nodeStep = node.getAttribute("data-boot-step");
+            const nodeIndex = BOOT_PROGRESS_STEPS.indexOf(nodeStep);
+            node.classList.toggle("is-active", nodeIndex === stepIndex);
+            node.classList.toggle("is-done", nodeIndex >= 0 && nodeIndex < stepIndex);
+        });
+    }
+
+    hideBootProgress() {
+        const wrap = this.elements.bootProgress;
+        if (!wrap) return;
+        wrap.classList.add("hidden");
+        wrap.setAttribute("aria-hidden", "true");
     }
 
     onProcessingStart() {
@@ -1167,6 +1411,9 @@ export class PremiumApp {
     }
 
     onProcessingEnd() {
+        if (this.synthesisCoordinator?.onProcessingEnd) {
+            return this.synthesisCoordinator.onProcessingEnd();
+        }
         if (!this.synthesisTelemetry.completed) {
             this.setStatus("idle", "Готово к синтезу");
         }
@@ -1174,41 +1421,98 @@ export class PremiumApp {
     }
 
     onSynthesisSuccess() {
+        if (this.synthesisCoordinator?.onSynthesisSuccess) {
+            return this.synthesisCoordinator.onSynthesisSuccess();
+        }
         this.frontendHealth.lastSynthesisError = null;
+
+        // ← важная строка для теста
+        this.resultCard?.setResultRuntimeWarnings?.([]);
+
         this.renderHealthIndicatorUI();
         clearTimeout(this._statusSuccessTimer);
+
         this.setStatus("success", "Готово!");
+        this.updateResultCard({
+            status: "success",
+            message: "Синтез завершён успешно",
+        });
         this.updateSynthesisHint();
+
         this._statusSuccessTimer = setTimeout(() => this.setStatus("idle", ""), 2000);
     }
 
     onSynthesisError(humanMessage) {
+        if (this.synthesisCoordinator?.onSynthesisError) {
+            return this.synthesisCoordinator.onSynthesisError(humanMessage);
+        }
+        const getState = (key, defaultValue = null) => {
+            if (typeof this.safeGetState === "function") {
+                return this.safeGetState(key, defaultValue);
+            }
+            const value = this.stateManager?.get?.(key);
+            const fallback = this.state?.[key];
+            const resolved = value == null ? fallback : value;
+            return resolved == null ? defaultValue : resolved;
+        };
+        const setState = (key, value) => {
+            if (typeof this.safeSetState === "function") {
+                this.safeSetState(key, value);
+                return;
+            }
+            if (this.stateManager?.set) {
+                this.stateManager.set(key, value);
+            }
+            if (this.state && typeof this.state === "object") {
+                this.state[key] = value;
+            }
+        };
         clearTimeout(this._statusSuccessTimer);
         this._statusSuccessTimer = null;
+        if (typeof this.setResultRuntimeWarnings === "function") {
+            this.setResultRuntimeWarnings([humanMessage]);
+        } else {
+            const existing = getState("resultCardWarnings", {
+                preflight: [],
+                runtime: [],
+            });
+            setState("resultCardWarnings", {
+                ...existing,
+                runtime: [humanMessage],
+            });
+        }
         this.frontendHealth.lastSynthesisError = {
             message: humanMessage,
             ts: new Date().toISOString(),
         };
         this.renderHealthIndicatorUI();
         this.setStatus("error", `Ошибка: ${humanMessage}`);
+        this.updateResultCard({
+            status: "error",
+            message: humanMessage,
+        });
         this.updateSynthesisHint();
     }
 
-    setupVisualChrome() {
-        this.renderHealthIndicatorUI();
-        window.addEventListener("online", () => this.renderHealthIndicatorUI());
-        window.addEventListener("offline", () => this.renderHealthIndicatorUI());
-        const mq = window.matchMedia("(max-width: 767px)");
-        const syncPad = () => {
-            document.body.classList.toggle("synthesis-sticky-pad", mq.matches);
-        };
-        syncPad();
-        mq.addEventListener?.("change", syncPad);
+    getResultCardLanguageLabel() {
+        return getResultCardLanguageLabel(this.state);
+    }
+
+    getResultCardVoiceLabel() {
+        return getResultCardVoiceLabel(this.state);
+    }
+
+    updateResultCard({ status = "idle", message = "" } = {}) {
+        // Делегируем модулю resultCard если доступен, иначе используем прямое обновление (для тестов)
+        if (this.resultCard?.updateResultCard) {
+            return this.resultCard.updateResultCard({ status, message });
+        }
+        return updateResultCardView(this.elements, this.state, { status, message });
     }
 
     /** D2.3 — подстрока пресета для подсказки синтеза */
     getSynthesisPresetSubline() {
-        const presetId = this.elements.qualityPreset?.value || this.state.activePreset || "custom";
+        const presetId = this.elements.qualityPreset?.value || this.stateManager.get("activePreset") || "custom";
         const presetLabel = PRESET_LABELS[presetId] || presetId;
         const rawFmt = this.elements.format?.value || "mp3";
         const fmt =
@@ -1222,32 +1526,28 @@ export class PremiumApp {
         const el = document.getElementById("synthesisStatusHint");
         if (!el) return;
         el.classList.remove("synthesis-hint--ok", "synthesis-hint--processing");
-        if (this.state.isProcessing) {
+        if (this.stateManager.get("isProcessing")) {
             el.classList.add("synthesis-hint--processing");
             el.innerHTML =
                 '<span class="synthesis-hint__line"><span class="synthesis-hint__spin" aria-hidden="true"></span>Синтез...</span>';
             return;
         }
         const text = (this.elements.text?.value || "").trim();
-        const payload = this.state.mixedLanguagePayload;
+        const payload = this.stateManager.get("mixedLanguagePayload");
         if (!text) {
             el.textContent = "Введите текст для начала";
             return;
         }
-        if (payload && (!this.state.selectedVoiceRu || !this.state.selectedVoiceEn)) {
+        if (payload && (!this.stateManager.get("selectedVoiceRu") || !this.stateManager.get("selectedVoiceEn"))) {
             el.textContent = "Выберите голос для русского и английского";
             return;
         }
-        if (!payload && !this.state.selectedVoice) {
+        if (!payload && !this.stateManager.get("selectedVoice")) {
             el.textContent = "Выберите голос";
             return;
         }
         el.classList.add("synthesis-hint--ok");
-        const batchMeta =
-            this.state.batchMode && text
-                ? ` · пакет: ${countBatchFragments(this.elements.text?.value || "")} фрагм.`
-                : "";
-        el.innerHTML = `<span class="synthesis-hint__line">Готово к синтезу</span><span class="synthesis-hint__meta">${this.getSynthesisPresetSubline()}${batchMeta}</span>`;
+        el.innerHTML = `<span class="synthesis-hint__line">Готово к синтезу</span><span class="synthesis-hint__meta">${this.getSynthesisPresetSubline()}</span>`;
     }
 
     updateReaderEntryState() {
@@ -1258,124 +1558,155 @@ export class PremiumApp {
         btn.setAttribute("aria-disabled", !hasText ? "true" : "false");
     }
 
-    setLanguage(language) {
-        if (!voices[language] || this.state.currentLanguage === language) return;
-        const from = this.state.currentLanguage;
-        const selectedVoiceBefore = this.state.selectedVoice;
-        this.state.currentLanguage = language;
-        this.log("language_switch", {
-            from,
-            to: language,
-            selected_voice_before: selectedVoiceBefore,
-            ts: Date.now(),
+    collectPreflightWarnings() {
+        const getState = (key, defaultValue = null) => {
+            if (typeof this.safeGetState === "function") {
+                return this.safeGetState(key, defaultValue);
+            }
+            const value = this.stateManager?.get?.(key);
+            const fallback = this.state?.[key];
+            const resolved = value == null ? fallback : value;
+            return resolved == null ? defaultValue : resolved;
+        };
+        return collectPreflightWarningsView({
+            rawText: this.elements.text?.value || "",
+            maxLength: TEXT_MAX_LENGTH,
+            mixedLanguageUI: getState("mixedLanguageUI", false),
+            mixedLanguagePayload: getState("mixedLanguagePayload", false),
+            selectedVoiceRu: getState("selectedVoiceRu", null),
+            selectedVoiceEn: getState("selectedVoiceEn", null),
+            isOnline: typeof navigator === "undefined" ? true : navigator.onLine,
+            detectMixedLanguageContent,
         });
-
-        const currentLanguageVoices = voices[language] || [];
-        const selectedIsValid = currentLanguageVoices.some((voice) => voice.id === this.state.selectedVoice);
-        if (!selectedIsValid) this.state.selectedVoice = currentLanguageVoices[0]?.id || null;
-
-        this.renderVoices();
-
-        localStorage.setItem("pref_language", language);
-
     }
 
-    renderVoices() {
-        this.ensureValidVoiceSelection();
-        this.renderVoiceSelects();
-        if (!this.state.selectedVoice) {
-            this.state.selectedVoice = (voices[this.state.currentLanguage] || [])[0]?.id || null;
+    setResultRuntimeWarnings(warnings = []) {
+        // Делегируем полностью модулю resultCard
+        if (this.resultCard?.setResultRuntimeWarnings) {
+            return this.resultCard.setResultRuntimeWarnings(warnings);
         }
-        this.updateSynthesisHint();
+        
+        // fallback для старых тестов и совместимости
+        const getState = (key, defaultValue = null) => {
+            if (typeof this.safeGetState === "function") {
+                return this.safeGetState(key, defaultValue);
+            }
+            const value = this.stateManager?.get?.(key);
+            const fallback = this.state?.[key];
+            const resolved = value == null ? fallback : value;
+            return resolved == null ? defaultValue : resolved;
+        };
+        const setState = (key, value) => {
+            if (typeof this.safeSetState === "function") {
+                this.safeSetState(key, value);
+                return;
+            }
+            if (this.stateManager?.set) {
+                this.stateManager.set(key, value);
+            }
+            if (this.state && typeof this.state === "object") {
+                this.state[key] = value;
+            }
+        };
+        const existing = getState("resultCardWarnings", {
+            preflight: [],
+            runtime: [],
+        });
+        setState("resultCardWarnings", {
+            ...existing,
+            runtime: (warnings || []).filter(Boolean),
+        });
+        return null;
+    }
+
+    renderResultCardWarnings() {
+        // Делегируем полностью модулю resultCard
+        return this.resultCard?.renderResultCardWarnings?.();
+    }
+
+    updatePreflightPanel() {
+        const getState = (key, defaultValue = null) => {
+            if (typeof this.safeGetState === "function") {
+                return this.safeGetState(key, defaultValue);
+            }
+            const value = this.stateManager?.get?.(key);
+            const fallback = this.state?.[key];
+            const resolved = value == null ? fallback : value;
+            return resolved == null ? defaultValue : resolved;
+        };
+        const setState = (key, value) => {
+            if (typeof this.safeSetState === "function") {
+                this.safeSetState(key, value);
+                return;
+            }
+            if (this.stateManager?.set) {
+                this.stateManager.set(key, value);
+            }
+            if (this.state && typeof this.state === "object") {
+                this.state[key] = value;
+            }
+        };
+        const warnings = this.collectPreflightWarnings();
+        const existing = getState("resultCardWarnings", {
+            preflight: [],
+            runtime: [],
+        });
+        setState("resultCardWarnings", {
+            ...existing,
+            preflight: warnings,
+        });
+
+        if (this.resultCard?.renderResultCardWarnings) {
+            return this.resultCard.renderResultCardWarnings();
+        }
+
+        return renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
+    }
+
+    selectVoice(id, options) {
+        return this.voiceCoordinator?.selectVoice(id, options) ?? this.voiceSelection?.selectVoice(id, options);
+    }
+
+    selectVoiceRu(id, options) {
+        return this.voiceCoordinator?.selectVoiceRu(id, options) ?? this.voiceSelection?.selectVoiceRu(id, options);
+    }
+
+    selectVoiceEn(id, options) {
+        return this.voiceCoordinator?.selectVoiceEn(id, options) ?? this.voiceSelection?.selectVoiceEn(id, options);
+    }
+
+    ensureValidVoiceSelection() {
+        if (this.voiceCoordinator?.ensureValidVoiceSelection) {
+            return this.voiceCoordinator.ensureValidVoiceSelection();
+        }
+        return this.voiceSelection?.ensureValidVoiceSelection?.();
     }
 
     renderVoiceSelects() {
-        const ru = this.elements.voiceSelectRu;
-        const en = this.elements.voiceSelectEn;
-        if (!ru || !en) return;
-
-        const renderOptions = (selectEl, list, selectedId) => {
-            if (!selectEl) return;
-            if (this.state.voicesLoading) {
-                selectEl.innerHTML = '<option value="">Загрузка...</option>';
-                selectEl.disabled = true;
-                return;
-            }
-            if (!list?.length) {
-                selectEl.innerHTML = '<option value="">Нет голосов</option>';
-                selectEl.disabled = true;
-                return;
-            }
-            selectEl.disabled = false;
-            const label = this.state.voicesFallbackActive
-                ? '<option value="" disabled>Голоса по умолчанию (сервер недоступен)</option>'
-                : "";
-            selectEl.innerHTML = label + list
-                .map((v) => `<option value="${v.id}">${v.name}</option>`)
-                .join("");
-            const fallbackId = list[0]?.id || "";
-            selectEl.value = selectedId && list.some((v) => v.id === selectedId) ? selectedId : fallbackId;
-        };
-
-        renderOptions(ru, voices["ru-RU"], this.state.selectedVoiceRu || this.state.selectedVoice);
-        renderOptions(en, voices["en-US"], this.state.selectedVoiceEn);
-
-        if (this.elements.headerEnToggle) {
-            this.elements.headerEnToggle.checked = Boolean(this.state.mixedLanguageUI);
+        if (this.voiceCoordinator?.renderVoiceSelects) {
+            return this.voiceCoordinator.renderVoiceSelects();
         }
-        this.elements.voiceSelectEnWrap?.classList.toggle("hidden", !this.state.mixedLanguageUI);
+        return this.voiceSelection?.renderVoiceSelects?.() || renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
-    selectVoice(id) {
-        const previousVoice = this.state.selectedVoice;
-        this.state.selectedVoice = id;
-        this.log("voice_selected", {
-            voice_id: id,
-            lang: this.state.currentLanguage,
-            mode: this.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: this.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        this.renderVoices();
-    }
-    selectVoiceRu(id) {
-        const previousVoice = this.state.selectedVoiceRu;
-        this.state.selectedVoiceRu = id;
-        this.log("voice_selected", {
-            voice_id: id,
-            lang: "ru-RU",
-            mode: this.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: this.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        localStorage.setItem("pref_voice_ru", id);
-        this.renderVoices();
-    }
-    selectVoiceEn(id) {
-        const previousVoice = this.state.selectedVoiceEn;
-        this.state.selectedVoiceEn = id;
-        this.log("voice_selected", {
-            voice_id: id,
-            lang: "en-US",
-            mode: this.state.mixedLanguagePayload ? "mixed" : "single",
-            ui_mixed: this.state.mixedLanguageUI,
-            previous_voice: previousVoice,
-        });
-        localStorage.setItem("pref_voice_en", id);
-        this.renderVoices();
+    renderVoices() {
+        if (this.voiceCoordinator?.renderVoices) {
+            return this.voiceCoordinator.renderVoices();
+        }
+        return this.voiceSelection?.renderVoices?.() || renderVoiceSelectsView(this.elements, this.state, voices);
     }
 
     syncMixedLanguagePayloadFromText() {
         const text = (this.elements.text?.value || "").trim();
-        if (this.state.mixedLanguageUI) {
-            this.state.mixedLanguagePayload = true;
+        if (this.stateManager.get("mixedLanguageUI")) {
+            this.stateManager.set("mixedLanguagePayload", true);
         } else {
-            this.state.mixedLanguagePayload = detectMixedLanguageContent(text);
+            this.stateManager.set("mixedLanguagePayload", detectMixedLanguageContent(text));
         }
     }
 
     refreshPresetUI() {
-        const id = this.elements.qualityPreset?.value || this.state.activePreset || "custom";
+        const id = this.elements.qualityPreset?.value || this.stateManager.get("activePreset") || "custom";
         const label = PRESET_LABELS[id] || id;
         if (this.elements.accordionPresetLabel) {
             this.elements.accordionPresetLabel.textContent = label;
@@ -1410,81 +1741,6 @@ export class PremiumApp {
         const qSr = document.getElementById("quickSampleRate");
         if (qFmt) qFmt.value = fmtRaw;
         if (qSr) qSr.value = srRaw;
-    }
-
-    initQuickSettingsPopover() {
-        const btn = document.getElementById("quickSettingsBtn");
-        const pop = document.getElementById("quickSettingsPopover");
-        const summaryBtn = document.getElementById("synthesisMetaSummary");
-        const qFmt = document.getElementById("quickFormat");
-        const qSr = document.getElementById("quickSampleRate");
-        if (!btn || !pop) return;
-
-        const setExpanded = (expanded) => {
-            const v = expanded ? "true" : "false";
-            btn.setAttribute("aria-expanded", v);
-            summaryBtn?.setAttribute("aria-expanded", v);
-        };
-
-        const close = () => {
-            pop.classList.add("hidden");
-            setExpanded(false);
-        };
-        const open = (via = "header_button") => {
-            pop.classList.remove("hidden");
-            setExpanded(true);
-            if (!sessionStorage.getItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST)) {
-                sessionStorage.setItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST, "1");
-                this.reportFrontendEvent({
-                    event: "quick_settings_first_open",
-                    severity: "info",
-                    data: { via },
-                });
-            }
-        };
-
-        btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (pop.classList.contains("hidden")) open("header_button");
-            else close();
-        });
-        summaryBtn?.addEventListener("click", () => {
-            if (pop.classList.contains("hidden")) open("summary_strip");
-            else close();
-        });
-        document.addEventListener("click", (e) => {
-            if (pop.classList.contains("hidden")) return;
-            const t = e.target;
-            if (pop.contains(t) || btn.contains(t) || summaryBtn?.contains(t)) return;
-            close();
-        });
-        document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape") close();
-        });
-
-        qFmt?.addEventListener("change", () => {
-            if (this.elements.format) {
-                this.elements.format.value = qFmt.value;
-                this.elements.format.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-        });
-        qSr?.addEventListener("change", () => {
-            if (this.elements.sampleRate) {
-                this.elements.sampleRate.value = qSr.value;
-                this.elements.sampleRate.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-        });
-    }
-
-    initPillControls() {
-        const pills = Array.from(document.querySelectorAll(".ssml-pill"));
-        if (!pills.length) return;
-        pills.forEach((pill) => {
-            pill.addEventListener("click", () => {
-                this.applyPillSelection(pill);
-            });
-        });
-        this.syncPillsFromControls();
     }
 
     applyPillSelection(pill) {
@@ -1644,11 +1900,17 @@ export class PremiumApp {
             drop.classList.add("hidden");
             btn.setAttribute("aria-expanded", "false");
         });
-        window.addEventListener("online", () => this.renderHealthIndicatorUI());
-        window.addEventListener("offline", () => this.renderHealthIndicatorUI());
     }
 
-    async pingApiHealth() {
+    async pingApiHealth(options = {}) {
+        const silent = Boolean(options?.silent);
+        const skipStatus = Boolean(options?.skipStatus);
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+            this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
+            this.renderHealthIndicatorUI();
+            return;
+        }
+
         try {
             await api.getHealth();
             this.frontendHealth.lastHealthPing = { ok: true, at: new Date().toISOString() };
@@ -1664,18 +1926,12 @@ export class PremiumApp {
                 this._serverUnavailableToastShown = false;
                 this.notify?.show("Подключение восстановлено", "success");
             }
-            try {
-                const st = await api.getFrontendStatus();
-                const fe = st?.frontend;
-                if (fe && typeof fe.broken === "boolean") {
-                    this.frontendHealth.lastAuthHint = fe.broken ? "диагностика: broken" : "ok";
-                }
-            } catch {
-                this.frontendHealth.lastAuthHint = "—";
+            if (!skipStatus) {
+                await this.refreshFrontendStatus({ silent });
             }
         } catch {
             this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
-            if (!this._serverUnavailableToastShown) {
+            if (!silent && !this._serverUnavailableToastShown) {
                 this._serverUnavailableToastShown = true;
                 this.notify?.show("Сервер недоступен", "error");
             }
@@ -1683,9 +1939,23 @@ export class PremiumApp {
         this.renderHealthIndicatorUI();
     }
 
+    async refreshFrontendStatus(options = {}) {
+        const silent = Boolean(options?.silent);
+        try {
+            const st = await api.getFrontendStatus({ silent });
+            const fe = st?.frontend;
+            if (fe && typeof fe.broken === "boolean") {
+                this.frontendHealth.lastAuthHint = fe.broken ? "диагностика: broken" : "ok";
+            }
+        } catch {
+            this.frontendHealth.lastAuthHint = "—";
+        }
+    }
+
     applyMixedLanguageUI(enabled) {
-        if (this.state.mixedLanguageUI === enabled) return;
-        this.state.mixedLanguageUI = enabled;
+        if (this.stateManager.get("mixedLanguageUI") === enabled) return;
+        this.stateManager.set("mixedLanguageUI", enabled);
+        this.stateManager.set("currentLanguage", enabled ? "en-US" : "ru-RU");
         try {
             navigator.vibrate?.(10);
         } catch {
@@ -1697,22 +1967,32 @@ export class PremiumApp {
         if (this.elements.headerEnToggle) {
             this.elements.headerEnToggle.checked = enabled;
         }
-        this.elements.voiceSelectEnWrap?.classList.toggle("hidden", !enabled);
         this.syncMixedLanguagePayloadFromText();
         const text = document.getElementById("text")?.value || "";
         this.log("mixed_mode_toggle", {
-            ui_mixed: this.state.mixedLanguageUI,
-            payload_mixed: this.state.mixedLanguagePayload,
-            language: this.state.currentLanguage,
-            voice_ru: this.state.selectedVoiceRu,
-            voice_en: this.state.selectedVoiceEn,
+            ui_mixed: this.stateManager.get("mixedLanguageUI"),
+            payload_mixed: this.stateManager.get("mixedLanguagePayload"),
+            language: this.stateManager.get("currentLanguage"),
+            voice_ru: this.stateManager.get("selectedVoiceRu"),
+            voice_en: this.stateManager.get("selectedVoiceEn"),
             text_has_mixed_chars: /[a-zA-Z]/.test(text) && /[а-яА-Я]/.test(text),
         });
-        this.notify.show(this.state.mixedLanguageUI ? "🌐 Смешанный режим (RU+EN)" : "Один язык в интерфейсе", "info");
+        this.notify.show(this.stateManager.get("mixedLanguageUI") ? "🌐 Смешанный режим (RU+EN)" : "Один язык в интерфейсе", "info");
+        this.updateSynthesisHint();
+    }
+
+    handleLanguageChange(language) {
+        const normalized = language === "en-US" ? "en-US" : "ru-RU";
+        this.stateManager.set("currentLanguage", normalized);
+        this.renderVoiceSelects();
         this.updateSynthesisHint();
     }
 
     async playVoicePreview(voiceId, language) {
+        if (this.voiceCoordinator?.playVoicePreview) {
+            return this.voiceCoordinator.playVoicePreview(voiceId, language);
+        }
+        // Built-in implementation
         try {
             const response = await api.getVoicePreview(voiceId, language);
             const audioUrl = URL.createObjectURL(await response.blob());
@@ -1736,44 +2016,62 @@ export class PremiumApp {
         sec.classList.add("block", "audio-section--waiting");
         wait?.classList.remove("hidden");
         if (this.elements.audioPlayer) this.elements.audioPlayer.classList.add("hidden");
+        this.elements.resultWaveform?.classList.add("result-waveform--waiting");
+        if (this.elements.resultTextPreview) {
+            const text = (this.elements.text?.value || "").trim();
+            this.elements.resultTextPreview.textContent = text
+                ? `${text.slice(0, 140)}${text.length > 140 ? "..." : ""}`
+                : "Подготавливаем итоговое аудио";
+        }
+        this.updateResultCard({
+            status: "processing",
+            message: "Идёт синтез аудио...",
+        });
     }
 
-    refreshQuickRepeatUI() {
-        const row = document.getElementById("quickRepeatRow");
-        const btn = document.getElementById("quickRepeatBtn");
-        const snap = quickActions.loadLastSynthesisSnapshot();
-        if (!row || !btn || !snap) return;
-        const preset = snap.preset || "custom";
-        const sp = snap.speed || "1.0";
-        btn.textContent = `🔄 Повторить: пресет ${preset} · ${sp}x`;
-        row.classList.remove("hidden");
+    async shareCurrentAudio() {
+        if (!this.resources.currentAudioUrl) {
+            this.notify?.show("Сначала создайте аудио", "info");
+            return;
+        }
+
+        const title = "Magnolia TTS";
+        const text = `Готовое аудио: ${this.elements.audioFileName?.textContent || "audio"}`;
+        const filename = this.resources.lastAudioFilename || "audio.mp3";
+
+        try {
+            if (this.resources.lastAudioBlob && await tryWebShareFile(this.resources.lastAudioBlob, filename, title)) {
+                this.notify?.show("Файл отправлен", "success");
+                return;
+            }
+        } catch {
+            /* continue to fallback */
+        }
+
+        try {
+            if (navigator.share) {
+                await navigator.share({ title, text, url: this.resources.currentAudioUrl });
+                this.notify?.show("Ссылка отправлена", "success");
+                return;
+            }
+        } catch {
+            /* continue to fallback */
+        }
+
+        try {
+            await copyTextToClipboard(this.resources.currentAudioUrl);
+            this.notify?.show("Ссылка скопирована", "success");
+        } catch {
+            this.notify?.show("Поделиться не удалось", "warning");
+        }
     }
 
-    applyQuickRepeatSnapshot() {
-        const snap = quickActions.loadLastSynthesisSnapshot();
-        if (!snap) return;
-        if (snap.preset && this.elements.qualityPreset) {
-            this.elements.qualityPreset.value = snap.preset;
-            this.presets?.apply(snap.preset);
+    async deleteCurrentAudio() {
+        if (this.stateManager.get("isProcessing") || this.stateManager?.get("isProcessing")) {
+            this.notify?.show("Дождитесь завершения синтеза", "warning");
+            return;
         }
-        if (snap.speed && this.elements.speed) this.elements.speed.value = snap.speed;
-        if (snap.format && this.elements.format) this.elements.format.value = snap.format;
-        if (snap.sampleRate && this.elements.sampleRate) this.elements.sampleRate.value = snap.sampleRate;
-        if (snap.language) this.setLanguage(snap.language);
-        if (snap.mixed) {
-            if (this.elements.mixedLanguageCheckbox) this.elements.mixedLanguageCheckbox.checked = true;
-            this.applyMixedLanguageUI(true);
-        } else if (this.state.mixedLanguageUI) {
-            if (this.elements.mixedLanguageCheckbox) this.elements.mixedLanguageCheckbox.checked = false;
-            this.applyMixedLanguageUI(false);
-        }
-        if (snap.voiceRu) this.state.selectedVoiceRu = snap.voiceRu;
-        if (snap.voiceEn) this.state.selectedVoiceEn = snap.voiceEn;
-        if (snap.voice) this.state.selectedVoice = snap.voice;
-        this.renderVoices();
-        this.refreshPresetUI();
-        this.elements.text?.focus();
-        this.notify?.show("Настройки последнего синтеза применены", "info");
+        return this.resultCard?.deleteCurrentAudio();
     }
 
     initSprint4Features() {
@@ -1785,231 +2083,146 @@ export class PremiumApp {
         }
         const hint = document.getElementById("synthesisShortcutHint");
         if (hint) hint.textContent = formatShortcut();
-        document.getElementById("quickRepeatBtn")?.addEventListener("click", () => this.applyQuickRepeatSnapshot());
-        document.getElementById("shareAudioBtn")?.addEventListener("click", () => this.shareLastAudio());
-        document.getElementById("offlineBar")?.classList.toggle("is-visible", !navigator.onLine);
-        window.addEventListener("online", () => {
-            document.getElementById("offlineBar")?.classList.remove("is-visible");
-            this.notify?.show("Подключение восстановлено", "success");
-        });
-        window.addEventListener("offline", () => {
-            document.getElementById("offlineBar")?.classList.add("is-visible");
-        });
         const savedSpeed = settingsPersistence.loadSetting("speed", null);
         if (savedSpeed && this.elements.speed) this.elements.speed.value = String(savedSpeed);
         ["speed", "format", "sampleRate"].forEach((key) => {
             const el = document.getElementById(key);
             el?.addEventListener("change", () => settingsPersistence.saveSetting(key, el.value));
         });
-        window.restartMagnoliaOnboarding = () => {
-            resetOnboarding();
-            location.reload();
-        };
-        setTimeout(() => {
-            try {
-                startOnboardingFlow();
-            } catch (e) {
-                console.warn("[Sprint4] onboarding", e);
-            }
-        }, 900);
-        this.refreshQuickRepeatUI();
     }
 
-    shareLastAudio() {
-        const blob = this.resources.lastAudioBlob;
-        const name = this.resources.lastAudioFilename || "magnolia.mp3";
-        if (!blob) {
-            this.notify?.show("Нет аудио для отправки", "warning");
-            return;
-        }
-        void tryWebShareFile(blob, name).then((ok) => {
-            if (!ok) {
-                void copyTextToClipboard(this.resources.currentAudioUrl || "").then((c) => {
-                    this.notify?.show(c ? "Ссылка скопирована (если доступна)" : "Скачайте файл вручную", "info");
-                });
-            }
-        });
-    }
-
-    async runBatchSynthesis() {
-        if (!this.synthesis) return;
-        const raw = (this.elements.text?.value || "").trim();
-        const parts = splitBatchText(raw);
-        if (parts.length < 2) {
-            this.notify?.show("Нужно минимум 2 блока, разделённых строкой с ---", "warning");
-            return;
-        }
-        const gate = this.validateBeforeSynthesis();
-        if (gate && !gate.valid) {
-            this.applyValidationFailure(gate);
-            return;
-        }
-        if (typeof navigator !== "undefined" && !navigator.onLine) {
-            this.notify?.show("Для синтеза нужно подключение к интернету", "warning");
-            return;
-        }
-        this.onSynthesisTelemetryStart({ textLength: raw.length });
-        this.synthesis.startProcessing();
-        this.showAudioWaitingState();
-        const n = parts.length;
-        this.synthesis.showProgress(n);
-        const batchController = this.synthesis.abortController();
-        let lastBlob = null;
-        let lastName = "batch.mp3";
-        let batchHadPartial = false;
-        let batchPartialMessage = "";
-        try {
-            for (let i = 0; i < parts.length; i += 1) {
-                const idx = i + 1;
-                this.synthesis.updateProgress(Math.min(95, Math.round((idx / n) * 90) + 5), `Пакет: фрагмент ${idx} / ${n}`, n);
-                const fd = this.synthesis.buildFormData(parts[i]);
-                const response = await api.synthesizePremium(fd, { signal: batchController.signal });
-                lastBlob = await response.blob();
-                const isPartial = (response.headers.get("x-partial") || "false").toLowerCase() === "true";
-                if (isPartial) {
-                    batchHadPartial = true;
-                    const enc = response.headers.get("x-partial-message") || "";
-                    if (enc) {
-                        try {
-                            batchPartialMessage = decodeURIComponent(enc);
-                        } catch {
-                            batchPartialMessage = enc;
-                        }
-                    }
-                }
-                const cd = response.headers.get("content-disposition");
-                if (cd && cd.includes("filename")) {
-                    const m = cd.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-                    if (m?.[1]) lastName = m[1].replace(/['"]/g, "") || lastName;
-                } else {
-                    lastName = `${String(idx).padStart(2, "0")}_batch.mp3`;
-                }
-                this.notify?.show(`Готово ${idx}/${n}`, "success");
-            }
-            if (lastBlob) {
-                const url = URL.createObjectURL(lastBlob);
-                this.resources.lastAudioBlob = lastBlob;
-                this.resources.lastAudioFilename = lastName;
-                this.synthesisTelemetry.completed = true;
-                this.onSynthesisSuccess();
-                quickActions.saveLastSynthesisSnapshot(this.state, this.elements);
-                this.updatePartialSynthesisBadge(batchHadPartial, batchPartialMessage);
-                this.playAudio(url, lastName, lastBlob.size);
-            }
-            this.synthesis.updateProgress(100, "Готово!", n);
-        } catch (error) {
-            const handler = createSynthesisErrorHandler(this);
-            handler(error, { isAbort: error?.name === "AbortError" });
-        } finally {
-            this.synthesis.stopProcessing();
-            this.onProcessingEnd();
-            this.clearSynthesisStarted();
-            this.synthesisTelemetry.startedAt = null;
-            setTimeout(() => this.synthesis.hideProgress(), 2100);
-            this.history?.loadAll();
-        }
-    }
-
-    /** Sprint S3 — бейдж частичного синтеза у блока аудио */
     updatePartialSynthesisBadge(active, message = "") {
-        const wrap = document.getElementById("partialSynthesisBadge");
-        const details = document.getElementById("partialSynthesisDetails");
-        const detailsText = document.getElementById("partialSynthesisDetailsText");
-        const toggle = document.getElementById("partialSynthesisDetailsToggle");
-        if (!wrap) return;
+        // Делегируем полностью модулю resultCard
+        if (this.resultCard?.updatePartialSynthesisBadge) {
+            return this.resultCard.updatePartialSynthesisBadge(active, message);
+        }
+        // fallback для старых тестов и совместимости
+        const badge = document.getElementById("partialSynthesisBadge");
+        if (!badge) return null;
 
-        if (!active) {
-            wrap.classList.add("hidden");
-            wrap.setAttribute("hidden", "");
-            details?.classList.add("hidden");
-            details?.setAttribute("hidden", "");
-            toggle?.classList.add("hidden");
-            toggle?.setAttribute("hidden", "");
-            toggle?.setAttribute("aria-expanded", "false");
-            if (detailsText) detailsText.textContent = "";
-            return;
+        if (active) {
+            badge.classList.remove("hidden");
+            badge.removeAttribute("hidden");
+            this.updateResultCard({ status: "partial", message: message || "Синтез частично завершен" });
+        } else {
+            badge.classList.add("hidden");
+            badge.setAttribute("hidden", "");
         }
-
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("hidden");
-        const detailMsg = (message || "").trim();
-        if (detailsText) {
-            detailsText.textContent = detailMsg || "Сервер сообщил о частичном синтезе без деталей.";
-        }
-        if (toggle && details) {
-            if (detailMsg) {
-                toggle.classList.remove("hidden");
-                toggle.removeAttribute("hidden");
-            } else {
-                toggle.classList.add("hidden");
-                toggle.setAttribute("hidden", "");
-            }
-            details.classList.add("hidden");
-            details.setAttribute("hidden", "");
-            toggle.setAttribute("aria-expanded", "false");
-        }
+        return null;
     }
 
     setupPartialSynthesisBadgeToggle() {
-        document.getElementById("partialSynthesisDetailsToggle")?.addEventListener("click", (e) => {
-            e.preventDefault();
-            const details = document.getElementById("partialSynthesisDetails");
-            const toggle = document.getElementById("partialSynthesisDetailsToggle");
-            if (!details || !toggle || toggle.classList.contains("hidden")) return;
-            const isOpen = !details.classList.contains("hidden");
-            if (isOpen) {
-                details.classList.add("hidden");
-                details.setAttribute("hidden", "");
-                toggle.setAttribute("aria-expanded", "false");
-            } else {
-                details.classList.remove("hidden");
-                details.removeAttribute("hidden");
-                toggle.setAttribute("aria-expanded", "true");
-            }
-        });
+        // Делегируем полностью модулю resultCard
+        return this.resultCard?.setupPartialSynthesisBadgeToggle?.();
     }
 
     playAudio(url, filename = "audio_file", fileSize = null) {
-        document.getElementById("audioWaitingBlock")?.classList.add("hidden");
-        if (this.elements.audioPlayer) this.elements.audioPlayer.classList.remove("hidden");
-        this.elements.audioSection?.classList.remove("audio-section--waiting");
-        if (!this.elements.audioPlayer || !this.elements.audioSection) return;
-        this.elements.audioPlayer.src = url;
-        this.elements.audioPlayer.load();
-        this.elements.audioFileName && (this.elements.audioFileName.textContent = filename);
-        this.elements.audioDownloadBtn && (this.elements.audioDownloadBtn.href = url);
-        this.elements.audioSection.classList.remove("hidden");
-        this.elements.audioSection.classList.add("block");
-        this.elements.audioSection.classList.remove("audio-reveal");
-        void this.elements.audioSection.offsetWidth;
-        this.elements.audioSection.classList.add("audio-reveal");
-        if (fileSize && byId("audioFileSize")) byId("audioFileSize").textContent = `${Math.round(fileSize / 1024)} KB`;
-        this.resources.currentAudioUrl = url;
-        this.elements.audioPlayer.play().catch(() => null);
+        return this.resultCard?.playAudio(url, filename, fileSize);
     }
 
     async cleanupFiles(days) {
-        const confirmed = await this.openConfirmModal({
-            title: "Удалить старые файлы?",
-            message: `Будут удалены файлы старше ${days} дней. Действие необратимо.`,
-            confirmText: "Удалить",
-        });
-        if (!confirmed) return;
+        if (this.stateManager.get("isProcessing") || this.stateManager?.get("isProcessing")) {
+            this.notify?.show("Во время синтеза очистка недоступна", "warning");
+            return;
+        }
         return this.history?.cleanupFiles(days, true);
     }
 
     async deleteAllFiles() {
-        const confirmed = await this.openConfirmModal({
-            title: "Удалить все аудиофайлы?",
-            message: "Это действие нельзя отменить.",
-            confirmText: "Удалить всё",
-        });
-        if (!confirmed) return;
+        if (this.stateManager.get("isProcessing") || this.stateManager?.get("isProcessing")) {
+            this.notify?.show("Во время синтеза удаление недоступно", "warning");
+            return;
+        }
         return this.history?.deleteAllFiles(true);
     }
-    processPlainTextToReader() { return this.reader?.processPlainTextToReader(); }
+
+    processPlainTextToReader() {
+        return this.reader?.processPlainTextToReader();
+    }
+
+    initQuickSettingsPopoverInline() {
+        const btn = document.getElementById("quickSettingsBtn");
+        const pop = document.getElementById("quickSettingsPopover");
+        const summaryBtn = document.getElementById("synthesisMetaSummary");
+        const qFmt = document.getElementById("quickFormat");
+        const qSr = document.getElementById("quickSampleRate");
+        if (!btn || !pop) return;
+
+        const setExpanded = (expanded) => {
+            const v = expanded ? "true" : "false";
+            btn.setAttribute("aria-expanded", v);
+            summaryBtn?.setAttribute("aria-expanded", v);
+        };
+
+        const close = () => {
+            pop.classList.add("hidden");
+            setExpanded(false);
+        };
+
+        const open = (via = "header_button") => {
+            pop.classList.remove("hidden");
+            setExpanded(true);
+            if (!sessionStorage.getItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST)) {
+                sessionStorage.setItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST, "1");
+                this.reportFrontendEvent({
+                    event: "quick_settings_first_open",
+                    severity: "info",
+                    data: { via },
+                });
+            }
+        };
+
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (pop.classList.contains("hidden")) open("header_button");
+            else close();
+        });
+
+        summaryBtn?.addEventListener("click", () => {
+            if (pop.classList.contains("hidden")) open("summary_strip");
+            else close();
+        });
+
+        document.addEventListener("click", (e) => {
+            if (pop.classList.contains("hidden")) return;
+            const t = e.target;
+            if (pop.contains(t) || btn.contains(t) || summaryBtn?.contains(t)) return;
+            close();
+        });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") close();
+        });
+
+        qFmt?.addEventListener("change", () => {
+            if (this.elements.format) {
+                this.elements.format.value = qFmt.value;
+                this.elements.format.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        });
+
+        qSr?.addEventListener("change", () => {
+            if (this.elements.sampleRate) {
+                this.elements.sampleRate.value = qSr.value;
+                this.elements.sampleRate.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        });
+    }
+
+    _createDummyStateManager() {
+        return {
+            get: (key) => null,
+            set: (key, value) => {},
+            on: () => {},
+            off: () => {},
+        };
+    }
 }
 
 if (!globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__) {
-    window.app = new PremiumApp();
+    const alreadyBooted = Boolean(window.app && window.app.__premiumAppInitialized);
+    if (!alreadyBooted) {
+        window.app = new PremiumApp();
+        window.app.__premiumAppInitialized = true;
+    }
 }

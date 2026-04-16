@@ -12,7 +12,8 @@
       "Bash(grep -r \"async def \" app/*.py)",
       "Bash(git -C /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS log --format=\"%ad\" --date=format:\"%Y-%m-%d\")",
       "Bash(git -C /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS log --oneline)",
-      "Bash(wc -l /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/logs/*.log)"
+      "Bash(wc -l /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/logs/*.log)",
+      "Bash(wc -l /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/static/js/modules/*.js /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/static/js/app.js /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/static/js/highlight-player.js /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/templates/premium_index.html /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/app/*.py)"
     ]
   }
 }

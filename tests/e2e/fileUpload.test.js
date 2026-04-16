@@ -9,6 +9,7 @@ import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { waitFor } from "@testing-library/dom";
 import { SynthesisModule } from "../../static/js/modules/synthesis.js";
+import eventBus from "../../static/js/core/EventBus.js";
 
 const TEXT_MAX_LENGTH = 50_000;
 const MAX_FILE_UPLOAD_BYTES = 500 * 1024;
@@ -203,6 +204,7 @@ describe("UI file upload (e2e jsdom)", () => {
     });
 
     it("негативный: синтез без текста — ошибка валидации", async () => {
+        const notify = { show: vi.fn() };
         const mod = new SynthesisModule({
             api: { synthesizePremium: vi.fn() },
             state: {
@@ -224,15 +226,25 @@ describe("UI file upload (e2e jsdom)", () => {
                 style: { value: "default" },
                 useSsml: { checked: false },
             },
-            notify: { show: vi.fn() },
+            notify,
             resources: {},
             onDone: async () => {},
         });
+        
+        // Subscribe to synthesis:error event and forward to notify
+        eventBus.on("synthesis:error", (payload) => {
+            if (payload.errorType === "validation") {
+                notify.show(payload.message, "error");
+            }
+        });
+        
         const event = { preventDefault: vi.fn() };
 
         await mod.handleSubmit(event);
 
         expect(event.preventDefault).toHaveBeenCalled();
         expect(mod.notify.show).toHaveBeenCalledWith("Введите текст для синтеза.", "error");
+        
+        eventBus.listeners.clear();
     });
 });

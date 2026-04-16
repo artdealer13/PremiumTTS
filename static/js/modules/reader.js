@@ -98,10 +98,18 @@ export class ReaderModule {
 
     _updateStats(wordCount, enTerms, processingMs) {
         if (!this.elements.readerStats) return;
-        let html = `<span class="reader-stat-badge">${wordCount} слов</span>`;
-        if (enTerms) html += `<span class="reader-stat-badge en">🇺🇸 ${enTerms} EN</span>`;
-        if (processingMs) html += `<span class="reader-stat-badge">${(processingMs / 1000).toFixed(1)}с</span>`;
-        this.elements.readerStats.innerHTML = html;
+        this.elements.readerStats.innerHTML = "";
+
+        const appendBadge = (text, className = "reader-stat-badge") => {
+            const badge = document.createElement("span");
+            badge.className = className;
+            badge.textContent = text;
+            this.elements.readerStats.appendChild(badge);
+        };
+
+        appendBadge(`${wordCount} слов`);
+        if (enTerms) appendBadge(`🇺🇸 ${enTerms} EN`, "reader-stat-badge en");
+        if (processingMs) appendBadge(`${(processingMs / 1000).toFixed(1)}с`);
     }
 
     static textToSmartSpans(text) {

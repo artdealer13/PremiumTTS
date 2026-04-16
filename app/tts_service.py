@@ -26,12 +26,12 @@ from .database import (
 )
 from .language_detector import LanguageDetector
 from .voice_manager import VoiceManager
-from .yandex_client import YandexClient, NoKeyYandexClient
-from .sber_client import SberClient, NoKeySberClient
 from .audio_processor import AudioProcessor
 from .synthesis import SynthesisPipeline
 from .routes_synth import register_synth_routes
 from .routes_static import register_static_routes
+from .tts_providers import TTSProvider, YandexProvider
+from . import yandex_client as yandex_client_module
 from .middleware.auth import APIKeyMiddleware
 from .middleware.rate_limit import (
     RateLimitExceeded,
@@ -59,6 +59,10 @@ class TTSService:
         """Compute elapsed milliseconds from monotonic start timestamp."""
         return int((time.time() - start_time) * 1000)
 
+    def resolve_provider_for_text(self, text: str) -> tuple[str, TTSProvider]:
+        _ = text
+        return "yandex", self.yandex_client
+
     async def _log_synthesis_error(
         self,
         user_id: int,
@@ -82,22 +86,28 @@ class TTSService:
 
         self.voice_manager = VoiceManager()
 
-        api_key = settings.yandex_api_key
-        provider = settings.tts_provider
-        if provider == "sber":
-            self.yandex_client = (
-                SberClient()
-                if settings.sber_client_id and settings.sber_client_secret
-                else NoKeySberClient()
+        # Phase 3: YandexProvider is primary, with fallback to legacy YandexClient
+        if settings.use_new_yandex_provider:
+            self.yandex_client = YandexProvider(self.config.service_account)
+            logger.info(
+                "TTS provider: YandexProvider (Phase 2+, with IAM token caching and circuit breaker)"
             )
         else:
-            self.yandex_client = (
-                YandexClient(
-                    self.config.service_account or {"folder_id": settings.yandex_folder_id}
-                )
-                if self.config.service_account or api_key
-                else NoKeyYandexClient()
+            # Fallback to legacy YandexClient for backward compatibility
+            client_cls = (
+                yandex_client_module.YandexClient
+                if self.config.service_account or settings.yandex_api_key
+                else yandex_client_module.NoKeyYandexClient
             )
+            self.yandex_client = (
+                client_cls(self.config.service_account or {"folder_id": settings.yandex_folder_id})
+                if client_cls is yandex_client_module.YandexClient
+                else client_cls()
+            )
+            logger.info(
+                "TTS provider: Legacy YandexClient (fallback mode, use_new_yandex_provider=False)"
+            )
+
         self.audio_processor = AudioProcessor()
         self.language_detector = LanguageDetector()
         self.pipeline = SynthesisPipeline(
@@ -114,11 +124,20 @@ class TTSService:
 
         @asynccontextmanager
         async def lifespan(app):
-            if provider == "sber":
-                auth_mode = "SBER_OAUTH"
-            else:
-                auth_mode = "YANDEX_API_KEY" if api_key else "IAM (service_account_key.json)"
-            logger.info(f"TTS provider: {provider} | Auth mode: {auth_mode}")
+            self.config._setup_loguru()
+            self._log_startup_banner()
+            auth_mode = (
+                "YANDEX_API_KEY"
+                if settings.yandex_api_key
+                else "YANDEX_IAM (service_account_key.json)"
+            )
+            logger.info(
+                "TTS provider config: provider=yandex | auth_mode={}",
+                auth_mode,
+            )
+            bootstrap_history_index = getattr(app.state, "bootstrap_history_index", None)
+            if callable(bootstrap_history_index):
+                await bootstrap_history_index()
             yield
             await yandex_client.close()
 
@@ -133,11 +152,6 @@ class TTSService:
         self._setup_app()
 
     def _setup_app(self):
-        @self.app.on_event("startup")
-        async def startup_event():
-            self.config._setup_loguru()
-            self._log_startup_banner()
-
         self.app.add_middleware(SlowAPIMiddleware)
         self.app.add_middleware(APIKeyMiddleware)
         self.app.add_middleware(CorrelationIdMiddleware, header_name="X-Correlation-ID")

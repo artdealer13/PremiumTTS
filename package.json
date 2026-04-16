@@ -3,10 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:watch": "tsc -p tsconfig.json --noEmit --watch",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:ts:watch": "tsc -p tsconfig.json --watch",
+    "build:css": "tailwindcss -i ./static/css/tailwind.css -o ./static/css/tailwind.generated.css --minify",
+    "build:css:watch": "tailwindcss -i ./static/css/tailwind.css -o ./static/css/tailwind.generated.css --watch",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "vitest run --project e2e",
+    "test:smoke:browser": "playwright test tests/playwright/ui.smoke.spec.js --config=playwright.config.js",
     "test:python": "python -m pytest tests/ -q --tb=short",
     "test:all": "npm run test:python && npm run test",
     "test:watch": "vitest --project unit",
@@ -16,12 +23,20 @@
     "css:watch": "npx tailwindcss -i ./static/css/input.css -o ./static/css/tailwind.min.css --watch"
   },
   "devDependencies": {
+    "@playwright/test": "^1.53.0",
     "@tailwindcss/cli": "^4.2.1",
     "@testing-library/dom": "^10.0.0",
     "@testing-library/jest-dom": "^6.0.0",
+    "@types/node": "^25.6.0",
+    "autoprefixer": "^10.5.0",
     "eslint": "^8.57.0",
     "jsdom": "^24.0.0",
-    "tailwindcss": "^4.2.1",
+    "postcss": "^8.5.10",
+    "tailwindcss": "^4.2.2",
+    "typescript": "^6.0.2",
     "vitest": "^2.0.0"
+  },
+  "dependencies": {
+    "htmx.org": "^2.0.8"
   }
 }
