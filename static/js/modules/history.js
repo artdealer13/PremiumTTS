@@ -13,6 +13,104 @@ export const HISTORY_TEXT_KEY = (key) => `magnolia_history_text:${key}`;
 /** @param {string} key file name */
 export const HISTORY_VOICE_KEY = (key) => `magnolia_history_voice:${key}`;
 
+const HISTORY_LOCAL_KEY_RE = /^magnolia_history_(text|voice):/i;
+const HISTORY_IDB_NAME = "magnolia_history";
+const HISTORY_IDB_VERSION = 1;
+const HISTORY_IDB_STORE = "history_meta";
+
+class HistoryPersistentStore {
+    constructor() {
+        this.available = false;
+        this._dbPromise = null;
+    }
+
+    async init() {
+        if (typeof window === "undefined" || !window.indexedDB) {
+            this.available = false;
+            return;
+        }
+        try {
+            this._dbPromise = this._openDb();
+            await this._dbPromise;
+            this.available = true;
+        } catch {
+            this._dbPromise = null;
+            this.available = false;
+        }
+    }
+
+    async _getDb() {
+        if (!this._dbPromise) {
+            await this.init();
+        }
+        return this._dbPromise;
+    }
+
+    _openDb() {
+        return new Promise((resolve, reject) => {
+            const request = window.indexedDB.open(HISTORY_IDB_NAME, HISTORY_IDB_VERSION);
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(HISTORY_IDB_STORE)) {
+                    db.createObjectStore(HISTORY_IDB_STORE, { keyPath: "name" });
+                }
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error("IndexedDB open failed"));
+        });
+    }
+
+    async loadMany(names = []) {
+        if (!this.available) return new Map();
+        const filtered = Array.from(new Set(names.filter(Boolean)));
+        if (!filtered.length) return new Map();
+        try {
+            const db = await this._getDb();
+            if (!db) return new Map();
+            const tx = db.transaction(HISTORY_IDB_STORE, "readonly");
+            const store = tx.objectStore(HISTORY_IDB_STORE);
+            const results = await Promise.all(filtered.map((name) => new Promise((resolve) => {
+                const req = store.get(name);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            })));
+            const out = new Map();
+            results.forEach((row) => {
+                if (row?.name) out.set(row.name, row);
+            });
+            return out;
+        } catch {
+            this.available = false;
+            return new Map();
+        }
+    }
+
+    async upsertMany(items = []) {
+        if (!this.available || !Array.isArray(items) || !items.length) return;
+        try {
+            const db = await this._getDb();
+            if (!db) return;
+            const tx = db.transaction(HISTORY_IDB_STORE, "readwrite");
+            const store = tx.objectStore(HISTORY_IDB_STORE);
+            items.forEach((item) => {
+                const name = String(item?.name || "").trim();
+                if (!name) return;
+                const textPreview = String(item?.textPreview || item?._textFromStorage || "").trim();
+                const voiceLabel = String(item?.voiceLabel || item?._voiceFromStorage || "").trim();
+                if (!textPreview && !voiceLabel) return;
+                store.put({ name, textPreview, voiceLabel, updatedAt: Date.now() });
+            });
+            await new Promise((resolve) => {
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+                tx.onabort = () => resolve();
+            });
+        } catch {
+            this.available = false;
+        }
+    }
+}
+
 function formatDate(value) {
     if (!value) return "-";
     const parsed = new Date(value);
@@ -123,9 +221,8 @@ function isMeaningfulFileName(name) {
 function buildPrimaryLine(item) {
     const preview =
         (item.textPreview && String(item.textPreview).trim())
-        || (item._textFromStorage && String(item._textFromStorage).trim())
         || "";
-    const voiceRaw = (item.voiceLabel || item._voiceFromStorage || "").trim();
+    const voiceRaw = (item.voiceLabel || "").trim();
     const voice = isPlaceholderVoice(voiceRaw) ? "" : voiceRaw;
     const dateShort = formatShortRuDate(item._sortMs);
     const timeHm = formatTimeHm(item._sortMs);
@@ -229,16 +326,18 @@ function buildUnifiedItems(diskFiles, sessionFiles) {
     return merged;
 }
 
-function enrichFromStorage(items) {
-    for (const it of items) {
-        try {
-            const t = localStorage.getItem(HISTORY_TEXT_KEY(it.name));
-            if (t) it._textFromStorage = t;
-            const v = localStorage.getItem(HISTORY_VOICE_KEY(it.name));
-            if (v) it._voiceFromStorage = v;
-        } catch {
-            /* ignore */
+function clearHistoryLocalStorage() {
+    if (typeof localStorage === "undefined") return;
+    try {
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i += 1) {
+            const key = localStorage.key(i);
+            if (!key) continue;
+            if (HISTORY_LOCAL_KEY_RE.test(key)) keys.push(key);
         }
+        keys.forEach((key) => localStorage.removeItem(key));
+    } catch {
+        /* ignore */
     }
 }
 
@@ -255,6 +354,11 @@ export class HistoryModule {
         this._pendingRemove = new Map();
         this._players = new Map();
         this._activeKey = null;
+        this._refreshAfterSwapLock = false;
+        this.persistentStore = new HistoryPersistentStore();
+
+        clearHistoryLocalStorage();
+        this.persistentStore.init();
 
         if (typeof this.stateManager?.subscribe === "function") {
             this.stateManager.subscribe("files", (data) => this._onFilesStateChange(data?.newValue));
@@ -304,12 +408,19 @@ export class HistoryModule {
     }
 
     async loadAll() {
-        await Promise.all([this.loadUnified(), this.loadStats()]);
+        await Promise.all([this.forceRefresh(), this.loadStats()]);
     }
 
-    async loadUnified() {
+    async forceRefresh() {
+        const ts = Date.now();
+        await this.loadUnified({ ts, force: true });
+    }
+
+    async loadUnified(options = {}) {
         const container = this.elements.unifiedHistoryList;
         if (!container) return;
+        const ts = Number(options.ts) || Date.now();
+        const isDev = typeof window !== "undefined" && window.__DEV__ === true;
 
         container.innerHTML = `
             <article class="history-synth-card rounded-2xl border border-white/10 bg-slate-900/60 p-4 animate-pulse">
@@ -326,13 +437,46 @@ export class HistoryModule {
 
         try {
             const [diskRaw, historyPayload] = await Promise.all([
-                this.api.getFiles().catch(() => []),
-                this.api.getHistory().catch(() => ({})),
+                this.api.getFiles({ query: { _ts: ts }, retry: 0 }).catch(() => []),
+                this.api.getHistory({ query: { _ts: ts }, retry: 0 }).catch(() => ({})),
             ]);
             const diskFiles = Array.isArray(diskRaw) ? diskRaw : [];
             const sessionFiles = historyPayload?.files || [];
             const mergedItems = buildUnifiedItems(diskFiles, sessionFiles);
-            enrichFromStorage(mergedItems);
+
+            if (isDev) {
+                console.log("[History] loadUnified: fetched from API", {
+                    diskCount: diskFiles.length,
+                    sessionCount: sessionFiles.length,
+                    ts,
+                });
+            }
+
+            // IndexedDB: единственный источник правды для текста и голоса
+            if (this.persistentStore.available) {
+                const names = mergedItems.map((item) => item.name);
+                const persistedMap = await this.persistentStore.loadMany(names);
+
+                for (const item of mergedItems) {
+                    const persisted = persistedMap.get(item.name);
+                    if (persisted) {
+                        // Заменяем на persisted значения, если они есть
+                        if (persisted.textPreview && !item.textPreview) {
+                            item.textPreview = persisted.textPreview;
+                            if (isDev) console.log(`[History] Restored text from IDB: ${item.name}`);
+                        }
+                        if (persisted.voiceLabel && !item.voiceLabel) {
+                            item.voiceLabel = persisted.voiceLabel;
+                            if (isDev) console.log(`[History] Restored voice from IDB: ${item.name}`);
+                        }
+                    }
+                }
+
+                // Уpsert всех items в IDB (обновляем или создаём)
+                await this.persistentStore.upsertMany(mergedItems);
+                if (isDev) console.log("[History] Upserted all items to IndexedDB");
+            }
+
             if (typeof this.stateManager?.set === "function") {
                 this.stateManager.set("files", mergedItems);
             } else {
@@ -340,6 +484,7 @@ export class HistoryModule {
                 this.renderUnifiedList();
             }
         } catch (error) {
+            if (isDev) console.error("[History] loadUnified error:", error);
             container.innerHTML = `
                 <article class="history-synth-card rounded-2xl border border-rose-400/35 bg-rose-500/10 p-4 text-sm text-rose-100">
                     <p class="m-0">Не удалось загрузить список</p>
@@ -421,7 +566,7 @@ export class HistoryModule {
                 previewEl.setAttribute("title", item.displayName || item.name || "");
             }
             if (dateEl) dateEl.textContent = item.displayDate || "—";
-            if (voiceEl) voiceEl.textContent = item.voiceLabel || item._voiceFromStorage || "Голос: —";
+            if (voiceEl) voiceEl.textContent = item.voiceLabel || "Голос: —";
             if (sizeEl) sizeEl.textContent = item.displaySize || "—";
             if (statusEl instanceof HTMLElement) {
                 const ui = statusUi(itemStatus);
@@ -714,6 +859,24 @@ export class HistoryModule {
             this.notify?.show(`Ошибка при удалении: ${error.message}`, "error");
         }
     }
-}
 
-export default HistoryModule;
+    async recordSynthesisToHistory(synthesisData) {
+        if (!this.persistentStore.available || !synthesisData) return;
+        const isDev = typeof window !== "undefined" && window.__DEV__ === true;
+
+        try {
+            const item = {
+                name: synthesisData.file_name || synthesisData.filename || "audio",
+                textPreview: (synthesisData.text_preview || synthesisData.text || "").trim(),
+                voiceLabel: (synthesisData.voice || "").trim(),
+            };
+
+            if (item.textPreview || item.voiceLabel) {
+                await this.persistentStore.upsertMany([item]);
+                if (isDev) console.log("[History] Recorded synthesis to IndexedDB:", item);
+            }
+        } catch (error) {
+            if (isDev) console.warn("[History] recordSynthesisToHistory error:", error);
+        }
+    }
+}

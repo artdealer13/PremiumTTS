@@ -1,7 +1,8 @@
 import asyncio
+import html as html_lib
 import json
-import time
 import re
+import time
 import uuid
 from typing import Any, Optional, Tuple
 from collections import deque
@@ -10,7 +11,7 @@ from datetime import datetime
 
 import httpx
 from fastapi import BackgroundTasks, Form, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from loguru import logger
 
 from .database import async_log_synthesis, async_save_audio_file
@@ -304,6 +305,149 @@ def register_synth_routes(app, service: Any) -> None:
             if format_name == "mp3"
             else ("audio/wav" if format_name == "lpcm" else "audio/ogg")
         )
+
+    def _render_htmx_result_card_html(context: dict[str, Any]) -> str:
+        template_path = service.config.templates_dir / "partials/result_card.html"
+
+        def esc(value: Any) -> str:
+            return html_lib.escape(str(value or ""), quote=True)
+
+        warnings_html = ""
+        warnings = context.get("warnings") or []
+        if warnings:
+            warnings_html = "".join(
+                f'<li class="rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2">{esc(item)}</li>'
+                for item in warnings
+                if str(item).strip()
+            )
+
+        replacements = {
+            "{{ status_label }}": esc(context.get("status_label", "Готово")),
+            "{{ title }}": esc(context.get("title", "Синтез завершён")),
+            "{{ file_name }}": esc(context.get("file_name", "audio.mp3")),
+            "{{ file_url }}": esc(context.get("file_url", "#")),
+            "{{ file_mime }}": esc(context.get("file_mime", "audio/mpeg")),
+            "{{ display_filename }}": esc(context.get("display_filename", "audio.mp3")),
+            "{{ text_preview }}": esc(context.get("text_preview", "")),
+            "{{ voice }}": esc(context.get("voice", "—")),
+            "{{ language }}": esc(context.get("language", "—")),
+            "{{ format }}": esc(context.get("format", "MP3")),
+            "{{ processing_time_ms }}": esc(context.get("processing_time_ms", "—")),
+            "{{ message }}": esc(context.get("message", "Файл готов")),
+            "{{ warnings_html }}": warnings_html,
+        }
+
+        try:
+            rendered = template_path.read_text(encoding="utf-8")
+        except (FileNotFoundError, OSError):
+            rendered = """
+<article class="rounded-3xl border border-white/10 bg-slate-900/80 p-5 shadow-[0_18px_45px_rgba(2,6,23,0.35)]">
+    <div class="flex items-start justify-between gap-4">
+        <div>
+            <p class="text-[11px] font-semibold uppercase tracking-[0.28em] text-brand-300">{{ status_label }}</p>
+            <h4 class="mt-2 text-xl font-semibold text-slate-50">{{ title }}</h4>
+            <p class="mt-1 text-sm text-slate-400">{{ display_filename }}</p>
+        </div>
+        <span class="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-100">{{ status_label }}</span>
+    </div>
+    <p class="mt-4 text-sm leading-6 text-slate-300">{{ message }}</p>
+    <div class="mt-4 grid gap-2 rounded-2xl border border-white/10 bg-slate-950/70 p-4 text-sm text-slate-300 sm:grid-cols-2">
+        <div><span class="text-slate-500">Файл:</span> {{ file_name }}</div>
+        <div><span class="text-slate-500">Голос:</span> {{ voice }}</div>
+        <div><span class="text-slate-500">Язык:</span> {{ language }}</div>
+        <div><span class="text-slate-500">Формат:</span> {{ format }}</div>
+        <div><span class="text-slate-500">Время:</span> {{ processing_time_ms }} ms</div>
+    </div>
+    <div class="mt-4 rounded-2xl border border-white/10 bg-slate-950/80 p-3">
+        <audio controls autoplay preload="metadata" class="w-full" src="{{ file_url }}"></audio>
+    </div>
+    <div class="mt-4 flex flex-wrap gap-2">
+        <a class="inline-flex items-center rounded-xl border border-brand-500/35 bg-brand-500/15 px-3 py-2 text-sm font-semibold text-brand-50 transition-colors duration-200 hover:bg-brand-500/25" href="{{ file_url }}" download>Скачать</a>
+        <a class="inline-flex items-center rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm font-semibold text-slate-100 transition-colors duration-200 hover:bg-white/10" href="{{ file_url }}" target="_blank" rel="noopener noreferrer">Открыть</a>
+    </div>
+    <p class="mt-4 text-sm leading-6 text-slate-400">{{ text_preview }}</p>
+    <ul class="mt-4 grid gap-2 text-sm text-amber-100">{{ warnings_html }}</ul>
+</article>
+"""
+
+        for key, value in replacements.items():
+            rendered = rendered.replace(key, value)
+        return rendered
+
+    @app.post("/synthesize")
+    @limiter.limit("10/minute")
+    async def synthesize_htmx(
+        background_tasks: BackgroundTasks,
+        request: Request,
+        text: str = Form(...),
+        voice: str = Form("oksana"),
+        format: str = Form("mp3"),
+        sampleRate: str = Form("48000"),
+        fileName: Optional[str] = Form(None),
+        language: str = Form("ru-RU"),
+        primaryLanguage: str = Form("ru-RU"),
+        outputType: str = Form("combined"),
+        voiceRu: Optional[str] = Form(None),
+        voiceEn: Optional[str] = Form(None),
+        speed: str = Form("1.0"),
+        emotion: str = Form("neutral"),
+        style: str = Form("default"),
+        useSsml: bool = Form(False),
+        volume: float = Form(0.0),
+        pitchShift: int = Form(0),
+        requestId: Optional[str] = Form(None),
+    ):
+        json_response = await synthesize(
+            background_tasks=background_tasks,
+            request=request,
+            text=text,
+            voice=voice,
+            format=format,
+            sampleRate=sampleRate,
+            fileName=fileName,
+            language=language,
+            primaryLanguage=primaryLanguage,
+            outputType=outputType,
+            voiceRu=voiceRu,
+            voiceEn=voiceEn,
+            speed=speed,
+            emotion=emotion,
+            style=style,
+            useSsml=useSsml,
+            volume=volume,
+            pitchShift=pitchShift,
+            requestId=requestId,
+        )
+
+        payload = json.loads(json_response.body.decode("utf-8")) if json_response.body else {}
+        file_name = str(payload.get("file_name") or payload.get("fileName") or "audio.mp3")
+        file_url = str(payload.get("file_url") or f"/audio/{file_name}")
+        rendered = _render_htmx_result_card_html(
+            {
+                "status_label": "Готово",
+                "title": "Синтез завершён",
+                "file_name": file_name,
+                "file_url": file_url,
+                "file_mime": _media_type_for_format(format),
+                "display_filename": file_name,
+                "text_preview": (text or "")[:180],
+                "voice": voice,
+                "language": language,
+                "format": format,
+                "processing_time_ms": payload.get("processing_time_ms", "—"),
+                "message": payload.get("partial_message")
+                or payload.get("degradation_message")
+                or "Файл готов и доступен для прослушивания.",
+                "warnings": payload.get("warnings") or [],
+            }
+        )
+
+        html_response = HTMLResponse(content=rendered)
+        for header_name, header_value in json_response.headers.items():
+            if header_name.lower() in {"content-length", "content-type"}:
+                continue
+            html_response.headers[header_name] = header_value
+        return html_response
 
     @app.post("/synthesize_premium")
     @limiter.limit("10/minute")

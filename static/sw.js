@@ -1,6 +1,7 @@
 const APP_CACHE = 'magnolia-app-v6';
 const AUDIO_CACHE = 'magnolia-audio-v6';
 const RUNTIME_CACHE = 'magnolia-runtime-v6';
+const HISTORY_NETWORK_ONLY_PREFIXES = ['/api/history', '/partials/history', '/files'];
 
 const APP_SHELL = [
   '/',
@@ -57,6 +58,20 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  if (HISTORY_NETWORK_ONLY_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+    event.respondWith(
+      fetch(request, { cache: 'no-store' })
+        .then((response) => {
+          if (request.url.startsWith('http')) {
+            caches.open(RUNTIME_CACHE).then((cache) => cache.delete(request, { ignoreSearch: true }));
+          }
+          return response;
+        })
+        .catch(() => Response.error())
+    );
+    return;
+  }
 
   if (url.pathname.startsWith('/audio/')) {
     event.respondWith(

@@ -16,7 +16,7 @@
     <link rel="stylesheet" href="/static/css/ui-visual-tokens.css?v={{ css_v }}">
     <link rel="stylesheet" href="/static/css/magnolia-tokens.css?v={{ css_v }}">
     <script src="/static/js/htmx.min.js"></script>
-    <link rel="stylesheet" href="/static/css/tailwind.generated.css?v={{ css_tw_generated }}">
+    <link rel="stylesheet" href="/static/css/output.css">
     <link rel="stylesheet" href="/static/css/premium-main.css?v={{ css_v }}">
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/40">
@@ -219,11 +219,18 @@
             <!-- Block C: Main Action -->
             <section class="form-section synthesis-action-wrap synthesis-action-wrap--minimal">
                 <div class="synthesis-primary-slot">
-                    <button type="submit" id="synthesisBtn"
+                    <button
+                        type="submit"
+                        id="synthesisBtn"
+                        hx-post="/synthesize"
+                        hx-target="#result-area"
+                        hx-swap="innerHTML"
+                        hx-indicator="#synth-spinner"
+                        hx-include="[name='text'],[name='voice'],[name='speed'],[name='emotion']"
                         class="btn-primary inline-flex items-center gap-2 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-60"
                         aria-label="Запустить синтез речи"
                         title="Синтезировать (Ctrl+Enter или ⌘+Enter)">
-                        <span id="synthesisBtnSpinner" class="hidden h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                        <span id="synth-spinner" class="hidden h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
                         <span id="synthesisBtnLabel">Синтезировать</span>
                     </button>
                     <button type="button" id="cancelBtn" class="btn-secondary hidden transition-all duration-300" hidden aria-label="Отменить синтез">
@@ -278,6 +285,8 @@
             </section>
 
         </form>
+
+        <div id="result-area" class="mt-6"></div>
 
         <!-- Block D: Result -->
         <section id="audioSection" class="audio-section hidden mt-6">
@@ -377,13 +386,23 @@
                     type="button"
                     id="refreshHistoryBtn"
                     class="history-card-btn inline-flex items-center rounded-xl border border-brand-500/45 bg-brand-500/20 px-3 py-1.5 text-xs font-semibold text-brand-50 shadow-[0_10px_26px_rgba(23,70,162,0.24)] transition-all duration-300 hover:-translate-y-0.5 hover:bg-brand-500/35 hover:shadow-[0_14px_32px_rgba(23,70,162,0.3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
-                    onclick="if (!window.htmx) { window.app?.history?.loadAll?.(); }"
+                    onclick="window.app?.history?.forceRefresh?.();"
                     hx-get="/partials/history"
+                    hx-vals='js:{"_ts": Date.now()}'
                     hx-target="#history-list-container"
                     hx-swap="outerHTML"
                     hx-indicator=".htmx-indicator"
                 >
-                    Refresh History
+                    Обновить историю полностью
+                </button>
+                <button
+                    type="button"
+                    id="fullClearRefreshBtn"
+                    class="history-card-btn inline-flex items-center rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-50 shadow-[0_10px_26px_rgba(220,38,38,0.2)] transition-all duration-300 hover:-translate-y-0.5 hover:bg-rose-500/25 hover:shadow-[0_14px_32px_rgba(220,38,38,0.3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
+                    onclick="handleFullClearHistory()"
+                    title="Удалить все локальные данные и переново загрузить историю с сервера"
+                >
+                    ⚠️ Очистить полностью
                 </button>
                 <span class="htmx-indicator inline-flex items-center rounded-full border border-white/10 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300">Обновляем...</span>
             </div>
@@ -465,17 +484,140 @@
     <script src="/static/js/highlight-player.js?v={{ js_highlight_v }}"></script>
     <script src="https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.min.js"></script>
     <script>
+        // Enable dev mode for console debug logs
+        window.__DEV__ = true;
+
+        async function clearHistoryIndexedDB() {
+            if (!window.indexedDB) return;
+            try {
+                const dbs = await window.indexedDB.databases?.();
+                if (Array.isArray(dbs)) {
+                    for (const db of dbs) {
+                        if (db?.name?.includes("magnolia")) {
+                            window.indexedDB.deleteDatabase(db.name);
+                            console.log("[History Debug] Deleted IndexedDB:", db.name);
+                        }
+                    }
+                }
+            } catch (error) {
+                console.warn("[History Debug] clearHistoryIndexedDB error:", error);
+            }
+        }
+
+        function handleFullClearHistory() {
+            const isDev = window.__DEV__ === true;
+            if (isDev) console.log("[History Debug] handleFullClearHistory called");
+
+            const confirmModal = document.getElementById("confirmModal");
+            const confirmTitle = document.getElementById("confirmTitle");
+            const confirmMessage = document.getElementById("confirmMessage");
+            const confirmOkBtn = document.getElementById("confirmOkBtn");
+            const confirmCancelBtn = document.getElementById("confirmCancelBtn");
+
+            if (!confirmModal || !confirmOkBtn || !confirmCancelBtn) return;
+
+            confirmTitle.textContent = "Полная очистка истории";
+            confirmMessage.innerHTML = `
+                <div class="text-sm text-slate-300">
+                    <p class="mb-2">Это удалит:</p>
+                    <ul class="list-disc list-inside space-y-1 mb-2">
+                        <li>Локальные данные в IndexedDB</li>
+                        <li>Кэш браузера</li>
+                        <li>История синтезов на экране</li>
+                    </ul>
+                    <p class="text-xs text-slate-400">Данные на сервере останутся. История будет переново загружена.</p>
+                </div>
+            `;
+
+            confirmModal.classList.remove("hidden");
+
+            const onConfirm = async () => {
+                if (isDev) console.log("[History Debug] Confirmed full clear");
+                confirmModal.classList.add("hidden");
+                confirmOkBtn.removeEventListener("click", onConfirm);
+                confirmCancelBtn.removeEventListener("click", onCancel);
+
+                try {
+                    await clearHistoryIndexedDB();
+                    if (isDev) console.log("[History Debug] Cleared IndexedDB");
+
+                    // Clear localStorage history keys
+                    const keys = [];
+                    for (let i = 0; i < localStorage.length; i += 1) {
+                        const key = localStorage.key(i);
+                        if (!key) continue;
+                        if (/^magnolia_history_(text|voice):/i.test(key)) {
+                            keys.push(key);
+                        }
+                    }
+                    keys.forEach((key) => localStorage.removeItem(key));
+                    if (isDev) console.log("[History Debug] Cleared localStorage history keys:", keys.length);
+
+                    // Force refresh
+                    window.app?.history?.forceRefresh?.();
+                    if (isDev) console.log("[History Debug] Forced refresh after full clear");
+                } catch (error) {
+                    console.error("[History Debug] handleFullClearHistory error:", error);
+                }
+            };
+
+            const onCancel = () => {
+                if (isDev) console.log("[History Debug] Cancelled full clear");
+                confirmModal.classList.add("hidden");
+                confirmOkBtn.removeEventListener("click", onConfirm);
+                confirmCancelBtn.removeEventListener("click", onCancel);
+            };
+
+            confirmOkBtn.addEventListener("click", onConfirm);
+            confirmCancelBtn.addEventListener("click", onCancel);
+        }
+
+        function forceHistoryRefreshSafe() {
+            window.app?.history?.forceRefresh?.();
+        }
+
+        function bindHistoryRefreshAfterSynthesisSuccess(attempt = 0) {
+            const maxAttempts = 40;
+            const app = window.app;
+            if (!app?.eventBus?.on || !app?.history) {
+                if (attempt >= maxAttempts) return;
+                setTimeout(() => bindHistoryRefreshAfterSynthesisSuccess(attempt + 1), 150);
+                return;
+            }
+            if (window.__historyRefreshBound) return;
+            window.__historyRefreshBound = true;
+
+            app.eventBus.on("synthesis:success", () => {
+                const isDev = window.__DEV__ === true;
+                if (isDev) console.log("[History Debug] synthesis:success event, calling forceRefresh");
+                app.history?.forceRefresh?.();
+            });
+        }
+
+        window.addEventListener("load", () => {
+            const isDev = window.__DEV__ === true;
+            if (isDev) console.log("[History Debug] Page loaded, initializing history refresh hooks");
+            forceHistoryRefreshSafe();
+            bindHistoryRefreshAfterSynthesisSuccess(0);
+        }, { once: true });
+
         document.body.addEventListener("htmx:afterSwap", (event) => {
             const target = event?.detail?.target;
+            if (target && target.id === "result-area") {
+                window.app?.history?.forceRefresh?.();
+            }
             if (!target || target.id !== "history-list-container") {
                 return;
             }
+            const isDev = window.__DEV__ === true;
+            if (isDev) console.log("[History Debug] htmx:afterSwap on history-list-container, calling forceRefresh");
 
             const app = window.app;
             const list = document.getElementById("unifiedHistoryList");
             if (app && list) {
                 app.elements.unifiedHistoryList = list;
                 app.history?.bind?.();
+                app.history?.forceRefresh?.();
 
                 const countEl = document.getElementById("historyCount");
                 const countAttr = Number(list.getAttribute("data-history-count") || "0");

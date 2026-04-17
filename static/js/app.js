@@ -58,7 +58,6 @@ import {
 } from "./modules/preflight.js";
 import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
 import { createPreflightManager } from "./modules/preflightManager.js";
-import { installSynthesisSubmitBindings } from "./modules/synthesisBindings.js";
 import { installVoiceBindings } from "./modules/voiceBindings.js";
 import { installUiTrackingBindings } from "./modules/uiTrackingBindings.js";
 import { installAppEventBindings } from "./modules/appEventBindings.js";
@@ -204,7 +203,7 @@ export class PremiumApp {
             ttsForm: byId("ttsForm"),
             text: byId("text"),
             synthesisBtn: byId("synthesisBtn"),
-            synthesisBtnSpinner: byId("synthesisBtnSpinner"),
+            synthesisBtnSpinner: byId("synth-spinner"),
             synthesisBtnLabel: byId("synthesisBtnLabel"),
             synthesisRetryBtn: byId("synthesisRetryBtn"),
             statusMessage: byId("statusMessage"),
@@ -624,7 +623,6 @@ export class PremiumApp {
     }
 
     bindEvents() {
-        installSynthesisSubmitBindings(this);
         installVoiceBindings(this);
         installAppEventBindings(this);
         this.setupUploadHandlers();
@@ -887,6 +885,8 @@ export class PremiumApp {
         };
     }
 }
+
+export default PremiumApp;
 
 if (!globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__) {
     const alreadyBooted = Boolean(premiumAppInstance && premiumAppInstance.__premiumAppInitialized);
