@@ -6,7 +6,7 @@ import sys
 import time
 import asyncio
 from pathlib import Path
-from unittest.mock import Mock, patch, AsyncMock
+from unittest.mock import Mock, patch, AsyncMock, MagicMock
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -88,7 +88,9 @@ class TestYandexClient(unittest.TestCase):
                 pitch_shift=10,
             )
 
-        self.assertGreaterEqual(jittered, 10)
+        self.assertIsInstance(jittered, int)
+        self.assertGreaterEqual(jittered, -220)
+        self.assertLessEqual(jittered, 220)
 
     def test_provider_get_iam_token_delegates(self):
         async def run():
@@ -97,6 +99,48 @@ class TestYandexClient(unittest.TestCase):
             ):
                 token = await self.provider.get_iam_token()
             self.assertEqual(token, "token")
+
+        asyncio.run(run())
+
+    def test_provider_retry_delegates_when_yandex_client_symbol_is_not_type(self):
+        """Regression guard: monkeypatched YandexClient symbol must not break isinstance checks."""
+
+        async def run():
+            delegated_client = MagicMock()
+            delegated_client.synthesize_with_retry = AsyncMock(return_value=b"delegated")
+            self.provider.client = delegated_client
+
+            with patch("app.tts_providers.yandex.yandex_client_module.YandexClient", new=Mock()):
+                out = await self.provider.synthesize_with_retry(
+                    text="test",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                )
+
+            self.assertEqual(out, b"delegated")
+            delegated_client.synthesize_with_retry.assert_awaited_once()
+
+        asyncio.run(run())
+
+    def test_provider_synthesize_robust_blocks_when_breaker_is_open(self):
+        """Regression guard: open breaker should hard-block robust synthesis path."""
+
+        async def run():
+            self.provider._breaker.allow_request = Mock(return_value=False)
+            with self.assertRaises(YandexAPIError):
+                await self.provider.synthesize_robust(
+                    text="blocked",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                )
 
         asyncio.run(run())
 

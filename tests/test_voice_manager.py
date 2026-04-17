@@ -68,6 +68,12 @@ class TestVoiceManager(unittest.TestCase):
         self.assertNotIn("masha", ru_voice_ids)
         self.assertNotIn("lera", ru_voice_ids)
 
+    def test_ru_voice_map_exact_contract_regression_guard(self):
+        """RU voice map contract should stay explicit to catch silent catalog drifts."""
+        ru_map = self.manager.VOICE_MAP["ru-RU"]
+        self.assertEqual(set(ru_map.keys()), {"alena", "marina", "dasha", "kirill", "alexander"})
+        self.assertEqual(self.manager.DEFAULT_VOICES["ru-RU"], "marina")
+
 
 if __name__ == "__main__":
     unittest.main()
