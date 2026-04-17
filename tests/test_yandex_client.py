@@ -12,6 +12,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.yandex_client import (
+    _SimpleCircuitBreaker,
     AdvancedSSMLBuilder,
     YandexClient,
     YandexRetryPolicy,
@@ -21,6 +22,7 @@ from app.tts_providers import YandexProvider
 from app.exceptions import (
     YandexAuthError,
     YandexAPIError,
+    YandexRateLimitError,
     YandexServerError,
     YandexTimeoutError,
 )
@@ -237,6 +239,30 @@ class TestYandexClient(unittest.TestCase):
         self.assertIsNotNone(self.client.client)
         self.assertIsInstance(self.client.client, httpx.AsyncClient)
 
+    def test_voice_alias_canonicalization_maps_oksana_to_marina(self):
+        self.assertEqual(
+            self.client._canonicalize_voice_for_language("oksana", "ru-RU"),
+            "marina",
+        )
+
+    def test_voice_alias_canonicalization_maps_legacy_aliases_to_stable_voices(self):
+        self.assertEqual(self.client._canonicalize_voice_for_language("alyss", "ru-RU"), "marina")
+        self.assertEqual(
+            self.client._canonicalize_voice_for_language("ermil", "ru-RU"), "alexander"
+        )
+        self.assertEqual(self.client._canonicalize_voice_for_language("jane", "en-US"), "jane")
+
+    def test_voice_rejected_fallback_is_allowed_without_quality_degradation(self):
+        self.assertTrue(
+            self.client._is_fallback_allowed(
+                TTSReasonCode.VOICE_REJECTED,
+                category="quality",
+                allow_quality_degradation=False,
+                request_id="req",
+                session_id="sess",
+            )
+        )
+
     def test_retry_policy_marks_transport_errors_retryable(self):
         policy = YandexRetryPolicy()
 
@@ -251,8 +277,12 @@ class TestYandexClient(unittest.TestCase):
         policy = YandexRetryPolicy()
         self.assertFalse(policy.is_retryable_exception(YandexAuthError()))
 
+    def test_retry_policy_retries_rate_limit_errors(self):
+        policy = YandexRetryPolicy()
+        self.assertTrue(policy.is_retryable_exception(YandexRateLimitError()))
+
     def test_retry_policy_backoff_has_jitter(self):
-        policy = YandexRetryPolicy(max_attempts=3, base_backoff_seconds=0.4, jitter_max_ms=300)
+        policy = YandexRetryPolicy(max_attempts=3, base_backoff_seconds=0.4, jitter_max_ms=500)
 
         class _State:
             def __init__(self, attempt_number):
@@ -263,11 +293,46 @@ class TestYandexClient(unittest.TestCase):
         d3 = policy.compute_backoff_seconds(_State(3))
 
         self.assertGreaterEqual(d1, 0.4)
-        self.assertLessEqual(d1, 0.7)
+        self.assertLessEqual(d1, 0.9)
         self.assertGreaterEqual(d2, 0.8)
-        self.assertLessEqual(d2, 1.1)
+        self.assertLessEqual(d2, 1.3)
         self.assertGreaterEqual(d3, 1.6)
-        self.assertLessEqual(d3, 1.9)
+        self.assertLessEqual(d3, 2.1)
+
+    def test_circuit_breaker_logs_open_and_close_transitions(self):
+        with (
+            patch("app.yandex_client.logger.error") as log_error,
+            patch("app.yandex_client.logger.info") as log_info,
+        ):
+            breaker = _SimpleCircuitBreaker(failure_threshold=2, recovery_timeout_seconds=120)
+            breaker.record_failure()
+            breaker.record_failure()
+            breaker.record_success()
+
+        self.assertTrue(log_error.called)
+        self.assertTrue(log_info.called)
+
+    def test_client_synthesize_with_retry_retries_rate_limit_once(self):
+        async def run():
+            self.client.synthesize = AsyncMock(side_effect=[YandexRateLimitError(), b"retry-ok"])
+
+            with patch("app.yandex_client.asyncio.sleep", new_callable=AsyncMock) as sleep_mock:
+                result = await self.client.synthesize_with_retry(
+                    text="retry",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                    max_retries=2,
+                )
+
+            self.assertEqual(result, b"retry-ok")
+            self.assertEqual(self.client.synthesize.await_count, 2)
+            self.assertGreaterEqual(sleep_mock.await_count, 1)
+
+        asyncio.run(run())
 
     def test_httpx_client_configured(self):
         self.assertIsNotNone(self.client.client)
@@ -311,7 +376,7 @@ class TestYandexClient(unittest.TestCase):
                         mock_settings.yandex_api_key = "api_key_value"
                         out = await self.client.synthesize(
                             text="test",
-                            voice="oksana",
+                            voice="jane",
                             language="ru-RU",
                             format="mp3",
                             sample_rate="48000",
@@ -354,7 +419,7 @@ class TestYandexClient(unittest.TestCase):
                         mock_settings.yandex_api_key = "api_key_value"
                         out = await self.client.synthesize(
                             text="test",
-                            voice="oksana",
+                            voice="jane",
                             language="ru-RU",
                             format="mp3",
                             sample_rate="48000",
@@ -390,7 +455,7 @@ class TestYandexClient(unittest.TestCase):
                         mock_settings.yandex_api_key = "api_key_value"
                         out = await self.client.synthesize(
                             text="test",
-                            voice="oksana",
+                            voice="jane",
                             language="ru-RU",
                             format="mp3",
                             sample_rate="48000",
@@ -434,7 +499,7 @@ class TestYandexClient(unittest.TestCase):
                         mock_settings.yandex_api_key = "api_key_value"
                         out = await self.client.synthesize(
                             text="test",
-                            voice="oksana",
+                            voice="jane",
                             language="ru-RU",
                             format="mp3",
                             sample_rate="48000",
@@ -467,7 +532,7 @@ class TestYandexClient(unittest.TestCase):
                 with self.assertRaises(YandexTimeoutError):
                     await self.client.synthesize(
                         text="test",
-                        voice="oksana",
+                        voice="marina",
                         language="ru-RU",
                         format="mp3",
                         sample_rate="48000",
@@ -489,7 +554,7 @@ class TestYandexClient(unittest.TestCase):
                 with self.assertRaises(YandexAPIError) as ctx:
                     await self.client.synthesize(
                         text="test",
-                        voice="oksana",
+                        voice="marina",
                         language="ru-RU",
                         format="mp3",
                         sample_rate="48000",
@@ -511,7 +576,7 @@ class TestYandexClient(unittest.TestCase):
                 with self.assertRaises(YandexServerError) as ctx:
                     await self.client.synthesize(
                         text="test",
-                        voice="oksana",
+                        voice="marina",
                         language="ru-RU",
                         format="mp3",
                         sample_rate="48000",
@@ -534,7 +599,7 @@ class TestYandexClient(unittest.TestCase):
             with patch.object(self.client.client, "post", new_callable=AsyncMock, return_value=mr):
                 out = await self.client.synthesize(
                     text="test",
-                    voice="oksana",
+                    voice="marina",
                     language="ru-RU",
                     format="mp3",
                     sample_rate="48000",
@@ -641,10 +706,10 @@ class TestYandexClient(unittest.TestCase):
                 )
 
             self.assertEqual(out, b"audio_data")
-            data = mock_post.call_args.kwargs["data"]
-            self.assertIn("ssml", data)
-            self.assertNotIn("text", data)
-            self.assertEqual(data["ssml"], "<speak>Hello</speak>")
+            payload = mock_post.call_args.kwargs["data"]
+            self.assertIn("ssml", payload)
+            self.assertNotIn("text", payload)
+            self.assertEqual(payload["ssml"], "<speak>Hello</speak>")
 
         asyncio.run(run())
 

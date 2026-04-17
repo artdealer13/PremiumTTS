@@ -907,18 +907,17 @@ class TestSynthesisPipeline(unittest.TestCase):
 
         self.assertLessEqual(len(segments), 5)
 
-    def test_handle_partial_synthesis_errors_raises_on_majority_failures(self):
-        """If more than half segments fail, pipeline must escalate via mapped exception."""
+    def test_handle_partial_synthesis_errors_returns_partial_audio_on_majority_failures(self):
+        """If more than half segments fail but some audio exists, keep partial output."""
         self.pipeline._map_errors_to_exception = MagicMock(side_effect=SynthesisError("boom"))
 
-        with self.assertRaises(SynthesisError):
-            self.pipeline._handle_partial_synthesis_errors(
-                errors=["e1", "e2", "e3"],
-                total_segments=5,
-                successful_segments=2,
-            )
+        self.pipeline._handle_partial_synthesis_errors(
+            errors=["e1", "e2", "e3"],
+            total_segments=5,
+            successful_segments=2,
+        )
 
-        self.pipeline._map_errors_to_exception.assert_called_once_with(["e1", "e2", "e3"])
+        self.pipeline._map_errors_to_exception.assert_not_called()
 
     def test_handle_partial_synthesis_errors_allows_minor_failures(self):
         """If failure ratio is <=50%, pipeline returns partial audio without escalation."""

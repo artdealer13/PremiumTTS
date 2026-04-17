@@ -6,6 +6,7 @@ import tempfile
 import os
 import threading
 import wave
+import hashlib
 from typing import List
 from pydub import AudioSegment
 from pydub.effects import normalize
@@ -32,6 +33,7 @@ class AudioProcessor:
 
     def process_chunk(self, audio_content: bytes, chunk_index: int, format: str) -> AudioSegment:
         """Process single audio chunk. Raises AudioProcessingError if FFmpeg fails."""
+        chunk_diag = self._chunk_diagnostics(audio_content, chunk_index, format)
         try:
             audio_io = io.BytesIO(audio_content)
             if format == "oggopus":
@@ -41,16 +43,46 @@ class AudioProcessor:
             else:
                 return AudioSegment.from_mp3(audio_io)
         except CouldntDecodeError as e:
+            if self._is_invalid_data_error(e) or self._is_ffmpeg_decode_183_error(e):
+                logger.warning(
+                    "FFmpeg decode issue on {diag}, retrying via temp file: {err}",
+                    diag=chunk_diag,
+                    err=self._summarize_duration_error(e),
+                )
+                try:
+                    return self._process_via_temp_file(audio_content, format)
+                except Exception as temp_error:
+                    logger.error(
+                        "FFmpeg temp-file retry failed for {diag}: {err}",
+                        diag=chunk_diag,
+                        err=self._summarize_duration_error(temp_error),
+                    )
+                    raise AudioProcessingError(
+                        f"Failed to process audio chunk {chunk_index}: {temp_error}"
+                    )
+
             # FFmpeg decoder error - not recoverable, must fail
-            logger.error(f"FFmpeg decode error on chunk {chunk_index}: {e}")
+            logger.error(
+                "FFmpeg decode error on {diag}: {err}",
+                diag=chunk_diag,
+                err=self._summarize_duration_error(e),
+            )
             raise AudioProcessingError(f"Failed to decode audio chunk {chunk_index}: FFmpeg error")
         except (OSError, ValueError) as e:
             # Try fallback with temporary file (file I/O issue)
-            logger.debug(f"In-memory decode failed for chunk {chunk_index}, trying temp file: {e}")
+            logger.debug(
+                "In-memory decode failed for {diag}, trying temp file: {err}",
+                diag=chunk_diag,
+                err=self._summarize_duration_error(e),
+            )
             try:
                 return self._process_via_temp_file(audio_content, format)
             except Exception as temp_error:
-                logger.error(f"FFmpeg failed on temp file (chunk {chunk_index}): {temp_error}")
+                logger.error(
+                    "FFmpeg failed on temp file for {diag}: {err}",
+                    diag=chunk_diag,
+                    err=self._summarize_duration_error(temp_error),
+                )
                 raise AudioProcessingError(
                     f"Failed to process audio chunk {chunk_index}: {temp_error}"
                 )
@@ -78,33 +110,66 @@ class AudioProcessor:
                 pass
 
     def get_chunk_duration_ms(self, audio_content: bytes, format: str) -> int:
-        """Get duration of audio chunk in milliseconds."""
+        """Get duration of audio chunk in milliseconds.
+
+        Fallback chain:
+        1. FFmpeg (direct decode)
+        2. Mutagen (metadata parsing)
+        3. Pydub via temp file
+        4. Wave (for LPCM format)
+        5. Default to 0 if all fail (graceful degradation)
+        """
+        chunk_diag = self._chunk_diagnostics(audio_content, 0, format)
         try:
             segment = self.process_chunk(audio_content, 0, format)
-            return len(segment)  # pydub AudioSegment length is in ms
+            duration = len(segment)  # pydub AudioSegment length is in ms
+            logger.debug(f"Audio duration via FFmpeg: {duration}ms for {chunk_diag}")
+            return duration
         except (AudioProcessingError, CouldntDecodeError, OSError, ValueError, RuntimeError) as e:
             error_summary = self._summarize_duration_error(e)
-            logger.warning(f"Audio duration via FFmpeg failed: {error_summary}")
+            logger.warning(
+                "Audio duration via FFmpeg failed for {diag}: {err}",
+                diag=chunk_diag,
+                err=error_summary,
+            )
 
-            mutagen_duration = self._duration_via_mutagen(audio_content, format)
-            if mutagen_duration is not None:
-                logger.info(f"Audio duration resolved via mutagen fallback: {mutagen_duration}ms")
-                return mutagen_duration
+        # Try mutagen (fast metadata parsing)
+        mutagen_duration = self._duration_via_mutagen(audio_content, format)
+        if mutagen_duration is not None:
+            logger.info(
+                "Audio duration via mutagen fallback for {diag}: {duration}ms",
+                diag=chunk_diag,
+                duration=mutagen_duration,
+            )
+            return mutagen_duration
 
-            pydub_temp_duration = self._duration_via_pydub_temp(audio_content, format)
-            if pydub_temp_duration is not None:
-                logger.info(
-                    f"Audio duration resolved via pydub temp-file fallback: {pydub_temp_duration}ms"
-                )
-                return pydub_temp_duration
+        # Try pydub via temp file (slower but more robust)
+        pydub_temp_duration = self._duration_via_pydub_temp(audio_content, format)
+        if pydub_temp_duration is not None:
+            logger.info(
+                "Audio duration via pydub temp-file fallback for {diag}: {duration}ms",
+                diag=chunk_diag,
+                duration=pydub_temp_duration,
+            )
+            return pydub_temp_duration
 
-            wav_duration = self._duration_via_wave(audio_content, format)
-            if wav_duration is not None:
-                logger.info(f"Audio duration resolved via wave fallback: {wav_duration}ms")
-                return wav_duration
+        # Try wave parser (for LPCM only)
+        wav_duration = self._duration_via_wave(audio_content, format)
+        if wav_duration is not None:
+            logger.info(
+                "Audio duration via wave fallback for {diag}: {duration}ms",
+                diag=chunk_diag,
+                duration=wav_duration,
+            )
+            return wav_duration
 
-            logger.warning("Audio duration detection failed after all fallbacks")
-            return 0
+        # All fallbacks exhausted
+        logger.error(
+            "Audio duration detection failed after all fallbacks for {diag}. "
+            "Returning default duration 0ms. This chunk will have zero time offset.",
+            diag=chunk_diag,
+        )
+        return 0
 
     @staticmethod
     def _summarize_duration_error(error: Exception) -> str:
@@ -116,6 +181,46 @@ class AudioProcessor:
         if error_lines:
             return error_lines[0][:200]
         return str(error)[:200]
+
+    @staticmethod
+    def _is_invalid_data_error(error: Exception) -> bool:
+        """Detect FFmpeg 'Invalid data' errors (typically from corrupted streams)."""
+        error_text = str(error).lower()
+        return (
+            "invalid data found when processing input" in error_text
+            or "invalid data" in error_text
+            or "corrupted" in error_text
+            or "unrecognized format" in error_text
+        )
+
+    @staticmethod
+    def _is_ffmpeg_decode_183_error(error: Exception) -> bool:
+        """Detect FFmpeg error code 183 (file not found / resource temporarily unavailable)."""
+        error_text = str(error).lower()
+        return (
+            "ffmpeg returned error code: 183" in error_text
+            or "error code: 183" in error_text
+            or "error 183" in error_text
+        )
+
+    @staticmethod
+    def _chunk_diagnostics(audio_content: bytes, chunk_index: int, format: str) -> str:
+        """Generate detailed chunk diagnostics including hex dump of first bytes."""
+        payload = audio_content or b""
+        digest = hashlib.sha1(payload).hexdigest()[:10]
+
+        # Hex dump of first 32 bytes for debugging corrupted chunks
+        hex_dump = ""
+        if len(payload) > 0:
+            first_bytes = payload[:32]
+            hex_dump = first_bytes.hex()
+            # Format as readable hex pairs: "ff fb 90 00 ..."
+            hex_pairs = " ".join(hex_dump[i : i + 2].upper() for i in range(0, len(hex_dump), 2))
+            hex_dump = f", hex_head={hex_pairs[:48]}"
+
+        return (
+            f"chunk={chunk_index}, format={format}, bytes={len(payload)}, sha1={digest}{hex_dump}"
+        )
 
     @staticmethod
     def _format_extension(format_name: str) -> str:
@@ -181,7 +286,11 @@ class AudioProcessor:
     async def combine_chunks(
         self, audio_chunks: List[bytes], format: str, total_segments: int
     ) -> bytes:
-        """Combine multiple audio chunks into one. Raises AudioProcessingError on FFmpeg failure."""
+        """Combine multiple audio chunks into one.
+
+        On FFmpeg failure for individual chunks, skip corrupted chunks with warning
+        instead of failing completely (graceful degradation).
+        """
         logger.info(f"Combining {len(audio_chunks)} audio chunks...")
 
         if not audio_chunks:
@@ -189,18 +298,37 @@ class AudioProcessor:
 
         loop = asyncio.get_running_loop()
 
-        # Process all chunks in parallel
+        # Process all chunks in parallel, but allow individual chunk failures
         tasks = [
             loop.run_in_executor(None, self.process_chunk, chunk, i + 1, format)
             for i, chunk in enumerate(audio_chunks)
         ]
 
-        # Let exceptions propagate - don't use return_exceptions=True
-        # If any chunk fails to decode, the whole operation fails
-        audio_segments = await asyncio.gather(*tasks)
+        # Use return_exceptions=True to allow individual chunk failures
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        # Filter out failed chunks but log them
+        audio_segments = []
+        skipped_indices = []
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                chunk_diag = self._chunk_diagnostics(audio_chunks[i], i + 1, format)
+                logger.warning(
+                    "Skipping corrupted chunk {diag}: {err}",
+                    diag=chunk_diag,
+                    err=self._summarize_duration_error(result),
+                )
+                skipped_indices.append(i)
+            else:
+                audio_segments.append(result)
 
         if not audio_segments:
             raise AudioProcessingError("Failed to process any audio chunks")
+
+        if skipped_indices:
+            logger.warning(
+                f"Combining {len(audio_segments)} valid chunks (skipped {len(skipped_indices)} corrupted chunks)"
+            )
 
         # Combine in thread pool
         pause_duration = (

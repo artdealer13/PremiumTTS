@@ -21,6 +21,9 @@ class TestVoiceManager(unittest.TestCase):
         # oksana is no longer in RU catalog; manager falls back to stable default.
         self.assertEqual(voice, "marina")
 
+    def test_legacy_ru_aliases_are_canonicalized(self):
+        self.assertEqual(self.manager.get_voice_for_language("jane", "ru-RU"), "marina")
+
     def test_get_english_voice(self):
         """Test getting English voice"""
         voice = self.manager.get_voice_for_language("john", "en-US")
