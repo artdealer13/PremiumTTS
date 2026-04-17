@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import SynthesisCoordinator from "../../static/js/coordinators/SynthesisCoordinator.js";
+import ResultCardCoordinator from "../../static/js/coordinators/ResultCardCoordinator.js";
+import { updateResultCard } from "../../static/js/modules/resultCard.js";
+import { collectPreflightWarnings, renderPreflightPanel } from "../../static/js/modules/preflight.js";
 
 let PremiumApp;
 
@@ -50,6 +53,7 @@ describe("PremiumApp result card integration", () => {
                 selectedVoiceRu: "jane",
                 selectedVoiceEn: "john",
                 mixedLanguageUI: false,
+                resultCardWarnings: { preflight: [], runtime: [] },
                 ...overrides.state,
             },
             synthesisTelemetry: { completed: false },
@@ -59,13 +63,36 @@ describe("PremiumApp result card integration", () => {
             setStatus: vi.fn(),
             updateSynthesisHint: vi.fn(),
             setResultRuntimeWarnings: vi.fn(),
-            safeGetState: vi.fn(() => ({ preflight: [], runtime: [] })),
-            safeSetState: vi.fn(),
+            safeGetState: (key, defaultValue = null) => {
+                const value = ctx.state[key];
+                return value == null ? defaultValue : value;
+            },
+            safeSetState: (key, value) => {
+                ctx.state[key] = value;
+            },
             updateResultCard: PremiumApp.prototype.updateResultCard,
             updatePartialSynthesisBadge: PremiumApp.prototype.updatePartialSynthesisBadge,
             onSynthesisSuccess: PremiumApp.prototype.onSynthesisSuccess,
             onSynthesisError: PremiumApp.prototype.onSynthesisError,
         };
+        ctx.stateManager = {
+            get: (key) => ctx.state[key],
+            set: (key, value) => {
+                ctx.state[key] = value;
+            },
+        };
+        ctx.resultCardCoordinator = new ResultCardCoordinator({
+            app: ctx,
+            stateManager: ctx.stateManager,
+            elements: ctx.elements,
+            resultCard: null,
+            preflight: null,
+            updateResultCardView: updateResultCard,
+            collectPreflightWarningsView: collectPreflightWarnings,
+            renderPreflightPanel,
+            maxTextLength: 50_000,
+            detectMixedLanguageContent: (text) => /[A-Za-z]/.test(text) && /[А-Яа-я]/.test(text),
+        });
         ctx.synthesisCoordinator = new SynthesisCoordinator({ app: ctx });
         return ctx;
     }

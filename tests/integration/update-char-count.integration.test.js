@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import ReaderCoordinator from "../../static/js/coordinators/ReaderCoordinator.js";
 
 describe("PremiumApp.updateCharCount", () => {
     let PremiumApp;
@@ -22,12 +23,29 @@ describe("PremiumApp.updateCharCount", () => {
     });
 
     function makeCtx() {
-        return {
+        const ctx = {
             _charLimitWarned: false,
             notify: { show: vi.fn() },
             updateSynthesisHint: vi.fn(),
             updateReaderEntryState: vi.fn(),
+            elements: {
+                text: document.getElementById("text"),
+                readerModeToggle: null,
+            },
+            stateManager: {
+                get: vi.fn(() => false),
+                set: vi.fn(),
+            },
         };
+        ctx.readerCoordinator = new ReaderCoordinator({
+            app: ctx,
+            stateManager: ctx.stateManager,
+            elements: ctx.elements,
+            notify: ctx.notify,
+            maxTextLength: 50_000,
+            detectMixedLanguageContent: () => false,
+        });
+        return ctx;
     }
 
     it("обновляет число символов и отображение лимита", () => {
