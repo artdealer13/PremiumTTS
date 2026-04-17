@@ -10,13 +10,42 @@ import VoicePresets from "./modules/presets.js";
 import ReaderModule from "./modules/reader.js";
 import HistoryModule, { HISTORY_TEXT_KEY, HISTORY_VOICE_KEY } from "./modules/history.js";
 import SynthesisModule from "./modules/synthesis.js";
-import { installKeyboardShortcuts, formatShortcut } from "./modules/shortcuts.js";
-import { installGlobalDragDrop } from "./modules/dragDrop.js";
 import { installAppShell } from "./modules/appShell.js";
-import { copyTextToClipboard, tryWebShareFile } from "./modules/shareUi.js";
-import * as quickActions from "./modules/quickActions.js";
-import * as settingsPersistence from "./modules/settingsPersistence.js";
 import { createSynthesisErrorHandler } from "./modules/synthesisErrorRecovery.js";
+import {
+    applyGlobalProcessingLock as applyGlobalProcessingLockView,
+    applyValidationFailure as applyValidationFailureView,
+    logFrontend as logFrontendView,
+    markFrontendBroken as markFrontendBrokenView,
+    notifyFrontendHealth as notifyFrontendHealthView,
+    onSynthesisTelemetryStart as onSynthesisTelemetryStartView,
+    reportAbandonedSynthesisIfAny as reportAbandonedSynthesisIfAnyView,
+    reportFrontendEvent as reportFrontendEventView,
+    retrySynthesisFromHistory as retrySynthesisFromHistoryView,
+    syncSynthesisMetaSummary as syncSynthesisMetaSummaryView,
+    updatePartialSynthesisBadge as updatePartialSynthesisBadgeView,
+    updateSynthesisButtonState as updateSynthesisButtonStateView,
+    validateBeforeSynthesis as validateBeforeSynthesisView,
+} from "./modules/appHelpers.js";
+import {
+    applyMixedLanguageUI as applyMixedLanguageUIView,
+    applyPillSelection as applyPillSelectionView,
+    cleanupFiles as cleanupFilesView,
+    closeConfirmModal as closeConfirmModalView,
+    deleteAllFiles as deleteAllFilesView,
+    deleteCurrentAudio as deleteCurrentAudioView,
+    initQuickSettingsPopoverInline as initQuickSettingsPopoverInlineView,
+    initSprint4Features as initSprint4FeaturesView,
+    openConfirmModal as openConfirmModalView,
+    pingApiHealth as pingApiHealthView,
+    renderHealthDetails as renderHealthDetailsView,
+    setupCancelHandler as setupCancelHandlerView,
+    setupConfirmModal as setupConfirmModalView,
+    setupFrontendHealthIndicator as setupFrontendHealthIndicatorView,
+    setupUploadHandlers as setupUploadHandlersView,
+    shareCurrentAudio as shareCurrentAudioView,
+    syncPillsFromControls as syncPillsFromControlsView,
+} from "./modules/appUiOrchestrator.js";
 import {
     getResultCardLanguageLabel,
     getResultCardVoiceLabel,
@@ -34,13 +63,16 @@ import { installVoiceBindings } from "./modules/voiceBindings.js";
 import { installUiTrackingBindings } from "./modules/uiTrackingBindings.js";
 import { installAppEventBindings } from "./modules/appEventBindings.js";
 import BootSequence from "./core/BootSequence.js";
+import BootCoordinator from "./coordinators/BootCoordinator.js";
+import NotificationCoordinator from "./coordinators/NotificationCoordinator.js";
+import ReaderCoordinator from "./coordinators/ReaderCoordinator.js";
+import ResultCardCoordinator from "./coordinators/ResultCardCoordinator.js";
 import SynthesisCoordinator from "./coordinators/SynthesisCoordinator.js";
 import VoiceCoordinator from "./coordinators/VoiceCoordinator.js";
 import eventBus from "./core/EventBus.js";
 import EVENTS from "./core/Events.js";
 import stateManager from "./core/StateManager.js";
 
-const FRONTEND_BUILD = "20260409-voicesfix1";
 /** Sprint S1.1/S1.2 — до ответа API показываем skeleton (пустые списки) */
 let voices = { "ru-RU": [], "en-US": [] };
 const byId = (id) => document.getElementById(id);
@@ -56,6 +88,8 @@ function ensureSessionId() {
     return id;
 }
 const SESSION_ID = ensureSessionId();
+const IS_DEBUG_RUNTIME = Boolean(globalThis.__MAGNOLIA_DEBUG__) || (typeof location !== "undefined" && /^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(location.hostname));
+let premiumAppInstance = null;
 
 /** D1 telemetry — флаги в sessionStorage (без текста пользователя). */
 const SS_TELEMETRY_HEALTH_OK = TELEMETRY_HEALTH_OK;
@@ -82,15 +116,6 @@ const PRESET_LABELS = {
     quality: "Quality",
     expressive: "Expressive",
     fast: "Fast",
-};
-
-const BOOT_PROGRESS_STEPS = ["health", "voices", "files", "ready"];
-
-const BOOT_PROGRESS_META = {
-    health: { percent: 25, label: "Проверяем доступность API (health)..." },
-    voices: { percent: 55, label: "Загружаем голоса (voices)..." },
-    files: { percent: 80, label: "Синхронизируем файлы и историю..." },
-    ready: { percent: 100, label: "Фронтенд готов к синтезу" },
 };
 
 export class PremiumApp {
@@ -150,6 +175,10 @@ export class PremiumApp {
             }
         );
         this.eventBus = eventBus;
+        this.bootCoordinator = null;
+        this.notificationCoordinator = null;
+        this.readerCoordinator = null;
+        this.resultCardCoordinator = null;
         this.synthesisCoordinator = null;
         this.voiceCoordinator = null;
         /** Sprint S3.3 — принудительный сброс «залипшего» синтеза */
@@ -258,6 +287,34 @@ export class PremiumApp {
         };
 
         this.notify = new NotificationCenter({ statusEl: this.elements.statusMessage, toastContainer: this.elements.toastContainer });
+        this.notificationCoordinator = new NotificationCoordinator({
+            app: this,
+            notify: this.notify,
+            stateManager: this.stateManager,
+            elements: this.elements,
+            presetLabels: PRESET_LABELS,
+            updateResultCardView,
+        });
+        this.readerCoordinator = new ReaderCoordinator({
+            app: this,
+            stateManager: this.stateManager,
+            elements: this.elements,
+            notify: this.notify,
+            maxTextLength: TEXT_MAX_LENGTH,
+            detectMixedLanguageContent,
+        });
+        this.resultCardCoordinator = new ResultCardCoordinator({
+            app: this,
+            stateManager: this.stateManager,
+            elements: this.elements,
+            resultCard: null,
+            preflight: null,
+            updateResultCardView,
+            collectPreflightWarningsView,
+            renderPreflightPanel,
+            maxTextLength: TEXT_MAX_LENGTH,
+            detectMixedLanguageContent,
+        });
         try {
             this.reader = new ReaderModule({ state: this.state, elements: this.elements, notify: this.notify, resources: this.resources });
         } catch (err) {
@@ -288,6 +345,8 @@ export class PremiumApp {
             this.voiceSelection = createVoiceSelectionManager(this, voices);
             this.resultCard = createResultCardManager(this, api, (opts) => this.openConfirmModal(opts));
             this.preflight = createPreflightManager(this, detectMixedLanguageContent, TEXT_MAX_LENGTH);
+            this.resultCardCoordinator.resultCard = this.resultCard;
+            this.resultCardCoordinator.preflight = this.preflight;
             this.stateManager.subscribe("selectedVoiceRu", ({ newValue }) => {
                 this.stateManager.set("selectedVoiceRu", newValue);
                 this.voiceCoordinator?.renderVoiceSelects();
@@ -358,8 +417,6 @@ export class PremiumApp {
                         /* ignore quota */
                     }
                 }
-                quickActions.saveLastSynthesisSnapshot(this.state, this.elements);
-                quickActions.pushRecentText(this.elements.text?.value || "");
                 this.updatePartialSynthesisBadge(Boolean(payload.partial), payload.partialMessage || "");
                 this.playAudio(payload.audioUrl, displayFn, payload.fileSize);
                 this.reportFrontendEvent({
@@ -389,10 +446,12 @@ export class PremiumApp {
             this.notify?.show("Модуль синтеза не инициализирован", "error");
         }
 
+        this.bootCoordinator = new BootCoordinator({ app: this, apiClient: api });
         this.setupFrontendDiagnostics();
         this.setupSynthesisEventBindings();
-        window.__magnoliaFrontendBuild = FRONTEND_BUILD;
-        console.info(`[Magnolia Frontend] build=${FRONTEND_BUILD}`);
+        if (IS_DEBUG_RUNTIME) {
+            this.bootCoordinator.initializeBootDiagnostics();
+        }
         this.appShell = installAppShell(this, this.elements, this.notify);
         this.reportAbandonedSynthesisIfAny();
         this.bindEvents();
@@ -426,7 +485,6 @@ export class PremiumApp {
         this.syncSynthesisMetaSummary();
         this.applyGlobalProcessingLock(Boolean(this.stateManager?.get("isProcessing")));
         this.setupFrontendHealthIndicator();
-        window.__magnoliaBootQuietUntil = Date.now() + 6_000;
         this._bootWarmupTimer = setTimeout(async () => {
             await this.runBootSequence();
             this._healthPingInterval = setInterval(() => this.pingApiHealth(), 30_000);
@@ -477,59 +535,14 @@ export class PremiumApp {
     }
 
     setupFrontendDiagnostics() {
-        this.logFrontend("info", "app_init", "Frontend diagnostics initialized", {
-            href: window.location.href,
-        });
-
-        window.addEventListener("error", (event) => {
-            this.markFrontendBroken(
-                "fatal",
-                "frontend_boot_fail",
-                event?.message || "Unhandled window error",
-                {
-                    stack: event?.error?.stack || null,
-                    filename: event?.filename || null,
-                    line: event?.lineno || null,
-                    col: event?.colno || null,
-                    reason: null,
-                    userAgent: navigator.userAgent,
-                    url: window.location.href,
-                }
-            );
-        });
-
-        window.addEventListener("unhandledrejection", (event) => {
-            const reason = event?.reason;
-            const message = reason?.message || String(reason || "Unhandled promise rejection");
-            this.markFrontendBroken("fatal", "frontend_boot_fail", message, {
-                reason: String(event?.reason),
-                stack: event?.reason?.stack || null,
-                filename: null,
-                line: null,
-                col: null,
-                userAgent: navigator.userAgent,
-                url: window.location.href,
-            });
-        });
+        return this.bootCoordinator.setupFrontendDiagnostics();
     }
 
     markFrontendBroken(level, event, message, details = null) {
-        this.frontendHealth.broken = true;
-        this.frontendHealth.errorCount += 1;
-        this.frontendHealth.lastError = {
-            event,
-            message,
-            ts: new Date().toISOString(),
-        };
-        window.__frontendBroken = true;
-        this.renderHealthIndicatorUI();
-        this.reportFrontendEvent({
-            event,
-            source: "browser",
-            severity: level,
-            message,
-            data: details,
-        });
+        if (IS_DEBUG_RUNTIME) {
+            return this.bootCoordinator.markFrontendBroken(level, event, message, details);
+        }
+        return markFrontendBrokenView(this, level, event, message, details);
     }
 
     reportEvent({ event, source = "browser", severity = "info", message = "", details = null }) {
@@ -545,41 +558,7 @@ export class PremiumApp {
     }
 
     reportFrontendEvent(raw = {}) {
-        const base = {
-            route: window.location.pathname,
-            session_id: SESSION_ID,
-            ts: new Date().toISOString(),
-            source: raw.source || "browser",
-        };
-        const payload = { ...base, ...raw };
-        const {
-            event = "frontend_event",
-            source = "browser",
-            severity = "info",
-            message = "",
-            route,
-            session_id,
-            request_id,
-            ts,
-            data,
-            details,
-            ...extraData
-        } = payload;
-
-        return this.logFrontend(
-            severity,
-            event,
-            message,
-            details ?? data ?? extraData,
-            source,
-            {
-                route,
-                session_id,
-                request_id,
-                ts,
-                data: data ?? details ?? extraData,
-            }
-        );
+        return reportFrontendEventView(this, SESSION_ID, raw);
     }
 
     markSynthesisStarted() {
@@ -592,199 +571,56 @@ export class PremiumApp {
 
     /** Sprint S3.2 — единый гейт перед синтезом */
     validateBeforeSynthesis() {
-        const errors = [];
-        const text = (this.elements.text?.value || "").trim();
-        if (!text) errors.push({ field: "text", message: "Введите текст для синтеза." });
-        if (text.length > TEXT_MAX_LENGTH) {
-            errors.push({ field: "text", message: `Текст слишком длинный (макс. ${TEXT_MAX_LENGTH} символов).` });
-        }
-        const mixedPayload = this.stateManager.get("mixedLanguagePayload") ?? this.stateManager.get("mixedLanguageMode");
-        if (mixedPayload && (!this.stateManager.get("selectedVoiceRu") || !this.stateManager.get("selectedVoiceEn"))) {
-            errors.push({ field: "voice", message: "Выберите голос для русского и для английского." });
-        }
-        if (!mixedPayload && !this.stateManager.get("selectedVoice")) {
-            errors.push({ field: "voice", message: "Выберите голос." });
-        }
-        if (typeof navigator !== "undefined" && !navigator.onLine) {
-            errors.push({ field: "api", message: "Для синтеза нужно подключение к интернету." });
-        }
-        return { valid: errors.length === 0, errors };
+        return validateBeforeSynthesisView(this, TEXT_MAX_LENGTH);
     }
 
     applyValidationFailure(gate) {
-        const first = gate.errors?.[0];
-        if (!first) return;
-        this.notify?.show(first.message, "error");
-        if (first.field === "text" && this.elements.text) {
-            this.elements.text.classList.add("field-error-shake");
-            setTimeout(() => this.elements.text?.classList.remove("field-error-shake"), 2000);
-            this.elements.text.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-        if (first.field === "voice") {
-            this.elements.voiceSelectRu?.scrollIntoView({ behavior: "smooth", block: "center" });
-            this.elements.voiceSelectRu?.focus();
-        }
-        if (first.field === "synthesis" && this.elements.synthesisBtn) {
-            this.elements.synthesisBtn.classList.add("btn-shake");
-            setTimeout(() => this.elements.synthesisBtn?.classList.remove("btn-shake"), 400);
-        }
+        return applyValidationFailureView(this, gate);
     }
 
     onSynthesisTelemetryStart(data = {}) {
-        this.markSynthesisStarted();
-        this.synthesisTelemetry.startedAt = Date.now();
-        this.synthesisTelemetry.textLength = data.textLength || 0;
-        this.synthesisTelemetry.language = this.stateManager.get("currentLanguage");
-        this.synthesisTelemetry.completed = false;
-        this.reportFrontendEvent({
-            event: "synthesis_started",
-            severity: "info",
-            data: {
-                length: data.textLength || 0,
-                language: this.stateManager.get("currentLanguage"),
-            },
-        });
+        return onSynthesisTelemetryStartView(this, data);
     }
 
     /** Sprint S3.3 */
     setProcessing(value) {
-        return this.synthesisCoordinator?.setProcessing(value);
+        return this.synthesisCoordinator.setProcessing(value);
     }
 
     updateSynthesisButtonState() {
-        const p = this.stateManager.get("isProcessing");
-        const btn = this.elements.synthesisBtn;
-        const spinner = this.elements.synthesisBtnSpinner;
-        const label = this.elements.synthesisBtnLabel;
-        const cancelBtn = document.getElementById("cancelBtn");
-        if (btn) {
-            btn.disabled = Boolean(p);
-            btn.classList.toggle("processing", p);
-            btn.setAttribute("aria-busy", p ? "true" : "false");
-        }
-        spinner?.classList.toggle("hidden", !p);
-        if (label) label.textContent = p ? "Синтез..." : "Синтезировать";
-        if (cancelBtn) {
-            cancelBtn.hidden = !p;
-            cancelBtn.toggleAttribute("hidden", !p);
-        }
-        this.applyGlobalProcessingLock(Boolean(p));
-        this.updateSynthesisHint();
+        return updateSynthesisButtonStateView(this);
     }
 
     applyGlobalProcessingLock(isProcessing) {
-        const locked = Boolean(isProcessing);
-        const controls = document.querySelectorAll(
-            [
-                "#synthesisBtn",
-                "#resultDeleteBtn",
-                ".cleanup-btn",
-                "#uploadBtn",
-                "[data-remove-key]",
-                "[data-retry-key]",
-                "[data-action='cleanup']",
-                "[data-action='delete-all']",
-                "[onclick*='cleanupFiles']",
-                "[onclick*='deleteAllFiles']",
-            ].join(",")
-        );
-
-        controls.forEach((control) => {
-            if (control.id === "cancelBtn") return;
-            if (control instanceof HTMLButtonElement) {
-                control.disabled = locked;
-            }
-            control.setAttribute("aria-disabled", locked ? "true" : "false");
-            control.classList.toggle("disabled", locked);
-        });
+        return applyGlobalProcessingLockView(isProcessing);
     }
 
     reportAbandonedSynthesisIfAny() {
-        const started = sessionStorage.getItem("synthesis_started");
-        if (!started) return;
-
-        const startedAt = Number(started);
-        if (Number.isFinite(startedAt)) {
-            this.reportFrontendEvent({
-                event: "synthesis_abandoned",
-                source: "browser",
-                severity: "warn",
-                abandoned_after_ms: Date.now() - startedAt,
-            });
-        }
-        sessionStorage.removeItem("synthesis_started");
+        return reportAbandonedSynthesisIfAnyView(this);
     }
 
     async logFrontend(level, event, message, details = null, source = "browser", meta = {}) {
-        const payload = {
-            level,
-            source,
-            event,
-            message,
-            details,
-            url: window.location.href,
-            ts: new Date().toISOString(),
-            ...meta,
-        };
-
-        const marker = `[FRONTEND/${String(level || "info").toUpperCase()}]`;
-        if (level === "fatal" || level === "error") {
-            console.error(marker, event, message, details || "");
-        } else if (level === "warning") {
-            console.warn(marker, event, message, details || "");
-        } else {
-            console.info(marker, event, message, details || "");
-        }
-
-        try {
-            await api.logFrontend(payload);
-        } catch (error) {
-            console.warn("[FRONTEND/WARN] failed to send frontend log", error?.message || error);
-        }
+        return logFrontendView(api, level, event, message, details, source, meta);
     }
 
     async loadVoices(options = {}) {
-        return this.voiceCoordinator?.loadVoices(options);
+        return this.voiceCoordinator.loadVoices(options);
     }
 
     showVoiceLoadError(error) {
-        return this.voiceCoordinator?.showVoiceLoadError(error);
+        return this.voiceCoordinator.showVoiceLoadError(error);
     }
 
     applyFallbackVoices() {
-        return this.voiceCoordinator?.applyFallbackVoices();
+        return this.voiceCoordinator.applyFallbackVoices();
     }
 
     async retrySynthesisFromHistory(item) {
-        const text = String(item?.textPreview || item?._textFromStorage || "").trim();
-        if (!text) {
-            this.notify?.show("Нет текста для повтора синтеза", "warning");
-            return;
-        }
-
-        if (this.elements.text) {
-            this.elements.text.value = text;
-            this.updateCharCount();
-        }
-
-        const voiceRaw = String(item?.voiceLabel || item?._voiceFromStorage || "").trim();
-        if (voiceRaw.includes("|")) {
-            const [ruVoice, enVoice] = voiceRaw.split("|");
-            this.applyMixedLanguageUI(true);
-            if (ruVoice) this.selectVoiceRu(ruVoice, { render: false });
-            if (enVoice) this.selectVoiceEn(enVoice, { render: false });
-        } else if (voiceRaw) {
-            this.applyMixedLanguageUI(false);
-            this.selectVoice(voiceRaw, { render: false });
-        }
-
-        this.renderVoices();
-        this.notify?.show("Запущен повторный синтез", "info");
-        this.synthesisCoordinator?.startSynthesis();
+        return retrySynthesisFromHistoryView(this, item);
     }
 
     synthesizeText(text, options = {}) {
-        return this.synthesisCoordinator?.startSynthesis(text, options);
+        return this.synthesisCoordinator.startSynthesis(text, options);
     }
 
     bindEvents() {
@@ -800,301 +636,48 @@ export class PremiumApp {
 
         this.elements.synthesisRetryBtn?.addEventListener("click", () => {
             if (this.stateManager.get("isProcessing")) return;
-            this.synthesisCoordinator?.startSynthesis();
+            this.synthesisCoordinator.startSynthesis();
         });
     }
 
     setupUploadHandlers() {
-        const uploadBtn = document.querySelector("#uploadBtn");
-        const fileInput = document.querySelector("#textFile");
-        const textEl = this.elements.text || document.querySelector("#text");
-
-        if (!uploadBtn || !fileInput || !textEl) return;
-
-        const setUploadLoading = (on) => {
-            uploadBtn.disabled = Boolean(on);
-            uploadBtn.classList.toggle("upload-btn--loading", Boolean(on));
-            uploadBtn.setAttribute("aria-busy", on ? "true" : "false");
-        };
-
-        const finishRead = () => {
-            setUploadLoading(false);
-        };
-
-        uploadBtn.addEventListener("click", () => {
-            if (uploadBtn.disabled) return;
-            this.log("file_upload_attempt", {
-                element_id: "uploadBtn",
-                text_len: (textEl.value || "").length,
-                ts: Date.now(),
-            });
-            fileInput.click();
-        });
-
-        fileInput.addEventListener("change", (e) => {
-            const file = e.target?.files?.[0];
-            if (!file) return;
-
-            if (file.size > MAX_FILE_UPLOAD_BYTES) {
-                this.notify?.show("Файл слишком большой (макс. 500 КБ)", "error");
-                this.log("file_upload_rejected", {
-                    name: file.name,
-                    reason: "file_too_large",
-                    size: file.size,
-                    ts: Date.now(),
-                });
-                fileInput.value = "";
-                return;
-            }
-
-            const ext = (file.name.split(".").pop() || "").toLowerCase();
-            const allowed = ["txt", "srt", "ssml", "xml", "md"];
-            if (!allowed.includes(ext)) {
-                this.notify?.show("Неподдерживаемый формат (нужны .txt, .srt, .ssml, .xml, .md)", "warning");
-                this.log("file_upload_rejected", {
-                    name: file.name,
-                    ext,
-                    reason: "unsupported_extension",
-                    ts: Date.now(),
-                });
-                fileInput.value = "";
-                return;
-            }
-
-            setUploadLoading(true);
-            textEl.classList.add("text-area--loading");
-            textEl.value = "Загружаю файл…";
-
-            const reader = new FileReader();
-            reader.onload = (ev) => {
-                try {
-                    textEl.classList.remove("text-area--loading");
-                    const content = typeof ev.target?.result === "string" ? ev.target.result : "";
-                    textEl.value = content;
-                    textEl.dispatchEvent(new Event("input", { bubbles: true }));
-                    this.updateCharCount();
-                    this.reader?.updatePreview?.();
-
-                    const statusEl = document.getElementById("fileUploadStatus");
-                    if (statusEl) statusEl.textContent = `Файл: ${file.name}`;
-                    this.notify?.show(`Файл загружен: ${file.name}`, "success");
-
-                    this.log("file_loaded", {
-                        name: file.name,
-                        size: file.size,
-                        type: file.type || "text/plain",
-                        text_len: content.length,
-                        ts: Date.now(),
-                    });
-                } finally {
-                    finishRead();
-                }
-            };
-            reader.onerror = () => {
-                textEl.classList.remove("text-area--loading");
-                this.notify?.show("Не удалось прочитать файл", "error");
-                this.log("file_load_error", {
-                    name: file.name,
-                    size: file.size,
-                    ts: Date.now(),
-                });
-                finishRead();
-            };
-
-            reader.readAsText(file, "UTF-8");
-            fileInput.value = "";
-        });
+        return setupUploadHandlersView(this, MAX_FILE_UPLOAD_BYTES);
     }
 
     updateCharCount() {
-        const text = document.getElementById("text")?.value || "";
-        const len = text.length;
-        const max = TEXT_MAX_LENGTH;
-        const charCount = document.getElementById("charCount");
-        const maxCharsEl = document.getElementById("maxChars");
-        const wrap = document.querySelector(".char-counter");
+        return this.readerCoordinator.updateCharCount();
+    }
 
-        if (maxCharsEl) maxCharsEl.textContent = max.toLocaleString("ru-RU");
-        if (charCount) {
-            charCount.textContent = String(len);
-            charCount.classList.toggle("char-count--over", len > max);
-        }
-        if (wrap) wrap.classList.toggle("char-counter--over", len > max);
-
-        if (len > max) {
-            if (!this._charLimitWarned) {
-                this._charLimitWarned = true;
-                this.notify?.show(
-                    `Текст длиннее лимита (${max} символов). Сократите текст или разбейте на части.`,
-                    "warning",
-                );
-            }
-        } else {
-            this._charLimitWarned = false;
-        }
-        this.updateSynthesisHint();
-        this.updateReaderEntryState();
+    updateReaderPreview() {
+        return this.readerCoordinator.updateReaderPreview();
     }
 
     setupConfirmModal() {
-        const modal = document.getElementById("confirmModal");
-        const cancelBtn = document.getElementById("confirmCancelBtn");
-        const okBtn = document.getElementById("confirmOkBtn");
-        if (!modal || !cancelBtn || !okBtn) return;
-
-        cancelBtn.addEventListener("click", () => this.closeConfirmModal(false));
-        okBtn.addEventListener("click", () => this.closeConfirmModal(true));
-        modal.addEventListener("click", (e) => {
-            if (e.target === modal) this.closeConfirmModal(false);
-        });
+        return setupConfirmModalView(this);
     }
 
     openConfirmModal({ title = "Подтверждение", message = "Продолжить?", confirmText = "Подтвердить" } = {}) {
-        const modal = document.getElementById("confirmModal");
-        const titleEl = document.getElementById("confirmTitle");
-        const messageEl = document.getElementById("confirmMessage");
-        const okBtn = document.getElementById("confirmOkBtn");
-        if (!modal || !titleEl || !messageEl || !okBtn) return Promise.resolve(false);
-
-        titleEl.textContent = title;
-        messageEl.textContent = message;
-        okBtn.textContent = confirmText;
-        modal.classList.remove("hidden");
-        document.body.style.overflow = "hidden";
-
-        const cancelBtn = document.getElementById("confirmCancelBtn");
-        requestAnimationFrame(() => cancelBtn?.focus());
-
-        const onKey = (ev) => {
-            if (ev.key === "Escape") {
-                ev.preventDefault();
-                this.closeConfirmModal(false);
-            }
-        };
-        document.addEventListener("keydown", onKey, true);
-        this._confirmKeyHandler = onKey;
-
-        return new Promise((resolve) => {
-            this._confirmResolver = resolve;
-        });
+        return openConfirmModalView(this, { title, message, confirmText });
     }
 
     closeConfirmModal(confirmed) {
-        const modal = document.getElementById("confirmModal");
-        if (modal) modal.classList.add("hidden");
-        document.body.style.overflow = "";
-        if (this._confirmKeyHandler) {
-            document.removeEventListener("keydown", this._confirmKeyHandler, true);
-            this._confirmKeyHandler = null;
-        }
-        if (this._confirmResolver) {
-            this._confirmResolver(Boolean(confirmed));
-            this._confirmResolver = null;
-        }
+        return closeConfirmModalView(this, confirmed);
     }
 
     setupCancelHandler() {
-        document.getElementById("cancelBtn")?.addEventListener("click", () => {
-            const controller = this.resources?.currentController;
-            if (this.stateManager.get("isProcessing") && controller) {
-                controller.abort();
-                this.log("synthesis_cancelled_by_user", { ts: Date.now() });
-            }
-        });
+        return setupCancelHandlerView(this);
     }
 
     setStatus(type, message) {
-        const panel = document.getElementById("statusPanel");
-        if (!panel) return;
-        const base =
-            "synthesis-status-panel mt-4 rounded-xl border bg-slate-900/60 p-3 text-sm transition-all duration-300";
-        const idleEl = panel.querySelector(".status-idle");
-        const procEl = panel.querySelector(".status-processing");
-        const succEl = panel.querySelector(".status-success");
-        const errEl = panel.querySelector(".status-error");
-        const retryWrap = document.getElementById("statusRetryWrap");
-        const statusMessageEl = document.getElementById("statusMessage");
-
-        const hideRows = () => {
-            idleEl?.classList.add("hidden");
-            procEl?.classList.add("hidden");
-            succEl?.classList.add("hidden");
-            errEl?.classList.add("hidden");
-        };
-
-        if (type === "idle") {
-            clearTimeout(this._statusSuccessTimer);
-            this._statusSuccessTimer = null;
-            hideRows();
-            panel.className = `hidden synthesis-status-panel-hidden ${base}`;
-            panel.setAttribute("aria-hidden", "true");
-            if (typeof this.hideBootProgress === "function") {
-                this.hideBootProgress();
-            }
-            if (idleEl) idleEl.textContent = "Готово к синтезу";
-            retryWrap?.classList.add("hidden");
-            if (statusMessageEl) statusMessageEl.textContent = "";
-            return;
-        }
-
-        const tone =
-            type === "success"
-                ? "border-emerald-500/45 shadow-[0_8px_26px_rgba(16,185,129,0.18)]"
-                : type === "error"
-                    ? "border-rose-500/45 shadow-[0_8px_26px_rgba(244,63,94,0.18)]"
-                    : "border-amber-500/45 shadow-[0_8px_26px_rgba(245,158,11,0.16)]";
-        panel.className = `status-panel ${base} ${tone} status-${type}`;
-        panel.removeAttribute("aria-hidden");
-        hideRows();
-        retryWrap?.classList.toggle("hidden", type !== "error");
-
-        if (type === "processing" && procEl) {
-            procEl.classList.remove("hidden");
-            if (message) procEl.textContent = message;
-        } else if (type === "success" && succEl) {
-            succEl.classList.remove("hidden");
-            if (message) succEl.textContent = message;
-        } else if (type === "error" && errEl) {
-            errEl.classList.remove("hidden");
-            const errSpan = document.getElementById("statusErrorText");
-            const plain = String(message || "").replace(/^Ошибка:\s*/i, "").trim();
-            if (errSpan) errSpan.textContent = plain || "—";
-        }
-        if (statusMessageEl) statusMessageEl.textContent = message || "";
-
-        if (type !== "processing" && typeof this.hideBootProgress === "function") {
-            this.hideBootProgress();
-        }
+        return this.notificationCoordinator.setStatus(type, message);
     }
 
     updateBootProgress(step) {
-        const wrap = this.elements.bootProgress;
-        const fill = this.elements.bootProgressFill;
-        const label = this.elements.bootProgressLabel;
-        const percentEl = this.elements.bootProgressPercent;
-        if (!wrap || !fill || !label || !percentEl) return;
-
-        const meta = BOOT_PROGRESS_META[step] || BOOT_PROGRESS_META.health;
-        wrap.classList.remove("hidden");
-        wrap.removeAttribute("aria-hidden");
-        fill.style.width = `${meta.percent}%`;
-        label.textContent = meta.label;
-        percentEl.textContent = `${meta.percent}%`;
-
-        const stepIndex = Math.max(0, BOOT_PROGRESS_STEPS.indexOf(step));
-        wrap.querySelectorAll("[data-boot-step]").forEach((node) => {
-            const nodeStep = node.getAttribute("data-boot-step");
-            const nodeIndex = BOOT_PROGRESS_STEPS.indexOf(nodeStep);
-            node.classList.toggle("is-active", nodeIndex === stepIndex);
-            node.classList.toggle("is-done", nodeIndex >= 0 && nodeIndex < stepIndex);
-        });
+        return this.bootCoordinator.updateBootProgress(step);
     }
 
     hideBootProgress() {
-        const wrap = this.elements.bootProgress;
-        if (!wrap) return;
-        wrap.classList.add("hidden");
-        wrap.setAttribute("aria-hidden", "true");
+        return this.bootCoordinator.hideBootProgress();
     }
 
     onProcessingStart() {
@@ -1103,15 +686,15 @@ export class PremiumApp {
     }
 
     onProcessingEnd() {
-        return this.synthesisCoordinator?.onProcessingEnd();
+        return this.synthesisCoordinator.onProcessingEnd();
     }
 
     onSynthesisSuccess() {
-        return this.synthesisCoordinator?.onSynthesisSuccess();
+        return this.synthesisCoordinator.onSynthesisSuccess();
     }
 
     onSynthesisError(humanMessage) {
-        return this.synthesisCoordinator?.onSynthesisError(humanMessage);
+        return this.synthesisCoordinator.onSynthesisError(humanMessage);
     }
 
     getResultCardLanguageLabel() {
@@ -1123,197 +706,68 @@ export class PremiumApp {
     }
 
     updateResultCard({ status = "idle", message = "" } = {}) {
-        // Делегируем модулю resultCard если доступен, иначе используем прямое обновление (для тестов)
-        if (this.resultCard?.updateResultCard) {
-            return this.resultCard.updateResultCard({ status, message });
-        }
-        return updateResultCardView(this.elements, this.state, { status, message });
+        return this.resultCardCoordinator.updateResultCard({ status, message });
     }
 
     /** D2.3 — подстрока пресета для подсказки синтеза */
     getSynthesisPresetSubline() {
-        const presetId = this.elements.qualityPreset?.value || this.stateManager.get("activePreset") || "custom";
-        const presetLabel = PRESET_LABELS[presetId] || presetId;
-        const rawFmt = this.elements.format?.value || "mp3";
-        const fmt =
-            rawFmt === "oggopus" ? "OGG Opus" : rawFmt === "lpcm" ? "LPCM" : "MP3";
-        const sr = this.elements.sampleRate?.value || "48000";
-        const srLabel = sr === "48000" ? "48 kHz" : sr === "16000" ? "16 kHz" : "8 kHz";
-        return `${presetLabel} · ${fmt} · ${srLabel}`;
+        return this.notificationCoordinator.getSynthesisPresetSubline();
     }
 
     updateSynthesisHint() {
-        const el = document.getElementById("synthesisStatusHint");
-        if (!el) return;
-        el.classList.remove("synthesis-hint--ok", "synthesis-hint--processing");
-        if (this.stateManager.get("isProcessing")) {
-            el.classList.add("synthesis-hint--processing");
-            el.innerHTML =
-                '<span class="synthesis-hint__line"><span class="synthesis-hint__spin" aria-hidden="true"></span>Синтез...</span>';
-            return;
-        }
-        const text = (this.elements.text?.value || "").trim();
-        const payload = this.stateManager.get("mixedLanguagePayload");
-        if (!text) {
-            el.textContent = "Введите текст для начала";
-            return;
-        }
-        if (payload && (!this.stateManager.get("selectedVoiceRu") || !this.stateManager.get("selectedVoiceEn"))) {
-            el.textContent = "Выберите голос для русского и английского";
-            return;
-        }
-        if (!payload && !this.stateManager.get("selectedVoice")) {
-            el.textContent = "Выберите голос";
-            return;
-        }
-        el.classList.add("synthesis-hint--ok");
-        el.innerHTML = `<span class="synthesis-hint__line">Готово к синтезу</span><span class="synthesis-hint__meta">${this.getSynthesisPresetSubline()}</span>`;
+        return this.notificationCoordinator.updateSynthesisHint();
     }
 
     updateReaderEntryState() {
-        const btn = this.elements.readerModeToggle;
-        if (!btn) return;
-        const hasText = Boolean((this.elements.text?.value || "").trim());
-        btn.classList.toggle("reader-entry-card--disabled", !hasText);
-        btn.setAttribute("aria-disabled", !hasText ? "true" : "false");
+        return this.readerCoordinator.updateReaderEntryState();
     }
 
     collectPreflightWarnings() {
-        const getState = (key, defaultValue = null) => {
-            if (typeof this.safeGetState === "function") {
-                return this.safeGetState(key, defaultValue);
-            }
-            const value = this.stateManager?.get?.(key);
-            const fallback = this.state?.[key];
-            const resolved = value == null ? fallback : value;
-            return resolved == null ? defaultValue : resolved;
-        };
-        return collectPreflightWarningsView({
-            rawText: this.elements.text?.value || "",
-            maxLength: TEXT_MAX_LENGTH,
-            mixedLanguageUI: getState("mixedLanguageUI", false),
-            mixedLanguagePayload: getState("mixedLanguagePayload", false),
-            selectedVoiceRu: getState("selectedVoiceRu", null),
-            selectedVoiceEn: getState("selectedVoiceEn", null),
-            isOnline: typeof navigator === "undefined" ? true : navigator.onLine,
-            detectMixedLanguageContent,
-        });
+        return this.resultCardCoordinator.collectPreflightWarnings();
     }
 
     setResultRuntimeWarnings(warnings = []) {
-        // Делегируем полностью модулю resultCard
-        if (this.resultCard?.setResultRuntimeWarnings) {
-            return this.resultCard.setResultRuntimeWarnings(warnings);
-        }
-        
-        // fallback для старых тестов и совместимости
-        const getState = (key, defaultValue = null) => {
-            if (typeof this.safeGetState === "function") {
-                return this.safeGetState(key, defaultValue);
-            }
-            const value = this.stateManager?.get?.(key);
-            const fallback = this.state?.[key];
-            const resolved = value == null ? fallback : value;
-            return resolved == null ? defaultValue : resolved;
-        };
-        const setState = (key, value) => {
-            if (typeof this.safeSetState === "function") {
-                this.safeSetState(key, value);
-                return;
-            }
-            if (this.stateManager?.set) {
-                this.stateManager.set(key, value);
-            }
-            if (this.state && typeof this.state === "object") {
-                this.state[key] = value;
-            }
-        };
-        const existing = getState("resultCardWarnings", {
-            preflight: [],
-            runtime: [],
-        });
-        setState("resultCardWarnings", {
-            ...existing,
-            runtime: (warnings || []).filter(Boolean),
-        });
-        return null;
+        return this.resultCardCoordinator.setResultRuntimeWarnings(warnings);
     }
 
     renderResultCardWarnings() {
-        // Делегируем полностью модулю resultCard
         return this.resultCard?.renderResultCardWarnings?.();
     }
 
     updatePreflightPanel() {
-        const getState = (key, defaultValue = null) => {
-            if (typeof this.safeGetState === "function") {
-                return this.safeGetState(key, defaultValue);
-            }
-            const value = this.stateManager?.get?.(key);
-            const fallback = this.state?.[key];
-            const resolved = value == null ? fallback : value;
-            return resolved == null ? defaultValue : resolved;
-        };
-        const setState = (key, value) => {
-            if (typeof this.safeSetState === "function") {
-                this.safeSetState(key, value);
-                return;
-            }
-            if (this.stateManager?.set) {
-                this.stateManager.set(key, value);
-            }
-            if (this.state && typeof this.state === "object") {
-                this.state[key] = value;
-            }
-        };
-        const warnings = this.collectPreflightWarnings();
-        const existing = getState("resultCardWarnings", {
-            preflight: [],
-            runtime: [],
-        });
-        setState("resultCardWarnings", {
-            ...existing,
-            preflight: warnings,
-        });
-
-        if (this.resultCard?.renderResultCardWarnings) {
-            return this.resultCard.renderResultCardWarnings();
-        }
-
-        return renderPreflightPanel(this.elements.preflightPanel, this.elements.preflightList, warnings);
+        return this.resultCardCoordinator.updatePreflightPanel();
     }
 
     selectVoice(id, options) {
-        return this.voiceCoordinator?.selectVoice(id, options);
+        return this.voiceCoordinator.selectVoice(id, options);
     }
 
     selectVoiceRu(id, options) {
-        return this.voiceCoordinator?.selectVoiceRu(id, options);
+        return this.voiceCoordinator.selectVoiceRu(id, options);
     }
 
     selectVoiceEn(id, options) {
-        return this.voiceCoordinator?.selectVoiceEn(id, options);
+        return this.voiceCoordinator.selectVoiceEn(id, options);
     }
 
     ensureValidVoiceSelection() {
-        return this.voiceCoordinator?.ensureValidVoiceSelection();
+        return this.voiceCoordinator.ensureValidVoiceSelection();
     }
 
     renderVoiceSelects() {
-        return this.voiceCoordinator?.renderVoiceSelects();
+        return this.voiceCoordinator.renderVoiceSelects();
     }
 
     renderVoices() {
-        return this.voiceCoordinator?.renderVoices();
+        return this.voiceCoordinator.renderVoices();
     }
 
     syncMixedLanguagePayloadFromText() {
-        const text = (this.elements.text?.value || "").trim();
-        if (this.stateManager.get("mixedLanguageUI")) {
-            this.stateManager.set("mixedLanguagePayload", true);
-        } else {
-            this.stateManager.set("mixedLanguagePayload", detectMixedLanguageContent(text));
-        }
+        return this.syncMixedLanguagePayload();
+    }
+
+    syncMixedLanguagePayload() {
+        return this.readerCoordinator.syncMixedLanguagePayload();
     }
 
     refreshPresetUI() {
@@ -1326,270 +780,47 @@ export class PremiumApp {
     }
 
     syncAdvancedSummaryFromControls() {
-        const fmt = this.elements.format?.value || "—";
-        const sr = this.elements.sampleRate?.value || "—";
-        const speed = this.elements.speed?.value || "1.0";
-        const ssml = this.elements.useSsml?.checked ? "вкл" : "выкл";
-        const line = `Формат: ${fmt} · ${sr} Hz · Скорость: ${speed}x · SSML: ${ssml}`;
-        if (this.elements.advancedSettingsSummary) {
-            this.elements.advancedSettingsSummary.textContent = line;
-        }
-        this.syncSynthesisMetaSummary();
-        this.updateSynthesisHint();
+        return this.readerCoordinator.syncAdvancedSummaryFromControls();
     }
 
     syncSynthesisMetaSummary() {
-        const meta = document.getElementById("synthesisMetaSummary");
-        if (!meta) return;
-        const fmtRaw = this.elements.format?.value || "mp3";
-        const fmt = fmtRaw === "oggopus" ? "OGG" : fmtRaw === "lpcm" ? "LPCM" : "MP3";
-        const srRaw = this.elements.sampleRate?.value || "48000";
-        const sr = srRaw === "48000" ? "48 kHz" : srRaw === "16000" ? "16 kHz" : "8 kHz";
-        const speed = this.elements.speed?.value || "1.0";
-        meta.textContent = `${fmt} · ${sr} · ${speed}x`;
-
-        const qFmt = document.getElementById("quickFormat");
-        const qSr = document.getElementById("quickSampleRate");
-        if (qFmt) qFmt.value = fmtRaw;
-        if (qSr) qSr.value = srRaw;
+        return syncSynthesisMetaSummaryView(this);
     }
 
     applyPillSelection(pill) {
-        const group = pill.dataset.pillGroup;
-        const value = pill.dataset.pillValue;
-        if (!group || !value) return;
-
-        if (group === "speed" && this.elements.speed) {
-            this.elements.speed.value = value;
-            this.elements.speed.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-
-        if (group === "emotion" && this.elements.emotion) {
-            this.elements.emotion.value = value;
-            this.elements.emotion.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-
-        if (group === "ssml") {
-            const isActive = pill.classList.contains("is-active");
-            pill.classList.toggle("is-active", !isActive);
-            if (this.elements.useSsml) {
-                const anySsmlActive = document.querySelectorAll('.ssml-pill[data-pill-group="ssml"].is-active').length > 0;
-                this.elements.useSsml.checked = anySsmlActive;
-                this.elements.useSsml.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-            return;
-        }
-
-        this.syncPillsFromControls();
+        return applyPillSelectionView(this, pill);
     }
 
     syncPillsFromControls() {
-        const pills = Array.from(document.querySelectorAll(".ssml-pill"));
-        if (!pills.length) return;
-
-        const speedValue = this.elements.speed?.value || "1.0";
-        const emotionValue = this.elements.emotion?.value || "neutral";
-
-        pills.forEach((pill) => {
-            const group = pill.dataset.pillGroup;
-            const value = pill.dataset.pillValue;
-            if (group === "speed") {
-                pill.classList.toggle("is-active", value === speedValue);
-            } else if (group === "emotion") {
-                pill.classList.toggle("is-active", value === emotionValue);
-            }
-        });
+        return syncPillsFromControlsView(this);
     }
 
     notifyFrontendHealth(kind, data = {}) {
-        const now = new Date().toISOString();
-        if (kind === "ok") {
-            this.frontendHealth.lastApi = {
-                path: data.path,
-                status: data.status,
-                ok: true,
-                at: now,
-            };
-        } else if (kind === "http_error") {
-            this.frontendHealth.lastApi = {
-                path: data.path,
-                status: data.status,
-                ok: false,
-                at: now,
-            };
-        } else if (kind === "network") {
-            this.frontendHealth.lastNetworkError = {
-                path: data.path,
-                message: data.message,
-                at: now,
-            };
-        }
-        this.renderHealthIndicatorUI();
+        return notifyFrontendHealthView(this, kind, data);
     }
 
     renderHealthIndicatorUI() {
-        const dot = document.getElementById("frontendHealthDot");
-        const label = document.getElementById("frontendHealthLabel");
-        if (!dot || !label) return;
-
-        if (typeof navigator !== "undefined" && !navigator.onLine) {
-            dot.className = "unified-status-badge__dot frontend-health-dot frontend-health-dot--offline";
-            label.textContent = "Офлайн";
-            return;
-        }
-
-        let level = "ok";
-        if (this.frontendHealth.broken) {
-            level = "error";
-        } else if (this.frontendHealth.lastNetworkError) {
-            const t = Date.parse(this.frontendHealth.lastNetworkError.at);
-            if (Number.isFinite(t) && Date.now() - t < 120_000) level = "warn";
-        } else if (this.frontendHealth.lastApi && this.frontendHealth.lastApi.ok === false) {
-            level = this.frontendHealth.lastApi.status >= 500 ? "error" : "warn";
-        } else if (this.frontendHealth.lastSynthesisError) {
-            const t = Date.parse(this.frontendHealth.lastSynthesisError.ts);
-            if (Number.isFinite(t) && Date.now() - t < 90_000) level = "warn";
-        }
-
-        const mod = Object.values(this.frontendHealth.modules || {}).some((s) => s !== "ok");
-        if (mod) level = level === "ok" ? "warn" : level;
-
-        dot.className = `unified-status-badge__dot frontend-health-dot frontend-health-dot--${level}`;
-        if (level === "ok") {
-            label.textContent = "Онлайн";
-        } else if (level === "warn") {
-            label.textContent = "Частично";
-        } else {
-            label.textContent = "Сервис недоступен";
-        }
+        return this.bootCoordinator.renderHealthIndicatorUI();
     }
 
     renderHealthDetails() {
-        const apiLine = document.getElementById("healthApiLine");
-        const authLine = document.getElementById("healthAuthLine");
-        const errLine = document.getElementById("healthErrLine");
-        const pingLine = document.getElementById("healthPingLine");
-        const la = this.frontendHealth.lastApi;
-        if (apiLine) {
-            apiLine.textContent = la
-                ? `${la.path || "?"} → ${la.status}${la.ok === false ? " (ошибка)" : ""}`
-                : "—";
-        }
-        if (authLine) {
-            authLine.textContent = this.frontendHealth.lastAuthHint || "—";
-        }
-        if (errLine) {
-            const le = this.frontendHealth.lastError;
-            const ne = this.frontendHealth.lastNetworkError;
-            const se = this.frontendHealth.lastSynthesisError;
-            const parts = [];
-            if (ne) parts.push(`${ne.message || "сеть"} (${ne.path || "?"})`);
-            if (le) parts.push(`${le.message || le.event}`);
-            if (se) parts.push(`Синтез: ${se.message}`);
-            errLine.textContent = parts.length ? parts.join(" · ") : "нет";
-        }
-        if (pingLine) {
-            const p = this.frontendHealth.lastHealthPing;
-            pingLine.textContent = p ? `${p.ok ? "ok" : "fail"} · ${p.at || ""}` : "—";
-        }
+        return renderHealthDetailsView(this);
     }
 
     setupFrontendHealthIndicator() {
-        const btn = document.getElementById("frontendHealthBtn");
-        const drop = document.getElementById("frontendHealthDropdown");
-        if (!btn || !drop) return;
-        btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            const willOpen = drop.classList.contains("hidden");
-            drop.classList.toggle("hidden");
-            btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-            if (willOpen) this.renderHealthDetails();
-        });
-        document.addEventListener("click", (e) => {
-            if (drop.classList.contains("hidden")) return;
-            if (drop.contains(e.target) || btn.contains(e.target)) return;
-            drop.classList.add("hidden");
-            btn.setAttribute("aria-expanded", "false");
-        });
+        return setupFrontendHealthIndicatorView(this);
     }
 
     async pingApiHealth(options = {}) {
-        const silent = Boolean(options?.silent);
-        const skipStatus = Boolean(options?.skipStatus);
-        if (typeof navigator !== "undefined" && !navigator.onLine) {
-            this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
-            this.renderHealthIndicatorUI();
-            return;
-        }
-
-        try {
-            await api.getHealth();
-            this.frontendHealth.lastHealthPing = { ok: true, at: new Date().toISOString() };
-            if (!sessionStorage.getItem(SS_TELEMETRY_HEALTH_OK)) {
-                sessionStorage.setItem(SS_TELEMETRY_HEALTH_OK, "1");
-                this.reportFrontendEvent({
-                    event: "health_check_ok",
-                    severity: "info",
-                    data: {},
-                });
-            }
-            if (this._serverUnavailableToastShown) {
-                this._serverUnavailableToastShown = false;
-                this.notify?.show("Подключение восстановлено", "success");
-            }
-            if (!skipStatus) {
-                await this.refreshFrontendStatus({ silent });
-            }
-        } catch {
-            this.frontendHealth.lastHealthPing = { ok: false, at: new Date().toISOString() };
-            if (!silent && !this._serverUnavailableToastShown) {
-                this._serverUnavailableToastShown = true;
-                this.notify?.show("Сервер недоступен", "error");
-            }
-        }
-        this.renderHealthIndicatorUI();
+        return pingApiHealthView(this, api, SS_TELEMETRY_HEALTH_OK, options);
     }
 
     async refreshFrontendStatus(options = {}) {
-        const silent = Boolean(options?.silent);
-        try {
-            const st = await api.getFrontendStatus({ silent });
-            const fe = st?.frontend;
-            if (fe && typeof fe.broken === "boolean") {
-                this.frontendHealth.lastAuthHint = fe.broken ? "диагностика: broken" : "ok";
-            }
-        } catch {
-            this.frontendHealth.lastAuthHint = "—";
-        }
+        return this.bootCoordinator.refreshFrontendStatus(options);
     }
 
     applyMixedLanguageUI(enabled) {
-        if (this.stateManager.get("mixedLanguageUI") === enabled) return;
-        this.stateManager.set("mixedLanguageUI", enabled);
-        this.stateManager.set("currentLanguage", enabled ? "en-US" : "ru-RU");
-        try {
-            navigator.vibrate?.(10);
-        } catch {
-            /* ignore */
-        }
-        if (this.elements.mixedLanguageCheckbox) {
-            this.elements.mixedLanguageCheckbox.checked = enabled;
-        }
-        if (this.elements.headerEnToggle) {
-            this.elements.headerEnToggle.checked = enabled;
-        }
-        this.syncMixedLanguagePayloadFromText();
-        const text = document.getElementById("text")?.value || "";
-        this.log("mixed_mode_toggle", {
-            ui_mixed: this.stateManager.get("mixedLanguageUI"),
-            payload_mixed: this.stateManager.get("mixedLanguagePayload"),
-            language: this.stateManager.get("currentLanguage"),
-            voice_ru: this.stateManager.get("selectedVoiceRu"),
-            voice_en: this.stateManager.get("selectedVoiceEn"),
-            text_has_mixed_chars: /[a-zA-Z]/.test(text) && /[а-яА-Я]/.test(text),
-        });
-        this.notify.show(this.stateManager.get("mixedLanguageUI") ? "🌐 Смешанный режим (RU+EN)" : "Один язык в интерфейсе", "info");
-        this.updateSynthesisHint();
+        return applyMixedLanguageUIView(this, enabled);
     }
 
     handleLanguageChange(language) {
@@ -1600,135 +831,43 @@ export class PremiumApp {
     }
 
     async playVoicePreview(voiceId, language) {
-        return this.voiceCoordinator?.playVoicePreview(voiceId, language);
+        return this.voiceCoordinator.playVoicePreview(voiceId, language);
     }
 
     showAudioWaitingState() {
-        const sec = this.elements.audioSection;
-        const wait = document.getElementById("audioWaitingBlock");
-        if (!sec) return;
-        sec.classList.remove("hidden");
-        sec.classList.add("block", "audio-section--waiting");
-        wait?.classList.remove("hidden");
-        if (this.elements.audioPlayer) this.elements.audioPlayer.classList.add("hidden");
-        this.elements.resultWaveform?.classList.add("result-waveform--waiting");
-        if (this.elements.resultTextPreview) {
-            const text = (this.elements.text?.value || "").trim();
-            this.elements.resultTextPreview.textContent = text
-                ? `${text.slice(0, 140)}${text.length > 140 ? "..." : ""}`
-                : "Подготавливаем итоговое аудио";
-        }
-        this.updateResultCard({
-            status: "processing",
-            message: "Идёт синтез аудио...",
-        });
+        return this.resultCardCoordinator.showAudioWaitingState();
     }
 
     async shareCurrentAudio() {
-        if (!this.resources.currentAudioUrl) {
-            this.notify?.show("Сначала создайте аудио", "info");
-            return;
-        }
-
-        const title = "Magnolia TTS";
-        const text = `Готовое аудио: ${this.elements.audioFileName?.textContent || "audio"}`;
-        const filename = this.resources.lastAudioFilename || "audio.mp3";
-
-        try {
-            if (this.resources.lastAudioBlob && await tryWebShareFile(this.resources.lastAudioBlob, filename, title)) {
-                this.notify?.show("Файл отправлен", "success");
-                return;
-            }
-        } catch {
-            /* continue to fallback */
-        }
-
-        try {
-            if (navigator.share) {
-                await navigator.share({ title, text, url: this.resources.currentAudioUrl });
-                this.notify?.show("Ссылка отправлена", "success");
-                return;
-            }
-        } catch {
-            /* continue to fallback */
-        }
-
-        try {
-            await copyTextToClipboard(this.resources.currentAudioUrl);
-            this.notify?.show("Ссылка скопирована", "success");
-        } catch {
-            this.notify?.show("Поделиться не удалось", "warning");
-        }
+        return shareCurrentAudioView(this);
     }
 
     async deleteCurrentAudio() {
-        if (this.stateManager.get("isProcessing") || this.stateManager?.get("isProcessing")) {
-            this.notify?.show("Дождитесь завершения синтеза", "warning");
-            return;
-        }
-        return this.resultCard?.deleteCurrentAudio();
+        return deleteCurrentAudioView(this);
     }
 
     initSprint4Features() {
-        try {
-            installKeyboardShortcuts(this);
-            installGlobalDragDrop(this);
-        } catch (e) {
-            console.warn("[Sprint4] shortcuts/dnd", e);
-        }
-        const hint = document.getElementById("synthesisShortcutHint");
-        if (hint) hint.textContent = formatShortcut();
-        const savedSpeed = settingsPersistence.loadSetting("speed", null);
-        if (savedSpeed && this.elements.speed) this.elements.speed.value = String(savedSpeed);
-        ["speed", "format", "sampleRate"].forEach((key) => {
-            const el = document.getElementById(key);
-            el?.addEventListener("change", () => settingsPersistence.saveSetting(key, el.value));
-        });
+        return initSprint4FeaturesView(this);
     }
 
     updatePartialSynthesisBadge(active, message = "") {
-        // Делегируем полностью модулю resultCard
-        if (this.resultCard?.updatePartialSynthesisBadge) {
-            return this.resultCard.updatePartialSynthesisBadge(active, message);
-        }
-        // fallback для старых тестов и совместимости
-        const badge = document.getElementById("partialSynthesisBadge");
-        if (!badge) return null;
-
-        if (active) {
-            badge.classList.remove("hidden");
-            badge.removeAttribute("hidden");
-            this.updateResultCard({ status: "partial", message: message || "Синтез частично завершен" });
-        } else {
-            badge.classList.add("hidden");
-            badge.setAttribute("hidden", "");
-        }
-        return null;
+        return updatePartialSynthesisBadgeView(this, active, message);
     }
 
     setupPartialSynthesisBadgeToggle() {
-        // Делегируем полностью модулю resultCard
-        return this.resultCard?.setupPartialSynthesisBadgeToggle?.();
+        return this.resultCard.setupPartialSynthesisBadgeToggle();
     }
 
     playAudio(url, filename = "audio_file", fileSize = null) {
-        return this.resultCard?.playAudio(url, filename, fileSize);
+        return this.resultCard.playAudio(url, filename, fileSize);
     }
 
     async cleanupFiles(days) {
-        if (this.stateManager.get("isProcessing") || this.stateManager?.get("isProcessing")) {
-            this.notify?.show("Во время синтеза очистка недоступна", "warning");
-            return;
-        }
-        return this.history?.cleanupFiles(days, true);
+        return cleanupFilesView(this, days);
     }
 
     async deleteAllFiles() {
-        if (this.stateManager.get("isProcessing") || this.stateManager?.get("isProcessing")) {
-            this.notify?.show("Во время синтеза удаление недоступно", "warning");
-            return;
-        }
-        return this.history?.deleteAllFiles(true);
+        return deleteAllFilesView(this);
     }
 
     processPlainTextToReader() {
@@ -1736,72 +875,7 @@ export class PremiumApp {
     }
 
     initQuickSettingsPopoverInline() {
-        const btn = document.getElementById("quickSettingsBtn");
-        const pop = document.getElementById("quickSettingsPopover");
-        const summaryBtn = document.getElementById("synthesisMetaSummary");
-        const qFmt = document.getElementById("quickFormat");
-        const qSr = document.getElementById("quickSampleRate");
-        if (!btn || !pop) return;
-
-        const setExpanded = (expanded) => {
-            const v = expanded ? "true" : "false";
-            btn.setAttribute("aria-expanded", v);
-            summaryBtn?.setAttribute("aria-expanded", v);
-        };
-
-        const close = () => {
-            pop.classList.add("hidden");
-            setExpanded(false);
-        };
-
-        const open = (via = "header_button") => {
-            pop.classList.remove("hidden");
-            setExpanded(true);
-            if (!sessionStorage.getItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST)) {
-                sessionStorage.setItem(SS_TELEMETRY_QUICK_SETTINGS_FIRST, "1");
-                this.reportFrontendEvent({
-                    event: "quick_settings_first_open",
-                    severity: "info",
-                    data: { via },
-                });
-            }
-        };
-
-        btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (pop.classList.contains("hidden")) open("header_button");
-            else close();
-        });
-
-        summaryBtn?.addEventListener("click", () => {
-            if (pop.classList.contains("hidden")) open("summary_strip");
-            else close();
-        });
-
-        document.addEventListener("click", (e) => {
-            if (pop.classList.contains("hidden")) return;
-            const t = e.target;
-            if (pop.contains(t) || btn.contains(t) || summaryBtn?.contains(t)) return;
-            close();
-        });
-
-        document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape") close();
-        });
-
-        qFmt?.addEventListener("change", () => {
-            if (this.elements.format) {
-                this.elements.format.value = qFmt.value;
-                this.elements.format.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-        });
-
-        qSr?.addEventListener("change", () => {
-            if (this.elements.sampleRate) {
-                this.elements.sampleRate.value = qSr.value;
-                this.elements.sampleRate.dispatchEvent(new Event("change", { bubbles: true }));
-            }
-        });
+        return initQuickSettingsPopoverInlineView(this, SS_TELEMETRY_QUICK_SETTINGS_FIRST);
     }
 
     _createDummyStateManager() {
@@ -1815,9 +889,12 @@ export class PremiumApp {
 }
 
 if (!globalThis.__DISABLE_PREMIUM_APP_AUTOBOOT__) {
-    const alreadyBooted = Boolean(window.app && window.app.__premiumAppInitialized);
+    const alreadyBooted = Boolean(premiumAppInstance && premiumAppInstance.__premiumAppInitialized);
     if (!alreadyBooted) {
-        window.app = new PremiumApp();
-        window.app.__premiumAppInitialized = true;
+        premiumAppInstance = new PremiumApp();
+        premiumAppInstance.__premiumAppInitialized = true;
+        if (IS_DEBUG_RUNTIME) {
+            window.app = premiumAppInstance;
+        }
     }
 }

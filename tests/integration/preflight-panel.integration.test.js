@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { renderPreflightPanel, collectPreflightWarnings } from "../../static/js/modules/preflight.js";
+import { updateResultCard } from "../../static/js/modules/resultCard.js";
+import ResultCardCoordinator from "../../static/js/coordinators/ResultCardCoordinator.js";
 
 let PremiumApp;
 let originalOnLineDescriptor;
+const detectMixedLanguageContent = (text) => /[A-Za-z]/.test(text || "") && /[А-Яа-я]/.test(text || "");
 
 describe("PremiumApp preflight panel integration", () => {
     beforeEach(async () => {
@@ -38,9 +42,36 @@ describe("PremiumApp preflight panel integration", () => {
                 mixedLanguagePayload: false,
                 selectedVoiceRu: "jane",
                 selectedVoiceEn: "john",
+                resultCardWarnings: { preflight: [], runtime: [] },
                 ...overrides.state,
             },
         };
+
+        ctx.stateManager = {
+            get: (key) => ctx.state[key],
+            set: (key, value) => {
+                ctx.state[key] = value;
+            },
+        };
+        ctx.safeGetState = (key, defaultValue = null) => {
+            const value = ctx.state[key];
+            return value == null ? defaultValue : value;
+        };
+        ctx.safeSetState = (key, value) => {
+            ctx.state[key] = value;
+        };
+        ctx.resultCardCoordinator = new ResultCardCoordinator({
+            app: ctx,
+            stateManager: ctx.stateManager,
+            elements: ctx.elements,
+            resultCard: null,
+            preflight: null,
+            updateResultCardView: updateResultCard,
+            collectPreflightWarningsView: collectPreflightWarnings,
+            renderPreflightPanel,
+            maxTextLength: 50_000,
+            detectMixedLanguageContent,
+        });
 
         ctx.collectPreflightWarnings = function collectPreflightWarningsProxy() {
             return PremiumApp.prototype.collectPreflightWarnings.call(this);
