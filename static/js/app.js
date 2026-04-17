@@ -477,7 +477,6 @@ export class PremiumApp {
     }
 
     setupFrontendDiagnostics() {
-        window.__frontendHealth = this.frontendHealth;
         this.logFrontend("info", "app_init", "Frontend diagnostics initialized", {
             href: window.location.href,
         });
