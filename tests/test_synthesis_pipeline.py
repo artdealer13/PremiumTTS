@@ -303,8 +303,8 @@ async def test_partial_segment_failure_below_threshold_returns_audio(tmp_path):
     assert output_path.exists()
 
 
-async def test_partial_segment_failure_above_50_percent_raises(tmp_path):
-    """3 из 5 сегментов fail → 60% failure rate → raises SynthesisError."""
+async def test_partial_segment_failure_above_50_percent_returns_partial_audio(tmp_path):
+    """3 из 5 сегментов fail → 60% failure rate → returns partial audio."""
     pipeline, yandex_client, _audio_processor = _make_pipeline(tmp_path)
     text = _unique_text("majority-fail")
     chunks = ["seg-1", "seg-2", "seg-3", "seg-4", "seg-5"]
@@ -316,18 +316,23 @@ async def test_partial_segment_failure_above_50_percent_raises(tmp_path):
         return b"audio-" + segment_text.encode()
 
     yandex_client.synthesize_with_retry = AsyncMock(side_effect=_synthesize_majority_fail)
+    pipeline.audio_processor.combine_chunks = AsyncMock(return_value=b"partial-audio")
 
     with patch("app.synthesis.split_text", return_value=chunks):
-        with pytest.raises(YandexAPIError):
-            await pipeline.run(
-                text=text,
-                voice="oksana",
-                voice_ru="oksana",
-                voice_en="john",
-                format="mp3",
-                sample_rate="48000",
-                language="ru-RU",
-            )
+        output_path, _filename, timed_segments, errors = await pipeline.run(
+            text=text,
+            voice="oksana",
+            voice_ru="oksana",
+            voice_en="john",
+            format="mp3",
+            sample_rate="48000",
+            language="ru-RU",
+        )
+
+    assert output_path.exists()
+    assert len(timed_segments) == 2
+    assert len(errors) == 3
+    pipeline.audio_processor.combine_chunks.assert_awaited_once()
 
 
 async def test_all_segments_fail_raises_immediately(tmp_path):
@@ -595,10 +600,64 @@ async def test_rate_limit_on_one_segment_retried_and_pipeline_succeeds(tmp_path)
             language="ru-RU",
         )
 
-    # Should succeed despite one segment failing (33% failure < 50% threshold)
+    # The retry converts the transient 429 into a successful third segment.
     assert output_path.exists()
-    # 1 failure out of 3 = 33%, which is below 50% threshold, so 2 segments succeed
-    assert len(timed_segments) == 2
+    assert len(timed_segments) == 3
+
+
+async def test_synthesize_segments_retries_rate_limit_once(tmp_path):
+    pipeline, _yandex_client, audio_processor = _make_pipeline(tmp_path)
+    provider = MagicMock()
+    attempts = []
+
+    async def _synthesize_robust(**kwargs):
+        attempts.append(kwargs["text"])
+        if len(attempts) <= 2:
+            raise YandexRateLimitError()
+        return b"audio-seg"
+
+    provider.synthesize_robust = _synthesize_robust
+
+    segments = [{"text": "seg-1", "language": "ru-RU"}]
+
+    with patch(
+        "app.services.synthesis_engine.resolve_adaptive_segment_params",
+        return_value=("1.00", 0, "narrative"),
+    ):
+        with patch(
+            "app.services.synthesis_engine.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep_mock:
+            audio_chunks, errors, timed_segments = await synthesize_segments(
+                segments=segments,
+                voice="oksana",
+                voice_ru="oksana",
+                voice_en="john",
+                format="mp3",
+                sample_rate="48000",
+                language="ru-RU",
+                iam_token="token",
+                folder_id="folder",
+                speed="1.0",
+                emotion="neutral",
+                style="default",
+                use_ssml=False,
+                pitch_shift=0,
+                volume=0.0,
+                yandex_client=provider,
+                audio_processor=audio_processor,
+                provider_semaphore=asyncio.Semaphore(1),
+                synthesis_batch_size=1,
+                request_id="req",
+                session_id="sess",
+                allow_quality_degradation=True,
+                synthesis_started_at=0.0,
+            )
+
+    assert attempts == ["seg-1", "seg-1", "seg-1"]
+    assert sleep_mock.await_count == 2
+    assert errors == []
+    assert len(audio_chunks) == 1
+    assert len(timed_segments) == 1
 
 
 async def test_word_alignment_computation(tmp_path):

@@ -134,6 +134,38 @@ def register_synth_routes(app, service: Any) -> None:
             return message
 
         message_lower = message.lower()
+
+        # Rate limit error
+        if (
+            "429" in message_lower
+            or "too many requests" in message_lower
+            or "rate limit" in message_lower
+        ):
+            return (
+                "Слишком много запросов к Yandex API. Подождите 30-60 секунд и повторите запрос. "
+                "Если проблема повторяется, уменьшите размер текста или обратитесь в поддержку."
+            )
+
+        # Authentication error
+        if (
+            "401" in message_lower
+            or "unauthorized" in message_lower
+            or "permissiondenied" in message_lower
+        ):
+            return (
+                "Ошибка авторизации Yandex API. Проверьте ключ доступа и права на использование TTS. "
+                "Может потребоваться перезапуск сервера."
+            )
+
+        # Voice not available / rejected
+        if any(
+            marker in message_lower
+            for marker in ["voice", "not found", "rejected", "not available"]
+        ):
+            if "voice" in message_lower:
+                return f"Выбранный голос '{voice}' недоступен. Повторите с другим голосом."
+
+        # Unsupported emotion/role for voice
         if "unsupported" in message_lower and "emotion" in message_lower:
             return (
                 f"{message} Для premium-голосов используйте role/style вместо emotion: "
