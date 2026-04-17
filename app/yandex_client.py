@@ -16,6 +16,7 @@ from tenacity import (
     AsyncRetrying,
     stop_after_attempt,
     wait_exponential,
+    wait_random,
     retry_if_exception,
     retry_if_exception_type,
     before_sleep_log,
@@ -49,26 +50,54 @@ NO_KEY_MESSAGE = (
 class _SimpleCircuitBreaker:
     """Minimal in-process circuit breaker for Yandex API calls."""
 
-    def __init__(self, failure_threshold: int = 5, recovery_timeout_seconds: int = 30):
+    def __init__(self, failure_threshold: int = 5, recovery_timeout_seconds: int = 120):
         self._failure_threshold = max(1, int(failure_threshold))
         self._recovery_timeout_seconds = max(1, int(recovery_timeout_seconds))
         self._failure_count = 0
         self._opened_at_monotonic = 0.0
+        self._probe_mode = False
 
     def allow_request(self) -> bool:
         if self._failure_count < self._failure_threshold:
             return True
         # Half-open after timeout expires.
-        return (time.monotonic() - self._opened_at_monotonic) >= self._recovery_timeout_seconds
+        if (time.monotonic() - self._opened_at_monotonic) >= self._recovery_timeout_seconds:
+            if not self._probe_mode:
+                logger.info(
+                    "Circuit breaker entering probe mode after {}s cooldown",
+                    self._recovery_timeout_seconds,
+                )
+                self._probe_mode = True
+            return True
+        return False
 
     def record_success(self) -> None:
+        was_open = self._failure_count >= self._failure_threshold or self._opened_at_monotonic > 0.0
         self._failure_count = 0
         self._opened_at_monotonic = 0.0
+        self._probe_mode = False
+        if was_open:
+            logger.info("Circuit breaker closed after successful probe request")
 
     def record_failure(self) -> None:
         self._failure_count += 1
         if self._failure_count >= self._failure_threshold and self._opened_at_monotonic <= 0.0:
             self._opened_at_monotonic = time.monotonic()
+            self._probe_mode = False
+            logger.error(
+                "Circuit breaker opened after {} consecutive failures; recovery timeout={}s",
+                self._failure_count,
+                self._recovery_timeout_seconds,
+            )
+            return
+
+        if self._opened_at_monotonic > 0.0 and self._probe_mode:
+            self._opened_at_monotonic = time.monotonic()
+            self._probe_mode = False
+            logger.warning(
+                "Circuit breaker probe failed; extending cooldown by {}s",
+                self._recovery_timeout_seconds,
+            )
 
 
 class NoKeyYandexClient:
@@ -111,11 +140,13 @@ class YandexRetryPolicy:
         *,
         max_attempts: int = 3,
         base_backoff_seconds: float = 0.4,
-        jitter_max_ms: int = 300,
+        jitter_max_ms: int = 500,
+        rate_limit_backoff_seconds: float = 1.5,
     ):
         self.max_attempts = max(1, max_attempts)
         self.base_backoff_seconds = max(0.0, base_backoff_seconds)
         self.jitter_max_ms = max(0, jitter_max_ms)
+        self.rate_limit_backoff_seconds = max(0.0, rate_limit_backoff_seconds)
 
     def is_retryable_exception(self, exc: BaseException) -> bool:
         if isinstance(
@@ -128,6 +159,7 @@ class YandexRetryPolicy:
                 httpx.TimeoutException,
                 YandexTimeoutError,
                 YandexServerError,
+                YandexRateLimitError,
             ),
         ):
             return True
@@ -138,6 +170,10 @@ class YandexRetryPolicy:
     def compute_backoff_seconds(self, retry_state) -> float:
         exponent = max(0, retry_state.attempt_number - 1)
         base = self.base_backoff_seconds * (2**exponent)
+        outcome = getattr(retry_state, "outcome", None)
+        exc = outcome.exception() if outcome else None
+        if isinstance(exc, YandexRateLimitError):
+            base = max(base, self.rate_limit_backoff_seconds * (2**exponent))
         jitter = random.uniform(0.0, self.jitter_max_ms / 1000.0)
         return base + jitter
 
@@ -597,6 +633,15 @@ class YandexClient:
         "ru-RU": "marina",
         "en-US": "john",
     }
+    _LEGACY_VOICE_ALIASES = {
+        "ru-RU": {
+            "oksana": "marina",
+            "alyss": "marina",
+            "ermil": "alexander",
+            "zahar": "alexander",
+            "filipp": "alexander",
+        },
+    }
     _VOICE_ROLE_CAPABILITIES = VOICE_ROLE_CAPABILITIES
     _VOICE_ROLE_PROFILES = {
         "marina": ("friendly", "neutral", "whisper"),
@@ -804,7 +849,7 @@ class YandexClient:
         self,
         service_account: Dict[str, Any],
         circuit_failure_threshold: int = 5,
-        circuit_recovery_timeout_seconds: int = 30,
+        circuit_recovery_timeout_seconds: int = 120,
     ):
         self.service_account = service_account
         self._iam_token = None
@@ -919,6 +964,12 @@ class YandexClient:
 
         logger.warning(f"Unsupported YANDEX_API_KEY_HEADER='{auth_type}', fallback to 'Bearer'")
         return "Bearer"
+
+    @classmethod
+    def _canonicalize_voice_for_language(cls, voice: str, language: str) -> str:
+        voice_norm = (voice or "").strip().lower()
+        language_norm = (language or "").strip()
+        return cls._LEGACY_VOICE_ALIASES.get(language_norm, {}).get(voice_norm, voice_norm)
 
     @staticmethod
     def _response_text(response: httpx.Response, max_len: int = 500) -> str:
@@ -1165,6 +1216,7 @@ class YandexClient:
             TTSReasonCode.EMPTY_UTTERANCE,
             TTSReasonCode.TEXT_TOO_LONG,
             TTSReasonCode.ROLE_REJECT,
+            TTSReasonCode.VOICE_REJECTED,
         }:
             category = "availability"
 
@@ -1528,10 +1580,10 @@ class YandexClient:
     ) -> bytes:
         """Synthesize text to speech with automatic retry.
 
-        Retries automatically on transient failures (timeout, server errors 5xx)
+        Retries automatically on transient failures (timeout, server errors 5xx, 429)
         using exponential backoff (1s, 2s, 4s...) up to max_retries.
 
-        Does NOT retry on permanent errors (401/403 auth, 429 rate limit).
+        Does NOT retry on permanent auth errors (401/403).
 
         По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
         Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
@@ -1561,8 +1613,10 @@ class YandexClient:
         """
         retryer = AsyncRetrying(
             stop=stop_after_attempt(max_retries),
-            wait=wait_exponential(multiplier=1, min=1, max=10),
-            retry=retry_if_exception_type((YandexTimeoutError, YandexServerError)),
+            wait=wait_exponential(multiplier=1, min=1, max=10) + wait_random(0, 0.5),
+            retry=retry_if_exception_type(
+                (YandexTimeoutError, YandexServerError, YandexRateLimitError)
+            ),
             before_sleep=before_sleep_log(logger, "WARNING"),
             reraise=True,
         )
@@ -1609,7 +1663,7 @@ class YandexClient:
         volume: float = 0.0,
         request_id: Optional[str] = None,
         session_id: Optional[str] = None,
-        max_transport_retries: int = 3,
+        max_transport_retries: int = 4,
         allow_quality_degradation: bool = True,
         ultra_intensity: Optional[str] = None,
     ) -> bytes:
@@ -1620,7 +1674,12 @@ class YandexClient:
         """
         rid = request_id or uuid.uuid4().hex[:8]
         sid = session_id or "no-session"
-        retry_policy = YandexRetryPolicy(max_attempts=max_transport_retries)
+        retry_policy = YandexRetryPolicy(
+            max_attempts=max_transport_retries,
+            base_backoff_seconds=0.6,
+            jitter_max_ms=500,
+            rate_limit_backoff_seconds=2.0,
+        )
 
         if not self._breaker.allow_request():
             raise YandexAPIError("Yandex API temporarily unavailable (circuit breaker is open).")
@@ -1703,6 +1762,7 @@ class YandexClient:
         По док. Yandex: при сервисном аккаунте folderId НЕ передаём.
         Альтернатива: YANDEX_API_KEY — использовать Api-Key вместо IAM (если 401 с IAM).
         """
+        voice = self._canonicalize_voice_for_language(voice, language)
         logger.info(
             f"Synthesize: text_len={len(text)}, voice={voice}, lang={language}, "
             f"format={format}, speed={speed}, pitch_shift={pitch_shift}, emotion={emotion}"
@@ -2084,6 +2144,7 @@ class YandexClient:
                         "Отказано в доступе. Проверьте права сервисного аккаунта."
                     )
                 elif response.status_code == 429:
+                    self._breaker.record_failure()
                     raise YandexRateLimitError()
                 elif 500 <= response.status_code < 600:
                     self._breaker.record_failure()

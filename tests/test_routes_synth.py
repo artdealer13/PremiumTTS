@@ -261,7 +261,7 @@ async def test_synthesize_premium_partial_response_sets_warning_headers(
     assert response.status_code == 200
     assert response.headers.get("x-partial") == "true"
     assert response.headers.get("x-partial-message") == quote(
-        "Синтезировано 1 из 2 сегментов", safe=""
+        "Частичный синтез: удалось синтезировать 1 из 2 сегментов", safe=""
     )
 
 
@@ -314,10 +314,14 @@ async def test_synthesize_premium_with_mocked_yandex_429_returns_structured_erro
         data=_synthesize_payload(_unique_text("premium-429")),
     )
 
-    assert response.status_code == 500
+    # YandexRateLimitError should return 429 status (not 500)
+    assert response.status_code == 429
     detail = response.json()["detail"]
-    assert detail["code"] == "SYNTHESIS_INTERNAL"
-    assert "no audio chunks generated" in detail["message"].lower()
+    assert detail["code"] == "YANDEX_RATE_LIMIT"
+    assert (
+        "слишком много запросов" in detail["message"].lower()
+        or "rate limit" in detail["message"].lower()
+    )
 
 
 async def test_synthesize_premium_timeout_is_mapped_to_504(client, tts_app_module):
@@ -411,7 +415,7 @@ async def test_synthesize_v2_partial_response_contains_partial_flags(
     assert response.status_code == 200
     payload = response.json()
     assert payload["partial"] is True
-    assert payload["partial_message"] == "Синтезировано 1 из 3 сегментов"
+    assert payload["partial_message"] == "Частичный синтез: удалось синтезировать 1 из 3 сегментов"
     assert payload["warnings"] == ["seg-2 failed", "seg-3 failed"]
 
 
