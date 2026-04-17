@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import api from "../../static/js/modules/api.js";
+import VoiceCoordinator from "../../static/js/coordinators/VoiceCoordinator.js";
 
 describe("loadVoices timeout/retry/fallback", () => {
     let PremiumApp;
@@ -23,17 +24,40 @@ describe("loadVoices timeout/retry/fallback", () => {
     });
 
     function makeContext() {
+        const state = {
+            voicesLoading: false,
+            voicesLoadError: false,
+            voicesFallbackActive: false,
+            voiceLoadAttempts: 0,
+            currentLanguage: "ru-RU",
+            selectedVoice: null,
+            selectedVoiceRu: null,
+            selectedVoiceEn: null,
+            mixedLanguageUI: false,
+        };
+        const voicesRef = { "ru-RU": [], "en-US": [] };
         const ctx = {
-            state: {
-                voicesLoading: false,
-                voicesLoadError: false,
-                voicesFallbackActive: false,
-                voiceLoadAttempts: 0,
-                currentLanguage: "ru-RU",
-                selectedVoice: null,
-                selectedVoiceRu: null,
-                selectedVoiceEn: null,
-                mixedLanguageUI: false,
+            state,
+            stateManager: {
+                get: vi.fn((key) => state[key]),
+                set: vi.fn((key, value) => {
+                    state[key] = value;
+                }),
+            },
+            api,
+            voiceSelection: {
+                ensureValidVoiceSelection: vi.fn(() => {
+                    if (!state.selectedVoice && voicesRef[state.currentLanguage]?.length) {
+                        state.selectedVoice = voicesRef[state.currentLanguage][0].id;
+                    }
+                }),
+                renderVoiceSelects: vi.fn(() => {
+                    const ru = document.getElementById("voiceSelectRu");
+                    if (ru) {
+                        const fallbackHint = state.voicesFallbackActive ? "Голоса по умолчанию" : "";
+                        ru.innerHTML = `${fallbackHint}${voicesRef["ru-RU"].map((v) => v.name).join(",")}`;
+                    }
+                }),
             },
             frontendHealth: { modules: { voices: "ok" } },
             elements: {
@@ -44,15 +68,11 @@ describe("loadVoices timeout/retry/fallback", () => {
             },
             notify: { show: vi.fn() },
             logFrontend: vi.fn(),
-            ensureValidVoiceSelection: PremiumApp.prototype.ensureValidVoiceSelection,
-            renderVoiceSelects: PremiumApp.prototype.renderVoiceSelects,
-            renderVoices() {
-                PremiumApp.prototype.renderVoiceSelects.call(this);
-            },
             showVoiceLoadError: PremiumApp.prototype.showVoiceLoadError,
             applyFallbackVoices: PremiumApp.prototype.applyFallbackVoices,
             loadVoices: PremiumApp.prototype.loadVoices,
         };
+        ctx.voiceCoordinator = new VoiceCoordinator({ app: ctx, voicesRef });
         return ctx;
     }
 

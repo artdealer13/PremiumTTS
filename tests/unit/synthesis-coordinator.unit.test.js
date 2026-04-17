@@ -34,14 +34,14 @@ function createStateManager(seed = {}) {
 
 describe("SynthesisCoordinator regression guards", () => {
     let eventBus;
-    let stateManager;
+    let app;
     let coordinator;
     let deps;
 
     beforeEach(() => {
         vi.useFakeTimers();
         eventBus = createMockEventBus();
-        stateManager = createStateManager({ isProcessing: false });
+        const stateManager = createStateManager({ isProcessing: false });
         deps = {
             notify: { show: vi.fn() },
             elements: { text: { value: "" }, ttsForm: { requestSubmit: vi.fn() } },
@@ -64,10 +64,32 @@ describe("SynthesisCoordinator regression guards", () => {
             updateCharCount: vi.fn(),
         };
 
-        coordinator = new SynthesisCoordinator({
-            stateManager,
+        app = {
             eventBus,
-            ...deps,
+            stateManager,
+            notify: deps.notify,
+            elements: deps.elements,
+            resources: deps.resources,
+            synthesisTelemetry: deps.synthesisTelemetry,
+            frontendHealth: deps.frontendHealth,
+            updateSynthesisButtonState: deps.updateSynthesisButtonState,
+            setStatus: deps.setStatus,
+            updateSynthesisHint: deps.updateSynthesisHint,
+            updateResultCard: deps.updateResultCard,
+            setResultRuntimeWarnings: deps.setResultRuntimeWarnings,
+            safeGetState: deps.safeGetState,
+            safeSetState: deps.safeSetState,
+            renderHealthIndicatorUI: deps.renderHealthIndicatorUI,
+            updatePartialSynthesisBadge: deps.updatePartialSynthesisBadge,
+            clearSynthesisStarted: deps.clearSynthesisStarted,
+            reportFrontendEvent: deps.reportFrontendEvent,
+            history: deps.history,
+            updateCharCount: deps.updateCharCount,
+        };
+
+        coordinator = new SynthesisCoordinator({
+            app,
+            synthesisModule: deps.synthesisModule,
         });
     });
 

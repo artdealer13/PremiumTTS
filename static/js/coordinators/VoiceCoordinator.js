@@ -3,11 +3,6 @@
  * Отвечает за: загрузку голосов, выбор, рендер селектов, fallback-логику
  */
 
-import {
-    ensureValidVoiceSelection as ensureValidVoiceSelectionView,
-    renderVoiceSelects as renderVoiceSelectsView,
-} from "../modules/voicesUI.js";
-
 const fallbackVoices = {
     "ru-RU": [
         { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
@@ -30,33 +25,24 @@ function isBootQuietActive() {
 
 export default class VoiceCoordinator {
     constructor(options = {}) {
-        this.stateManager = options.stateManager;
-        this.eventBus = options.eventBus;
-        this.elements = options.elements;
-        this.api = options.api;
-        this.voiceManager = options.voiceManager;
-        this.voiceSelection = options.voiceSelection;
-        this.notify = options.notify;
-        this.logFrontend = options.logFrontend;
-        this.frontendHealth = options.frontendHealth;
-        this.voicesRef = options.voicesRef; // Reference to global voices object { "ru-RU": [], "en-US": [] }
-        this.app = options.app; // For fallback access to methods
+        this.app = options.app;
+        this.voicesRef = options.voicesRef;
     }
 
     /**
      * Safe state accessors (compatible with mocks)
      */
     _getState(key, defaultValue = null) {
-        if (typeof this.stateManager?.get === "function") {
-            const value = this.stateManager.get(key);
+        if (typeof this.app?.stateManager?.get === "function") {
+            const value = this.app.stateManager.get(key);
             return value == null ? defaultValue : value;
         }
         return defaultValue;
     }
 
     _setState(key, value) {
-        if (typeof this.stateManager?.set === "function") {
-            this.stateManager.set(key, value);
+        if (typeof this.app?.stateManager?.set === "function") {
+            this.app.stateManager.set(key, value);
         }
     }
 
@@ -92,7 +78,7 @@ export default class VoiceCoordinator {
         const timeoutId = setTimeout(() => controller.abort(), VOICE_LOAD_MS);
 
         try {
-            const payload = await this.api.getVoices({ signal: controller.signal });
+            const payload = await this.app.api.getVoices({ signal: controller.signal });
             clearTimeout(timeoutId);
 
             const definitions = payload?.voices || {};
@@ -116,7 +102,7 @@ export default class VoiceCoordinator {
                 }));
 
             this._setState("voiceLoadAttempts", 0);
-            this.frontendHealth.modules.voices = "ok";
+            this.app.frontendHealth.modules.voices = "ok";
 
             window.__magnoliaVoicesState = {
                 build: FRONTEND_BUILD,
@@ -129,7 +115,7 @@ export default class VoiceCoordinator {
                 `[Magnolia Voices] build=${FRONTEND_BUILD} ru=${window.__magnoliaVoicesState.ruCount} en=${window.__magnoliaVoicesState.enCount}`,
             );
 
-            this.logFrontend("info", "voices_loaded", "Voice definitions loaded", {
+            this.app.logFrontend("info", "voices_loaded", "Voice definitions loaded", {
                 ruCount: this.voicesRef["ru-RU"]?.length || 0,
                 enCount: this.voicesRef["en-US"]?.length || 0,
             });
@@ -149,12 +135,12 @@ export default class VoiceCoordinator {
                     this.voicesRef["ru-RU"] = [];
                     this.voicesRef["en-US"] = [];
                 }
-                this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
+                this.app.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
                     reason: err?.message || String(err),
                     attempts,
                 });
             }
-            this.frontendHealth.modules.voices = "degraded";
+            this.app.frontendHealth.modules.voices = "degraded";
         } finally {
             this._setState("voicesLoading", false);
             this.ensureValidVoiceSelection();
@@ -180,7 +166,7 @@ export default class VoiceCoordinator {
 
         if (retryBtn) retryBtn.classList.remove("hidden");
 
-        this.notify?.show(
+        this.app.notify?.show(
             error?.name === "AbortError" || /timeout/i.test(String(error?.message || ""))
                 ? "Не удалось загрузить голоса (таймаут)."
                 : "Не удалось загрузить голоса.",
@@ -202,37 +188,26 @@ export default class VoiceCoordinator {
      * Voice selection delegation
      */
     selectVoice(id, options) {
-        return this.voiceSelection?.selectVoice(id, options);
+        return this.app?.voiceSelection?.selectVoice(id, options);
     }
 
     selectVoiceRu(id, options) {
-        return this.voiceSelection?.selectVoiceRu(id, options);
+        return this.app?.voiceSelection?.selectVoiceRu(id, options);
     }
 
     selectVoiceEn(id, options) {
-        return this.voiceSelection?.selectVoiceEn(id, options);
+        return this.app?.voiceSelection?.selectVoiceEn(id, options);
     }
 
     /**
      * Voice rendering
      */
     ensureValidVoiceSelection() {
-        if (this.voiceSelection?.ensureValidVoiceSelection) {
-            return this.voiceSelection.ensureValidVoiceSelection();
-        }
-        // Fallback if voiceSelection is not fully initialized
-        ensureValidVoiceSelectionView(
-            this.app?.state || {},
-            this.voicesRef
-        );
+        return this.app?.voiceSelection?.ensureValidVoiceSelection?.();
     }
 
     renderVoiceSelects() {
-        if (this.voiceSelection?.renderVoiceSelects) {
-            return this.voiceSelection.renderVoiceSelects();
-        }
-        // Fallback direct render
-        renderVoiceSelectsView(this.elements, this.app?.state || {}, this.voicesRef);
+        return this.app?.voiceSelection?.renderVoiceSelects?.();
     }
 
     renderVoices() {
@@ -250,17 +225,17 @@ export default class VoiceCoordinator {
      */
     async playVoicePreview(voiceId, language) {
         try {
-            const response = await this.api.getVoicePreview(voiceId, language);
+            const response = await this.app.api.getVoicePreview(voiceId, language);
             const audioUrl = URL.createObjectURL(await response.blob());
             const audio = new Audio(audioUrl);
             audio.onended = () => URL.revokeObjectURL(audioUrl);
             await audio.play();
         } catch (error) {
-            this.logFrontend("error", "preview_error", error?.message || "Voice preview failed", {
+            this.app.logFrontend("error", "preview_error", error?.message || "Voice preview failed", {
                 voiceId,
                 language,
             });
-            this.notify.show(`Preview error: ${error.message}`, "warning");
+            this.app.notify.show(`Preview error: ${error.message}`, "warning");
         }
     }
 

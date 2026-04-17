@@ -1,40 +1,4 @@
-/* Dark Theme (default) */
-        :root, [data-theme="dark"] {
-            --primary-gradient: #7c6af0;
-            --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-            --dark-bg: #000000;
-            --card-bg: #161b22;
-            --hover-bg: #21262d;
-            --border-color: #30363d;
-            --text-primary: #f0f6fc;
-            --text-secondary: #8b949e;
-            --accent-blue: #58a6ff;
-            --accent-purple: #a5a6ff;
-            --accent-orange: #ff8c61;
-            --accent-red: #f85149;
-            --success: #3fb950;
-            --warning: #d29922;
-            --danger: #f85149;
-        }
-
-        /* Light Theme */
-        [data-theme="light"] {
-            --primary-gradient: #7c6af0;
-            --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-            --dark-bg: #f6f8fa;
-            --card-bg: #ffffff;
-            --hover-bg: #f3f4f6;
-            --border-color: #d0d7de;
-            --text-primary: #24292f;
-            --text-secondary: #57606a;
-            --accent-blue: #0969da;
-            --accent-purple: #8250df;
-            --accent-orange: #d15704;
-            --accent-red: #cf222e;
-            --success: #1a7f37;
-            --warning: #9a6700;
-            --danger: #cf222e;
-        }
+/* Theme tokens are centralized in static/css/magnolia-tokens.css */
 
         * {
             margin: 0;
@@ -145,7 +109,7 @@
         .header-en-toggle input {
             width: 28px;
             height: 16px;
-            accent-color: #6366f1;
+            accent-color: var(--accent-blue);
         }
 
         .logo {
@@ -165,13 +129,6 @@
         }
 
         /* Theme Toggle */
-        .theme-toggle {
-            position: fixed;
-            top: 1.5rem;
-            right: 2rem;
-            z-index: 1000;
-        }
-
         .theme-toggle-btn {
             background: var(--card-bg);
             border: 1px solid var(--border-color);
@@ -191,22 +148,6 @@
         .theme-toggle-btn:hover {
             opacity: 0.7;
             box-shadow: 0 4px 12px rgba(124, 106, 240, 0.25);
-        }
-
-        .theme-toggle-btn .fa-sun {
-            display: none;
-        }
-
-        .theme-toggle-btn .fa-moon {
-            display: block;
-        }
-
-        [data-theme="light"] .theme-toggle-btn .fa-sun {
-            display: block;
-        }
-
-        [data-theme="light"] .theme-toggle-btn .fa-moon {
-            display: none;
         }
 
         /* Container */

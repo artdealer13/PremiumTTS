@@ -144,6 +144,84 @@ class TestYandexClient(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_provider_synthesize_with_retry_concrete_client_retries_and_updates_breaker(self):
+        """Provider retry path should retry transient errors and update breaker state."""
+
+        async def run():
+            self.provider.synthesize = AsyncMock(
+                side_effect=[httpx.ReadTimeout("boom"), b"ok-audio"]
+            )
+            self.provider._retry_policy.is_retryable_exception = Mock(return_value=True)
+            self.provider._retry_policy.compute_backoff_seconds = Mock(return_value=0.0)
+            self.provider._breaker.record_failure = Mock()
+            self.provider._breaker.record_success = Mock()
+
+            with patch(
+                "app.tts_providers.yandex.asyncio.sleep", new_callable=AsyncMock
+            ) as sleep_mock:
+                out = await self.provider.synthesize_with_retry(
+                    text="retry",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                    max_transport_retries=2,
+                )
+
+            self.assertEqual(out, b"ok-audio")
+            self.assertEqual(self.provider.synthesize.await_count, 2)
+            self.provider._breaker.record_failure.assert_called_once()
+            self.provider._breaker.record_success.assert_called_once()
+            sleep_mock.assert_awaited_once()
+
+        asyncio.run(run())
+
+    def test_provider_build_ssml_uses_soft_naturalness_tuning_when_enabled(self):
+        """Naturalness toggle should force soft intensity and apply post-build tuning."""
+
+        with patch("app.tts_providers.yandex.yandex_client_module.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            mock_settings.ultra_intensity = "max"
+
+            self.provider._ssml_builder.build = Mock(return_value="<speak>raw</speak>")
+            self.provider._apply_naturalness_ssml_tuning = Mock(return_value="<speak>tuned</speak>")
+
+            result = self.provider._build_ssml("Привет мир")
+
+        self.assertEqual(result, "<speak>tuned</speak>")
+        self.provider._ssml_builder.build.assert_called_once_with(
+            "Привет мир", mode="narrative", intensity="soft"
+        )
+        self.provider._apply_naturalness_ssml_tuning.assert_called_once()
+
+    def test_get_iam_token_returns_cached_value_without_second_http_call(self):
+        """IAM cache guard: second get_iam_token call should reuse cached token."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.text = ""
+            ok.json = Mock(return_value={"iamToken": "cached-iam"})
+            ok.raise_for_status = Mock(return_value=None)
+
+            with patch("app.yandex_client.jwt.encode", return_value="mock-jwt"):
+                with patch.object(
+                    self.client.client,
+                    "post",
+                    new_callable=AsyncMock,
+                    return_value=ok,
+                ) as post_mock:
+                    first = await self.client.get_iam_token()
+                    second = await self.client.get_iam_token()
+
+            self.assertEqual(first, "cached-iam")
+            self.assertEqual(second, "cached-iam")
+            self.assertEqual(post_mock.await_count, 1)
+
+        asyncio.run(run())
+
     def test_token_caching(self):
         self.client._iam_token = "cached_token"
         self.client._token_expires_monotonic = time.monotonic() + 300

@@ -49,16 +49,17 @@ describe("VoiceCoordinator regression guards", () => {
         };
 
         coordinator = new VoiceCoordinator({
-            stateManager,
-            eventBus: {},
-            elements: {},
-            api,
-            voiceSelection,
-            notify,
-            logFrontend: vi.fn(),
-            frontendHealth: { modules: { voices: "ok" } },
+            app: {
+                stateManager,
+                api,
+                voiceSelection,
+                notify,
+                logFrontend: vi.fn(),
+                frontendHealth: { modules: { voices: "ok" } },
+                state: app.state,
+                updateSynthesisHint: app.updateSynthesisHint,
+            },
             voicesRef,
-            app,
         });
     });
 

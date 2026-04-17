@@ -1,15 +1,14 @@
-// Tailwind v4 — JS-конфиг (загружается через @config в input.css)
+// Tailwind v4 — JS-конфиг (загружается через @config)
 //
 // ВАЖНО: Tailwind v4 не читает этот файл автоматически.
-// Он подключён явно в static/css/input.css строкой:
+// Он подключён явно в static/css/input.css и static/css/tailwind.css строкой:
 //   @config "../../tailwind.config.js";
 //
-// content-пути здесь — запасной вариант; основные @source в input.css.
+// content-пути здесь — запасной вариант; основные @source в css-входах.
 module.exports = {
     content: [
         "./templates/**/*.html",
         "./static/js/**/*.js",
-        "./static/js/modules/**/*.js",
     ],
     darkMode: ["class", '[data-theme="dark"]'],
     theme: {

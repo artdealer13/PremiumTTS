@@ -27,10 +27,6 @@ import {
     collectPreflightWarnings as collectPreflightWarningsView,
     renderPreflightPanel,
 } from "./modules/preflight.js";
-import {
-    ensureValidVoiceSelection as ensureValidVoiceSelectionView,
-    renderVoiceSelects as renderVoiceSelectsView,
-} from "./modules/voicesUI.js";
 import { createVoiceSelectionManager } from "./modules/voiceSelection.js";
 import { createPreflightManager } from "./modules/preflightManager.js";
 import { installSynthesisSubmitBindings } from "./modules/synthesisBindings.js";
@@ -40,8 +36,6 @@ import { installAppEventBindings } from "./modules/appEventBindings.js";
 import BootSequence from "./core/BootSequence.js";
 import SynthesisCoordinator from "./coordinators/SynthesisCoordinator.js";
 import VoiceCoordinator from "./coordinators/VoiceCoordinator.js";
-import HistoryCoordinator from "./coordinators/HistoryCoordinator.js";
-import UICoordinator from "./coordinators/UICoordinator.js";
 import eventBus from "./core/EventBus.js";
 import EVENTS from "./core/Events.js";
 import stateManager from "./core/StateManager.js";
@@ -89,10 +83,6 @@ const PRESET_LABELS = {
     expressive: "Expressive",
     fast: "Fast",
 };
-
-function isBootQuietActive() {
-    return typeof window !== "undefined" && Number(window.__magnoliaBootQuietUntil || 0) > Date.now();
-}
 
 const BOOT_PROGRESS_STEPS = ["health", "voices", "files", "ready"];
 
@@ -300,11 +290,11 @@ export class PremiumApp {
             this.preflight = createPreflightManager(this, detectMixedLanguageContent, TEXT_MAX_LENGTH);
             this.stateManager.subscribe("selectedVoiceRu", ({ newValue }) => {
                 this.stateManager.set("selectedVoiceRu", newValue);
-                this.voiceCoordinator?.renderVoiceSelects?.() ?? this.renderVoiceSelects();
+                this.voiceCoordinator?.renderVoiceSelects();
             });
             this.stateManager.subscribe("selectedVoiceEn", ({ newValue }) => {
                 this.stateManager.set("selectedVoiceEn", newValue);
-                this.voiceCoordinator?.renderVoiceSelects?.() ?? this.renderVoiceSelects();
+                this.voiceCoordinator?.renderVoiceSelects();
             });
             this.stateManager.subscribe("currentLanguage", ({ newValue }) => {
                 this.handleLanguageChange(newValue);
@@ -314,17 +304,8 @@ export class PremiumApp {
             });
             // Initialize VoiceCoordinator
             this.voiceCoordinator = new VoiceCoordinator({
-                stateManager: this.stateManager,
-                eventBus: this.eventBus,
-                elements: this.elements,
-                api,
-                voiceManager: null, // Not used in current architecture
-                voiceSelection: this.voiceSelection,
-                notify: this.notify,
-                logFrontend: (level, event, msg, data) => this.logFrontend(level, event, msg, data),
-                frontendHealth: this.frontendHealth,
-                voicesRef: voices,
                 app: this,
+                voicesRef: voices,
             });
         } catch (err) {
             console.error("[VoiceSelection/ResultCard/Preflight/VoiceCoordinator] Init failed:", err);
@@ -340,7 +321,7 @@ export class PremiumApp {
             resources: this.resources,
             validateBeforeSynthesis: () => this.validateBeforeSynthesis(),
             applyValidationFailure: (g) => this.applyValidationFailure(g),
-            onSetProcessing: (v) => this.synthesisCoordinator?.setProcessing(v) ?? this.setProcessing(v),
+            onSetProcessing: (v) => this.synthesisCoordinator.setProcessing(v),
             onSynthesisMeta: (meta) => {
                 this.stateManager.set("lastSynthesisMeta", {
                     ssmlEnabled: Boolean(meta?.ssmlEnabled),
@@ -351,11 +332,7 @@ export class PremiumApp {
             onSynthAudioWaiting: () => this.showAudioWaitingState(),
             onSynthesisErrorRecovery: createSynthesisErrorHandler(this),
             onPartialSynthesisUi: ({ active, message }) => {
-                if (this.synthesisCoordinator) {
-                    this.synthesisCoordinator.handlePartialSynthesisUi({ active, message });
-                } else {
-                    this.updatePartialSynthesisBadge(active, message);
-                }
+                this.synthesisCoordinator.handlePartialSynthesisUi({ active, message });
             },
             onSynthesisRealtimeProgress: (progressPayload) => {
                 this.resultCard?.updateRealtimeProgressCard?.(progressPayload);
@@ -399,64 +376,18 @@ export class PremiumApp {
                 });
             },
             onDone: () => {
-                if (this.synthesisCoordinator) {
-                    this.synthesisCoordinator.handleSynthesisDone();
-                    return;
-                }
-                this.onProcessingEnd();
-                this.clearSynthesisStarted();
-                this.synthesisTelemetry.startedAt = null;
-                this.history?.loadAll();
+                this.synthesisCoordinator.handleSynthesisDone();
             },
             });
             this.synthesisCoordinator = new SynthesisCoordinator({
-                stateManager: this.stateManager,
-                eventBus: this.eventBus,
-                notify: this.notify,
-                elements: this.elements,
-                resources: this.resources,
-                synthesisTelemetry: this.synthesisTelemetry,
-                frontendHealth: this.frontendHealth,
+                app: this,
                 synthesisModule: this.synthesis,
-                updateSynthesisButtonState: () => this.updateSynthesisButtonState(),
-                setStatus: (type, message) => this.setStatus(type, message),
-                updateSynthesisHint: () => this.updateSynthesisHint(),
-                updateResultCard: (payload) => this.updateResultCard(payload),
-                setResultRuntimeWarnings: (warnings) => this.setResultRuntimeWarnings(warnings),
-                safeGetState: (key, defaultValue) => this.safeGetState(key, defaultValue),
-                safeSetState: (key, value) => this.safeSetState(key, value),
-                renderHealthIndicatorUI: () => this.renderHealthIndicatorUI(),
-                updatePartialSynthesisBadge: (active, message) =>
-                    this.updatePartialSynthesisBadge(active, message),
-                clearSynthesisStarted: () => this.clearSynthesisStarted(),
-                reportFrontendEvent: (payload) => this.reportFrontendEvent(payload),
-                history: this.history,
-                updateCharCount: () => this.updateCharCount(),
             });
         } catch (err) {
             console.error("[Synthesis] Init failed:", err);
             this.frontendHealth.modules.synthesis = "failed";
             this.notify?.show("Модуль синтеза не инициализирован", "error");
         }
-
-        // Initialize HistoryCoordinator and UICoordinator
-        this.historyCoordinator = new HistoryCoordinator({
-            stateManager: this.stateManager,
-            notify: this.notify,
-            historyModule: this.history,
-            api,
-        });
-        this.uiCoordinator = new UICoordinator({
-            stateManager: this.stateManager,
-            notify: this.notify,
-            elements: this.elements,
-            resultCard: this.resultCard,
-            preflight: this.preflight,
-            api,
-            reader: this.reader,
-            frontendHealth: this.frontendHealth,
-            app: this,
-        });
 
         this.setupFrontendDiagnostics();
         this.setupSynthesisEventBindings();
@@ -718,31 +649,7 @@ export class PremiumApp {
 
     /** Sprint S3.3 */
     setProcessing(value) {
-        if (this.synthesisCoordinator?.setProcessing) {
-            return this.synthesisCoordinator.setProcessing(value);
-        }
-        this.stateManager.set("isProcessing", Boolean(value));
-        if (value) {
-            this.stateManager.set("lastSynthesisMeta", { ssmlEnabled: false, ssmlAuto: false });
-            clearTimeout(this._statusSuccessTimer);
-            this._statusSuccessTimer = null;
-            clearTimeout(this._processingSafetyTimer);
-            this.setStatus("processing", "Синтез...");
-            this._processingSafetyTimer = setTimeout(() => {
-                console.warn("[Safety] Processing timeout — force reset");
-                this.setProcessing(false);
-                this.notify?.show("Синтез завис. Попробуйте снова.", "error");
-                try {
-                    this.resources.currentController?.abort();
-                } catch {
-                    /* ignore */
-                }
-            }, 5 * 60 * 1000);
-        } else {
-            clearTimeout(this._processingSafetyTimer);
-            this._processingSafetyTimer = null;
-        }
-        this.updateSynthesisButtonState();
+        return this.synthesisCoordinator?.setProcessing(value);
     }
 
     updateSynthesisButtonState() {
@@ -838,229 +745,15 @@ export class PremiumApp {
     }
 
     async loadVoices(options = {}) {
-        // Delegate to coordinator if available (normal runtime), otherwise use built-in implementation (tests)
-        if (this.voiceCoordinator) {
-            return this.voiceCoordinator.loadVoices(options);
-        }
-
-        // Built-in implementation for tests and fallback
-        const silent = Boolean(options?.silent);
-        const bootQuiet = silent || isBootQuietActive();
-        const getState = (key, defaultValue = null) => {
-            if (typeof this.safeGetState === "function") {
-                return this.safeGetState(key, defaultValue);
-            }
-            const value = this.stateManager?.get?.(key);
-            const fallback = this.state?.[key];
-            const resolved = value == null ? fallback : value;
-            return resolved == null ? defaultValue : resolved;
-        };
-        const setState = (key, value) => {
-            if (typeof this.safeSetState === "function") {
-                this.safeSetState(key, value);
-                return;
-            }
-            if (this.stateManager?.set) {
-                this.stateManager.set(key, value);
-            }
-            if (this.state && typeof this.state === "object") {
-                this.state[key] = value;
-            }
-        };
-        setState("voicesLoading", true);
-        setState("voicesLoadError", false);
-        setState("voicesFallbackActive", false);
-        const voiceErr = document.getElementById("voiceLoadError");
-        if (voiceErr) voiceErr.classList.add("hidden");
-        this.renderVoices();
-
-        if (typeof navigator !== "undefined" && !navigator.onLine) {
-            // Use fallback inline instead of calling this.applyFallbackVoices
-            if (voices) {
-                voices["ru-RU"] = [
-                    { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
-                    { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
-                    { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
-                    { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
-                    { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
-                ];
-                voices["en-US"] = [
-                    { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
-                ];
-            }
-            setState("voicesLoading", false);
-            setState("voicesFallbackActive", true);
-            if (this.frontendHealth) this.frontendHealth.modules.voices = "offline";
-            this.ensureValidVoiceSelection();
-            this.renderVoices();
-            return;
-        }
-
-        const VOICE_LOAD_MS = 10_000;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), VOICE_LOAD_MS);
-
-        try {
-            const payload = await api.getVoices({ signal: controller.signal });
-            clearTimeout(timeoutId);
-            const definitions = payload?.voices || {};
-
-            const fallbackVoicesRu = [
-                { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
-                { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
-                { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
-                { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
-                { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
-            ];
-            const fallbackVoicesEn = [
-                { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
-            ];
-
-            if (voices) {
-                voices["ru-RU"] = (definitions["ru-RU"]?.voices || fallbackVoicesRu)
-                    .map((voice) => ({
-                        id: voice.id,
-                        name: voice.name || voice.id,
-                        emoji: voice.gender === "male" ? "👨" : "👩",
-                        tier: voice.tier || "standard",
-                        roles: Array.isArray(voice.roles) ? voice.roles : [],
-                        backup: Boolean(voice.backup),
-                    }));
-                voices["en-US"] = (definitions["en-US"]?.voices || fallbackVoicesEn)
-                    .map((voice) => ({
-                        id: voice.id,
-                        name: voice.name || voice.id,
-                        emoji: voice.gender === "male" ? "👨" : "👩",
-                        tier: voice.tier || "standard",
-                        roles: Array.isArray(voice.roles) ? voice.roles : [],
-                        backup: Boolean(voice.backup),
-                    }));
-            }
-
-            setState("voiceLoadAttempts", 0);
-            if (this.frontendHealth) this.frontendHealth.modules.voices = "ok";
-            window.__magnoliaVoicesState = {
-                build: FRONTEND_BUILD,
-                ruCount: voices["ru-RU"]?.length || 0,
-                enCount: voices["en-US"]?.length || 0,
-                loadedAt: new Date().toISOString(),
-            };
-            console.info(
-                `[Magnolia Voices] build=${FRONTEND_BUILD} ru=${window.__magnoliaVoicesState.ruCount} en=${window.__magnoliaVoicesState.enCount}`,
-            );
-            this.logFrontend("info", "voices_loaded", "Voice definitions loaded", {
-                ruCount: voices["ru-RU"]?.length || 0,
-                enCount: voices["en-US"]?.length || 0,
-            });
-        } catch (err) {
-            clearTimeout(timeoutId);
-            const attempts = Number(getState("voiceLoadAttempts", 0) || 0) + 1;
-            setState("voiceLoadAttempts", attempts);
-
-            if (bootQuiet) {
-                this.applyFallbackVoices();
-            } else {
-                this.showVoiceLoadError(err);
-                if (attempts >= 2) {
-                    this.applyFallbackVoices();
-                } else {
-                    voices["ru-RU"] = [];
-                    voices["en-US"] = [];
-                }
-                this.logFrontend("warning", "voices_fallback", "Using fallback voices due to /voices error", {
-                    reason: err?.message || String(err),
-                    attempts,
-                });
-            }
-            if (this.frontendHealth) this.frontendHealth.modules.voices = "degraded";
-        } finally {
-            setState("voicesLoading", false);
-            this.ensureValidVoiceSelection();
-            this.renderVoices();
-        }
+        return this.voiceCoordinator?.loadVoices(options);
     }
 
     showVoiceLoadError(error) {
-        if (this.voiceCoordinator) {
-            return this.voiceCoordinator.showVoiceLoadError(error);
-        }
-
-        // Built-in implementation for tests and fallback
-        const getState = (key, defaultValue = null) => {
-            if (typeof this.safeGetState === "function") {
-                return this.safeGetState(key, defaultValue);
-            }
-            const value = this.stateManager?.get?.(key);
-            const fallback = this.state?.[key];
-            const resolved = value == null ? fallback : value;
-            return resolved == null ? defaultValue : resolved;
-        };
-        const setState = (key, value) => {
-            if (typeof this.safeSetState === "function") {
-                this.safeSetState(key, value);
-                return;
-            }
-            if (this.stateManager?.set) {
-                this.stateManager.set(key, value);
-            }
-            if (this.state && typeof this.state === "object") {
-                this.state[key] = value;
-            }
-        };
-        setState("voicesLoadError", true);
-        const voiceErr = document.getElementById("voiceLoadError");
-        const retryBtn = document.getElementById("retryVoicesBtn");
-        const attempts = getState("voiceLoadAttempts", 0);
-        if (voiceErr) {
-            const text =
-                attempts >= 2
-                    ? "Голоса по умолчанию (сервер недоступен)."
-                    : "Не удалось загрузить голоса.";
-            voiceErr.textContent = text;
-            voiceErr.classList.remove("hidden");
-        }
-        if (retryBtn) retryBtn.classList.remove("hidden");
-        this.notify?.show(
-            error?.name === "AbortError" || /timeout/i.test(String(error?.message || ""))
-                ? "Не удалось загрузить голоса (таймаут)."
-                : "Не удалось загрузить голоса.",
-            "warning",
-            {
-                actionLabel: "Попробовать снова",
-                onAction: () => this.loadVoices(),
-            },
-        );
+        return this.voiceCoordinator?.showVoiceLoadError(error);
     }
 
     applyFallbackVoices() {
-        if (this.voiceCoordinator) {
-            return this.voiceCoordinator.applyFallbackVoices();
-        }
-
-        // Built-in implementation for tests and fallback
-        if (voices) {
-            voices["ru-RU"] = [
-                { id: "marina", name: "Марина", emoji: "👩", tier: "premium", roles: ["friendly", "cheerful", "oratory", "neutral", "whisper"], backup: false },
-                { id: "alena", name: "Алёна", emoji: "👩", tier: "premium", roles: ["neutral", "good"], backup: false },
-                { id: "dasha", name: "Даша", emoji: "👩", tier: "premium", roles: ["neutral", "cheerful", "friendly"], backup: false },
-                { id: "kirill", name: "Кирилл", emoji: "👨", tier: "premium", roles: ["neutral", "strict", "cheerful"], backup: false },
-                { id: "filipp", name: "Филипп", emoji: "👨", tier: "standard", roles: [], backup: true },
-            ];
-            voices["en-US"] = [
-                { id: "john", name: "John", emoji: "👨", tier: "standard", roles: [], backup: false },
-            ];
-        }
-        if (typeof this.safeSetState === "function") {
-            this.safeSetState("voicesFallbackActive", true);
-            return;
-        }
-        if (this.stateManager?.set) {
-            this.stateManager.set("voicesFallbackActive", true);
-        }
-        const stateObject = this["state"];
-        if (stateObject && typeof stateObject === "object") {
-            stateObject["voicesFallbackActive"] = true;
-        }
+        return this.voiceCoordinator?.applyFallbackVoices();
     }
 
     async retrySynthesisFromHistory(item) {
@@ -1411,87 +1104,15 @@ export class PremiumApp {
     }
 
     onProcessingEnd() {
-        if (this.synthesisCoordinator?.onProcessingEnd) {
-            return this.synthesisCoordinator.onProcessingEnd();
-        }
-        if (!this.synthesisTelemetry.completed) {
-            this.setStatus("idle", "Готово к синтезу");
-        }
-        this.updateSynthesisHint();
+        return this.synthesisCoordinator?.onProcessingEnd();
     }
 
     onSynthesisSuccess() {
-        if (this.synthesisCoordinator?.onSynthesisSuccess) {
-            return this.synthesisCoordinator.onSynthesisSuccess();
-        }
-        this.frontendHealth.lastSynthesisError = null;
-
-        // ← важная строка для теста
-        this.resultCard?.setResultRuntimeWarnings?.([]);
-
-        this.renderHealthIndicatorUI();
-        clearTimeout(this._statusSuccessTimer);
-
-        this.setStatus("success", "Готово!");
-        this.updateResultCard({
-            status: "success",
-            message: "Синтез завершён успешно",
-        });
-        this.updateSynthesisHint();
-
-        this._statusSuccessTimer = setTimeout(() => this.setStatus("idle", ""), 2000);
+        return this.synthesisCoordinator?.onSynthesisSuccess();
     }
 
     onSynthesisError(humanMessage) {
-        if (this.synthesisCoordinator?.onSynthesisError) {
-            return this.synthesisCoordinator.onSynthesisError(humanMessage);
-        }
-        const getState = (key, defaultValue = null) => {
-            if (typeof this.safeGetState === "function") {
-                return this.safeGetState(key, defaultValue);
-            }
-            const value = this.stateManager?.get?.(key);
-            const fallback = this.state?.[key];
-            const resolved = value == null ? fallback : value;
-            return resolved == null ? defaultValue : resolved;
-        };
-        const setState = (key, value) => {
-            if (typeof this.safeSetState === "function") {
-                this.safeSetState(key, value);
-                return;
-            }
-            if (this.stateManager?.set) {
-                this.stateManager.set(key, value);
-            }
-            if (this.state && typeof this.state === "object") {
-                this.state[key] = value;
-            }
-        };
-        clearTimeout(this._statusSuccessTimer);
-        this._statusSuccessTimer = null;
-        if (typeof this.setResultRuntimeWarnings === "function") {
-            this.setResultRuntimeWarnings([humanMessage]);
-        } else {
-            const existing = getState("resultCardWarnings", {
-                preflight: [],
-                runtime: [],
-            });
-            setState("resultCardWarnings", {
-                ...existing,
-                runtime: [humanMessage],
-            });
-        }
-        this.frontendHealth.lastSynthesisError = {
-            message: humanMessage,
-            ts: new Date().toISOString(),
-        };
-        this.renderHealthIndicatorUI();
-        this.setStatus("error", `Ошибка: ${humanMessage}`);
-        this.updateResultCard({
-            status: "error",
-            message: humanMessage,
-        });
-        this.updateSynthesisHint();
+        return this.synthesisCoordinator?.onSynthesisError(humanMessage);
     }
 
     getResultCardLanguageLabel() {
@@ -1664,36 +1285,27 @@ export class PremiumApp {
     }
 
     selectVoice(id, options) {
-        return this.voiceCoordinator?.selectVoice(id, options) ?? this.voiceSelection?.selectVoice(id, options);
+        return this.voiceCoordinator?.selectVoice(id, options);
     }
 
     selectVoiceRu(id, options) {
-        return this.voiceCoordinator?.selectVoiceRu(id, options) ?? this.voiceSelection?.selectVoiceRu(id, options);
+        return this.voiceCoordinator?.selectVoiceRu(id, options);
     }
 
     selectVoiceEn(id, options) {
-        return this.voiceCoordinator?.selectVoiceEn(id, options) ?? this.voiceSelection?.selectVoiceEn(id, options);
+        return this.voiceCoordinator?.selectVoiceEn(id, options);
     }
 
     ensureValidVoiceSelection() {
-        if (this.voiceCoordinator?.ensureValidVoiceSelection) {
-            return this.voiceCoordinator.ensureValidVoiceSelection();
-        }
-        return this.voiceSelection?.ensureValidVoiceSelection?.();
+        return this.voiceCoordinator?.ensureValidVoiceSelection();
     }
 
     renderVoiceSelects() {
-        if (this.voiceCoordinator?.renderVoiceSelects) {
-            return this.voiceCoordinator.renderVoiceSelects();
-        }
-        return this.voiceSelection?.renderVoiceSelects?.() || renderVoiceSelectsView(this.elements, this.state, voices);
+        return this.voiceCoordinator?.renderVoiceSelects();
     }
 
     renderVoices() {
-        if (this.voiceCoordinator?.renderVoices) {
-            return this.voiceCoordinator.renderVoices();
-        }
-        return this.voiceSelection?.renderVoices?.() || renderVoiceSelectsView(this.elements, this.state, voices);
+        return this.voiceCoordinator?.renderVoices();
     }
 
     syncMixedLanguagePayloadFromText() {
@@ -1989,23 +1601,7 @@ export class PremiumApp {
     }
 
     async playVoicePreview(voiceId, language) {
-        if (this.voiceCoordinator?.playVoicePreview) {
-            return this.voiceCoordinator.playVoicePreview(voiceId, language);
-        }
-        // Built-in implementation
-        try {
-            const response = await api.getVoicePreview(voiceId, language);
-            const audioUrl = URL.createObjectURL(await response.blob());
-            const audio = new Audio(audioUrl);
-            audio.onended = () => URL.revokeObjectURL(audioUrl);
-            await audio.play();
-        } catch (error) {
-            this.logFrontend("error", "preview_error", error?.message || "Voice preview failed", {
-                voiceId,
-                language,
-            });
-            this.notify.show(`Preview error: ${error.message}`, "warning");
-        }
+        return this.voiceCoordinator?.playVoicePreview(voiceId, language);
     }
 
     showAudioWaitingState() {

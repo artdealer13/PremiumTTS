@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import SynthesisCoordinator from "../../static/js/coordinators/SynthesisCoordinator.js";
 
 let PremiumApp;
 
@@ -27,7 +28,7 @@ describe("PremiumApp result card integration", () => {
     });
 
     function makeCtx(overrides = {}) {
-        return {
+        const ctx = {
             elements: {
                 format: document.getElementById("format"),
                 resultCardStatus: document.getElementById("resultCardStatus"),
@@ -53,14 +54,20 @@ describe("PremiumApp result card integration", () => {
             },
             synthesisTelemetry: { completed: false },
             frontendHealth: { lastSynthesisError: null },
+            eventBus: { on: vi.fn(() => () => {}), emit: vi.fn() },
             renderHealthIndicatorUI: vi.fn(),
             setStatus: vi.fn(),
             updateSynthesisHint: vi.fn(),
+            setResultRuntimeWarnings: vi.fn(),
+            safeGetState: vi.fn(() => ({ preflight: [], runtime: [] })),
+            safeSetState: vi.fn(),
             updateResultCard: PremiumApp.prototype.updateResultCard,
             updatePartialSynthesisBadge: PremiumApp.prototype.updatePartialSynthesisBadge,
             onSynthesisSuccess: PremiumApp.prototype.onSynthesisSuccess,
             onSynthesisError: PremiumApp.prototype.onSynthesisError,
         };
+        ctx.synthesisCoordinator = new SynthesisCoordinator({ app: ctx });
+        return ctx;
     }
 
     it("переводит карточку в idle состояние", () => {
