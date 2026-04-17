@@ -130,7 +130,11 @@ class YandexProvider(TTSProvider):
         ultra_intensity = kwargs.pop(
             "ultra_intensity", yandex_client_module.settings.ultra_intensity
         )
-        if not isinstance(self.client, yandex_client_module.YandexClient):
+        yandex_client_type = getattr(yandex_client_module, "YandexClient", None)
+        is_concrete_yandex_client = isinstance(yandex_client_type, type) and isinstance(
+            self.client, yandex_client_type
+        )
+        if not is_concrete_yandex_client:
             return await self._maybe_await(
                 self.client.synthesize_with_retry(
                     text,

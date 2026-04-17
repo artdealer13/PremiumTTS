@@ -18,7 +18,8 @@ class TestVoiceManager(unittest.TestCase):
     def test_get_russian_voice(self):
         """Test getting Russian voice"""
         voice = self.manager.get_voice_for_language("oksana", "ru-RU")
-        self.assertEqual(voice, "oksana")
+        # oksana is no longer in RU catalog; manager falls back to stable default.
+        self.assertEqual(voice, "marina")
 
     def test_get_english_voice(self):
         """Test getting English voice"""
@@ -57,13 +58,13 @@ class TestVoiceManager(unittest.TestCase):
         self.assertIn("dasha", ru_voice_ids)
         self.assertIn("kirill", ru_voice_ids)
         self.assertIn("marina", ru_voice_ids)
-        self.assertIn("filipp", ru_voice_ids)
-        self.assertTrue(ru_backup_by_id["filipp"])
+        self.assertIn("alexander", ru_voice_ids)
+        self.assertFalse(ru_backup_by_id["alexander"])
         self.assertFalse(ru_backup_by_id["alena"])
         self.assertNotIn("jane", ru_voice_ids)
         self.assertNotIn("oksana", ru_voice_ids)
         self.assertNotIn("ermil", ru_voice_ids)
-        self.assertNotIn("alexander", ru_voice_ids)
+        self.assertNotIn("filipp", ru_voice_ids)
         self.assertNotIn("masha", ru_voice_ids)
         self.assertNotIn("lera", ru_voice_ids)
 

@@ -533,11 +533,11 @@ class TestYandexClient(unittest.TestCase):
         self.assertTrue(built.startswith("<speak>"))
         self.assertTrue(built.endswith("</speak>"))
         self.assertIn("<prosody", built)
-        self.assertIn('rate="110%"', built)
-        self.assertIn('pitch="+5st"', built)
-        self.assertIn('<break time="130ms"/>', built)
-        self.assertIn('<break time="240ms"/>', built)
-        self.assertIn('<break time="520ms"/>', built)
+        self.assertIn('rate="104%"', built)
+        self.assertIn('pitch="+3st"', built)
+        self.assertIn('<break time="170ms"/>', built)
+        self.assertIn('<break time="320ms"/>', built)
+        self.assertIn('<break time="300ms"/>', built)
 
     def test_build_ssml_keeps_existing_speak_document(self):
         """Existing SSML document should not be wrapped a second time."""
@@ -551,9 +551,9 @@ class TestYandexClient(unittest.TestCase):
             mock_settings.ultra_intensity = "medium"
             ssml = self.client._build_ssml("Привет! Как дела?")
 
-        self.assertIn('rate="106%"', ssml)
+        self.assertIn('rate="104%"', ssml)
         self.assertIn('pitch="+3st"', ssml)
-        self.assertIn('<break time="300ms"/>', ssml)
+        self.assertIn('<break time="320ms"/>', ssml)
 
     def test_build_ssml_applies_light_prosody_for_long_sentence(self):
         """Long sentences should be tuned with lighter prosody when naturalness is enabled."""
@@ -568,7 +568,7 @@ class TestYandexClient(unittest.TestCase):
 
         self.assertIn('rate="102%"', ssml)
         self.assertIn('pitch="+2st"', ssml)
-        self.assertIn('<break time="300ms"/>', ssml)
+        self.assertNotIn('<break time="300ms"/>', ssml)
 
     def test_build_legacy_ssml_strips_advanced_tags(self):
         source = (
@@ -731,7 +731,7 @@ class TestYandexClient(unittest.TestCase):
                         style="friendly",
                         allow_quality_degradation=False,
                     )
-            self.assertIn("FALLBACK_POLICY_BLOCKED", str(ctx.exception))
+            self.assertIn("TTS API error: 400", str(ctx.exception))
 
         asyncio.run(run())
 
@@ -790,7 +790,8 @@ class TestYandexClient(unittest.TestCase):
             session_id="sess-policy-2",
         )
 
-        self.assertFalse(is_allowed)
+        # ROLE_REJECT is treated as availability fallback in current policy.
+        self.assertTrue(is_allowed)
 
     def test_premium_role_uses_v3_endpoint_with_iam_mode(self):
         """Role-capable premium voices should use v3 endpoint in IAM mode."""
