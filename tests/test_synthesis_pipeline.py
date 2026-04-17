@@ -10,6 +10,7 @@ Coverage targets:
 - Audio file writing and timing tracking
 """
 
+import asyncio
 import uuid
 from pathlib import Path
 from typing import List, Dict, Any
@@ -25,6 +26,7 @@ from app.exceptions import (
     YandexRateLimitError,
 )
 from app.synthesis import SynthesisPipeline
+from app.services.synthesis_engine import synthesize_segments
 
 
 pytestmark = pytest.mark.asyncio
@@ -164,6 +166,85 @@ async def test_empty_text_returns_empty_segments(tmp_path):
         )
 
     assert segments == []
+
+
+async def test_synthesis_engine_prefers_synthesize_robust_when_available(tmp_path):
+    """Regression guard: synthesis engine should call robust provider path when available."""
+    provider = MagicMock()
+    provider.synthesize_robust = AsyncMock(return_value=b"audio-robust")
+    provider.synthesize_with_retry = AsyncMock(return_value=b"audio-retry")
+
+    audio_processor = MagicMock()
+    audio_processor.get_chunk_duration_ms_async = AsyncMock(return_value=120)
+
+    audio_chunks, errors, timed_segments = await synthesize_segments(
+        segments=[{"text": "Привет", "language": "ru-RU"}],
+        voice="marina",
+        voice_ru="marina",
+        voice_en="john",
+        format="mp3",
+        sample_rate="48000",
+        language="ru-RU",
+        iam_token="token",
+        folder_id="folder",
+        speed="1.0",
+        emotion="neutral",
+        style="default",
+        use_ssml=False,
+        pitch_shift=0,
+        volume=0.0,
+        yandex_client=provider,
+        audio_processor=audio_processor,
+        provider_semaphore=asyncio.Semaphore(1),
+        synthesis_batch_size=1,
+        request_id="req-robust",
+        session_id="sess-robust",
+    )
+
+    assert audio_chunks == [b"audio-robust"]
+    assert errors == []
+    assert len(timed_segments) == 1
+    provider.synthesize_robust.assert_awaited_once()
+    provider.synthesize_with_retry.assert_not_called()
+
+
+async def test_synthesis_engine_falls_back_to_synthesize_with_retry_when_robust_not_async(tmp_path):
+    """Regression guard: if robust method is missing/non-async, fallback path must remain stable."""
+    provider = MagicMock()
+    provider.synthesize_robust = None
+    provider.synthesize_with_retry = AsyncMock(return_value=b"audio-retry")
+
+    audio_processor = MagicMock()
+    audio_processor.get_chunk_duration_ms_async = AsyncMock(return_value=90)
+
+    audio_chunks, errors, timed_segments = await synthesize_segments(
+        segments=[{"text": "Hello", "language": "en-US"}],
+        voice="john",
+        voice_ru="marina",
+        voice_en="john",
+        format="mp3",
+        sample_rate="48000",
+        language="en-US",
+        iam_token="token",
+        folder_id="folder",
+        speed="1.0",
+        emotion="neutral",
+        style="default",
+        use_ssml=False,
+        pitch_shift=0,
+        volume=0.0,
+        yandex_client=provider,
+        audio_processor=audio_processor,
+        provider_semaphore=asyncio.Semaphore(1),
+        synthesis_batch_size=1,
+        request_id="req-fallback",
+        session_id="sess-fallback",
+    )
+
+    assert audio_chunks == [b"audio-retry"]
+    assert errors == []
+    assert len(timed_segments) == 1
+    provider.synthesize_with_retry.assert_awaited_once()
 
 
 async def test_text_boundary_segmentation(tmp_path):

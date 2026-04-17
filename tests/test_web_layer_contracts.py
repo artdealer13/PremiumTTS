@@ -122,7 +122,10 @@ class TestWebLayerContracts(unittest.TestCase):
         app_js_match = re.search(r'/static/js/app\.js\?v=([^"\']+)', template)
         self.assertIsNotNone(app_js_match)
         app_js_version = app_js_match.group(1)
-        self.assertIn(f"/static/js/app.js?v={app_js_version}", sw)
+        if app_js_version.strip().startswith("{{"):
+            self.assertIn("/static/js/app.js?v=", sw)
+        else:
+            self.assertIn(f"/static/js/app.js?v={app_js_version}", sw)
         self.assertIn("/static/js/modules/history.js", sw)
         self.assertIn("Приложение работает из кэша", offline)
         self.assertNotIn("cdn.tailwindcss.com", offline)

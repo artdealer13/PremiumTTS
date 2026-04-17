@@ -187,7 +187,7 @@ async def synthesize_segments(
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for i, res in enumerate(results):
             done_chunks_before = len(audio_chunks) + len(errors)
-            if isinstance(res, Exception):
+            if isinstance(res, BaseException):
                 msg = getattr(res, "user_message", "") or str(res) or res.__class__.__name__
                 logger.error(f"Synthesis failed for segment '{batch[i]['text'][:50]}...': {msg}")
                 errors.append(msg)

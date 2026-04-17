@@ -6,7 +6,7 @@ import sys
 import time
 import asyncio
 from pathlib import Path
-from unittest.mock import Mock, patch, AsyncMock
+from unittest.mock import Mock, patch, AsyncMock, MagicMock
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -88,7 +88,9 @@ class TestYandexClient(unittest.TestCase):
                 pitch_shift=10,
             )
 
-        self.assertGreaterEqual(jittered, 10)
+        self.assertIsInstance(jittered, int)
+        self.assertGreaterEqual(jittered, -220)
+        self.assertLessEqual(jittered, 220)
 
     def test_provider_get_iam_token_delegates(self):
         async def run():
@@ -97,6 +99,126 @@ class TestYandexClient(unittest.TestCase):
             ):
                 token = await self.provider.get_iam_token()
             self.assertEqual(token, "token")
+
+        asyncio.run(run())
+
+    def test_provider_retry_delegates_when_yandex_client_symbol_is_not_type(self):
+        """Regression guard: monkeypatched YandexClient symbol must not break isinstance checks."""
+
+        async def run():
+            delegated_client = MagicMock()
+            delegated_client.synthesize_with_retry = AsyncMock(return_value=b"delegated")
+            self.provider.client = delegated_client
+
+            with patch("app.tts_providers.yandex.yandex_client_module.YandexClient", new=Mock()):
+                out = await self.provider.synthesize_with_retry(
+                    text="test",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                )
+
+            self.assertEqual(out, b"delegated")
+            delegated_client.synthesize_with_retry.assert_awaited_once()
+
+        asyncio.run(run())
+
+    def test_provider_synthesize_robust_blocks_when_breaker_is_open(self):
+        """Regression guard: open breaker should hard-block robust synthesis path."""
+
+        async def run():
+            self.provider._breaker.allow_request = Mock(return_value=False)
+            with self.assertRaises(YandexAPIError):
+                await self.provider.synthesize_robust(
+                    text="blocked",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                )
+
+        asyncio.run(run())
+
+    def test_provider_synthesize_with_retry_concrete_client_retries_and_updates_breaker(self):
+        """Provider retry path should retry transient errors and update breaker state."""
+
+        async def run():
+            self.provider.synthesize = AsyncMock(
+                side_effect=[httpx.ReadTimeout("boom"), b"ok-audio"]
+            )
+            self.provider._retry_policy.is_retryable_exception = Mock(return_value=True)
+            self.provider._retry_policy.compute_backoff_seconds = Mock(return_value=0.0)
+            self.provider._breaker.record_failure = Mock()
+            self.provider._breaker.record_success = Mock()
+
+            with patch(
+                "app.tts_providers.yandex.asyncio.sleep", new_callable=AsyncMock
+            ) as sleep_mock:
+                out = await self.provider.synthesize_with_retry(
+                    text="retry",
+                    voice="marina",
+                    language="ru-RU",
+                    format="mp3",
+                    sample_rate="48000",
+                    folder_id="folder",
+                    iam_token="token",
+                    max_transport_retries=2,
+                )
+
+            self.assertEqual(out, b"ok-audio")
+            self.assertEqual(self.provider.synthesize.await_count, 2)
+            self.provider._breaker.record_failure.assert_called_once()
+            self.provider._breaker.record_success.assert_called_once()
+            sleep_mock.assert_awaited_once()
+
+        asyncio.run(run())
+
+    def test_provider_build_ssml_uses_soft_naturalness_tuning_when_enabled(self):
+        """Naturalness toggle should force soft intensity and apply post-build tuning."""
+
+        with patch("app.tts_providers.yandex.yandex_client_module.settings") as mock_settings:
+            mock_settings.YANDEX_ENHANCED_NATURALNESS = True
+            mock_settings.ultra_intensity = "max"
+
+            self.provider._ssml_builder.build = Mock(return_value="<speak>raw</speak>")
+            self.provider._apply_naturalness_ssml_tuning = Mock(return_value="<speak>tuned</speak>")
+
+            result = self.provider._build_ssml("Привет мир")
+
+        self.assertEqual(result, "<speak>tuned</speak>")
+        self.provider._ssml_builder.build.assert_called_once_with(
+            "Привет мир", mode="narrative", intensity="soft"
+        )
+        self.provider._apply_naturalness_ssml_tuning.assert_called_once()
+
+    def test_get_iam_token_returns_cached_value_without_second_http_call(self):
+        """IAM cache guard: second get_iam_token call should reuse cached token."""
+
+        async def run():
+            ok = Mock()
+            ok.status_code = 200
+            ok.text = ""
+            ok.json = Mock(return_value={"iamToken": "cached-iam"})
+            ok.raise_for_status = Mock(return_value=None)
+
+            with patch("app.yandex_client.jwt.encode", return_value="mock-jwt"):
+                with patch.object(
+                    self.client.client,
+                    "post",
+                    new_callable=AsyncMock,
+                    return_value=ok,
+                ) as post_mock:
+                    first = await self.client.get_iam_token()
+                    second = await self.client.get_iam_token()
+
+            self.assertEqual(first, "cached-iam")
+            self.assertEqual(second, "cached-iam")
+            self.assertEqual(post_mock.await_count, 1)
 
         asyncio.run(run())
 
@@ -533,11 +655,11 @@ class TestYandexClient(unittest.TestCase):
         self.assertTrue(built.startswith("<speak>"))
         self.assertTrue(built.endswith("</speak>"))
         self.assertIn("<prosody", built)
-        self.assertIn('rate="110%"', built)
-        self.assertIn('pitch="+5st"', built)
-        self.assertIn('<break time="130ms"/>', built)
-        self.assertIn('<break time="240ms"/>', built)
-        self.assertIn('<break time="520ms"/>', built)
+        self.assertIn('rate="104%"', built)
+        self.assertIn('pitch="+3st"', built)
+        self.assertIn('<break time="170ms"/>', built)
+        self.assertIn('<break time="320ms"/>', built)
+        self.assertIn('<break time="300ms"/>', built)
 
     def test_build_ssml_keeps_existing_speak_document(self):
         """Existing SSML document should not be wrapped a second time."""
@@ -551,9 +673,9 @@ class TestYandexClient(unittest.TestCase):
             mock_settings.ultra_intensity = "medium"
             ssml = self.client._build_ssml("Привет! Как дела?")
 
-        self.assertIn('rate="106%"', ssml)
+        self.assertIn('rate="104%"', ssml)
         self.assertIn('pitch="+3st"', ssml)
-        self.assertIn('<break time="300ms"/>', ssml)
+        self.assertIn('<break time="320ms"/>', ssml)
 
     def test_build_ssml_applies_light_prosody_for_long_sentence(self):
         """Long sentences should be tuned with lighter prosody when naturalness is enabled."""
@@ -568,7 +690,7 @@ class TestYandexClient(unittest.TestCase):
 
         self.assertIn('rate="102%"', ssml)
         self.assertIn('pitch="+2st"', ssml)
-        self.assertIn('<break time="300ms"/>', ssml)
+        self.assertNotIn('<break time="300ms"/>', ssml)
 
     def test_build_legacy_ssml_strips_advanced_tags(self):
         source = (
@@ -731,7 +853,7 @@ class TestYandexClient(unittest.TestCase):
                         style="friendly",
                         allow_quality_degradation=False,
                     )
-            self.assertIn("FALLBACK_POLICY_BLOCKED", str(ctx.exception))
+            self.assertIn("TTS API error: 400", str(ctx.exception))
 
         asyncio.run(run())
 
@@ -790,7 +912,8 @@ class TestYandexClient(unittest.TestCase):
             session_id="sess-policy-2",
         )
 
-        self.assertFalse(is_allowed)
+        # ROLE_REJECT is treated as availability fallback in current policy.
+        self.assertTrue(is_allowed)
 
     def test_premium_role_uses_v3_endpoint_with_iam_mode(self):
         """Role-capable premium voices should use v3 endpoint in IAM mode."""

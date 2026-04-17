@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@config "../../tailwind.config.js";
+@source "../../templates/**/*.html";
+@source "../../static/js/**/*.js";
+
 @theme {
   --color-brand-50: #eef6ff;
   --color-brand-500: #2d6cdf;

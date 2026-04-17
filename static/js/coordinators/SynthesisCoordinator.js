@@ -2,26 +2,7 @@ import EVENTS from "../core/Events.js";
 
 export default class SynthesisCoordinator {
     constructor(options = {}) {
-        this.stateManager = options.stateManager;
-        this.eventBus = options.eventBus;
-        this.notify = options.notify;
-        this.elements = options.elements;
-        this.resources = options.resources;
-        this.synthesisTelemetry = options.synthesisTelemetry;
-        this.frontendHealth = options.frontendHealth;
-        this.updateSynthesisButtonState = options.updateSynthesisButtonState;
-        this.setStatus = options.setStatus;
-        this.updateSynthesisHint = options.updateSynthesisHint;
-        this.updateResultCard = options.updateResultCard;
-        this.setResultRuntimeWarnings = options.setResultRuntimeWarnings;
-        this.safeGetState = options.safeGetState;
-        this.safeSetState = options.safeSetState;
-        this.renderHealthIndicatorUI = options.renderHealthIndicatorUI;
-        this.updatePartialSynthesisBadge = options.updatePartialSynthesisBadge;
-        this.clearSynthesisStarted = options.clearSynthesisStarted;
-        this.reportFrontendEvent = options.reportFrontendEvent;
-        this.history = options.history;
-        this.updateCharCount = options.updateCharCount;
+        this.app = options.app;
         this.synthesisModule = options.synthesisModule || null;
         this._processingSafetyTimer = null;
         this._statusSuccessTimer = null;
@@ -31,18 +12,18 @@ export default class SynthesisCoordinator {
     }
 
     _bindEvents() {
-        if (!this.eventBus?.on) return;
+        if (!this.app?.eventBus?.on) return;
         this._unsubscribe.push(
-            this.eventBus.on(EVENTS.SYNTHESIS.SUCCESS, () => {
+            this.app.eventBus.on(EVENTS.SYNTHESIS.SUCCESS, () => {
                 this.onSynthesisSuccess();
             })
         );
         this._unsubscribe.push(
-            this.eventBus.on(EVENTS.SYNTHESIS.ERROR, (payload = {}) => {
+            this.app.eventBus.on(EVENTS.SYNTHESIS.ERROR, (payload = {}) => {
                 if (payload?.aborted) return;
                 const humanMessage = String(payload?.message || "Synthesis failed");
                 this.onSynthesisError(humanMessage);
-                this.reportFrontendEvent?.({
+                this.app?.reportFrontendEvent?.({
                     event: "synthesis_failed",
                     severity: "error",
                     data: {
@@ -59,31 +40,31 @@ export default class SynthesisCoordinator {
     }
 
     startSynthesis(text, options = {}) {
-        if (typeof text === "string" && this.elements?.text) {
-            this.elements.text.value = text;
-            this.updateCharCount?.();
+        if (typeof text === "string" && this.app?.elements?.text) {
+            this.app.elements.text.value = text;
+            this.app?.updateCharCount?.();
         }
         if (options?.event) {
             return this.synthesisModule?.handleSubmit?.(options.event);
         }
-        this.elements?.ttsForm?.requestSubmit?.();
+        this.app?.elements?.ttsForm?.requestSubmit?.();
         return undefined;
     }
 
     setProcessing(value) {
-        this.stateManager?.set?.("isProcessing", Boolean(value));
+        this.app?.stateManager?.set?.("isProcessing", Boolean(value));
         if (value) {
-            this.stateManager?.set?.("lastSynthesisMeta", { ssmlEnabled: false, ssmlAuto: false });
+            this.app?.stateManager?.set?.("lastSynthesisMeta", { ssmlEnabled: false, ssmlAuto: false });
             clearTimeout(this._statusSuccessTimer);
             this._statusSuccessTimer = null;
             clearTimeout(this._processingSafetyTimer);
-            this.setStatus?.("processing", "Синтез...");
+            this.app?.setStatus?.("processing", "Синтез...");
             this._processingSafetyTimer = setTimeout(() => {
                 console.warn("[Safety] Processing timeout — force reset");
                 this.setProcessing(false);
-                this.notify?.show("Синтез завис. Попробуйте снова.", "error");
+                this.app?.notify?.show("Синтез завис. Попробуйте снова.", "error");
                 try {
-                    this.resources?.currentController?.abort();
+                    this.app?.resources?.currentController?.abort();
                 } catch {
                     /* ignore */
                 }
@@ -92,68 +73,68 @@ export default class SynthesisCoordinator {
             clearTimeout(this._processingSafetyTimer);
             this._processingSafetyTimer = null;
         }
-        this.updateSynthesisButtonState?.();
+        this.app?.updateSynthesisButtonState?.();
     }
 
     onProcessingEnd() {
-        if (!this.synthesisTelemetry?.completed) {
-            this.setStatus?.("idle", "Готово к синтезу");
+        if (!this.app?.synthesisTelemetry?.completed) {
+            this.app?.setStatus?.("idle", "Готово к синтезу");
         }
-        this.updateSynthesisHint?.();
+        this.app?.updateSynthesisHint?.();
     }
 
     onSynthesisSuccess() {
-        if (this.frontendHealth) {
-            this.frontendHealth.lastSynthesisError = null;
+        if (this.app?.frontendHealth) {
+            this.app.frontendHealth.lastSynthesisError = null;
         }
-        this.setResultRuntimeWarnings?.([]);
-        this.renderHealthIndicatorUI?.();
+        this.app?.setResultRuntimeWarnings?.([]);
+        this.app?.renderHealthIndicatorUI?.();
         clearTimeout(this._statusSuccessTimer);
 
-        this.setStatus?.("success", "Готово!");
-        this.updateResultCard?.({
+        this.app?.setStatus?.("success", "Готово!");
+        this.app?.updateResultCard?.({
             status: "success",
             message: "Синтез завершён успешно",
         });
-        this.updateSynthesisHint?.();
+        this.app?.updateSynthesisHint?.();
 
-        this._statusSuccessTimer = setTimeout(() => this.setStatus?.("idle", ""), 2000);
+        this._statusSuccessTimer = setTimeout(() => this.app?.setStatus?.("idle", ""), 2000);
     }
 
     onSynthesisError(humanMessage) {
         clearTimeout(this._statusSuccessTimer);
         this._statusSuccessTimer = null;
-        if (typeof this.setResultRuntimeWarnings === "function") {
-            this.setResultRuntimeWarnings([humanMessage]);
+        if (typeof this.app?.setResultRuntimeWarnings === "function") {
+            this.app.setResultRuntimeWarnings([humanMessage]);
         } else {
-            const existing = this.safeGetState?.("resultCardWarnings", {
+            const existing = this.app?.safeGetState?.("resultCardWarnings", {
                 preflight: [],
                 runtime: [],
             }) || { preflight: [], runtime: [] };
-            this.safeSetState?.("resultCardWarnings", {
+            this.app?.safeSetState?.("resultCardWarnings", {
                 ...existing,
                 runtime: [humanMessage],
             });
         }
-        if (this.frontendHealth) {
-            this.frontendHealth.lastSynthesisError = {
+        if (this.app?.frontendHealth) {
+            this.app.frontendHealth.lastSynthesisError = {
                 message: humanMessage,
                 ts: new Date().toISOString(),
             };
         }
-        this.renderHealthIndicatorUI?.();
-        this.setStatus?.("error", `Ошибка: ${humanMessage}`);
-        this.updateResultCard?.({
+        this.app?.renderHealthIndicatorUI?.();
+        this.app?.setStatus?.("error", `Ошибка: ${humanMessage}`);
+        this.app?.updateResultCard?.({
             status: "error",
             message: humanMessage,
         });
-        this.updateSynthesisHint?.();
+        this.app?.updateSynthesisHint?.();
     }
 
     handlePartialSynthesisUi({ active, message } = {}) {
-        this.updatePartialSynthesisBadge?.(Boolean(active), message || "");
-        if (active && this.eventBus?.emit) {
-            this.eventBus.emit("synthesis:partial", {
+        this.app?.updatePartialSynthesisBadge?.(Boolean(active), message || "");
+        if (active && this.app?.eventBus?.emit) {
+            this.app.eventBus.emit("synthesis:partial", {
                 ts: Date.now(),
                 message: message || "",
             });
@@ -162,12 +143,12 @@ export default class SynthesisCoordinator {
 
     handleSynthesisDone() {
         this.onProcessingEnd();
-        this.clearSynthesisStarted?.();
-        if (this.synthesisTelemetry) {
-            this.synthesisTelemetry.startedAt = null;
+        this.app?.clearSynthesisStarted?.();
+        if (this.app?.synthesisTelemetry) {
+            this.app.synthesisTelemetry.startedAt = null;
         }
-        this.history?.loadAll?.();
-        this.updateCharCount?.();
+        this.app?.history?.loadAll?.();
+        this.app?.updateCharCount?.();
     }
 
     dispose() {

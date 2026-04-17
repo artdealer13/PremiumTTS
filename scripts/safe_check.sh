@@ -12,10 +12,10 @@ fi
 # shellcheck source=/dev/null
 source .venv/bin/activate
 
-echo "🔎 1/4 Ruff lint"
+echo "🔎 1/5 Ruff lint"
 ruff check app tests manage.py run_app.py
 
-echo "🎨 2/4 Ruff format check (changed files only)"
+echo "🎨 2/5 Ruff format check (changed files only)"
 CHANGED_PY=$(git diff --name-only -- '*.py' || true)
 if [[ -n "${CHANGED_PY}" ]]; then
   EXISTING_CHANGED_PY=""
@@ -33,10 +33,16 @@ else
   echo "No changed Python files — format check skipped"
 fi
 
-echo "🧪 3/4 Critical mixed-mode regressions"
+echo "🧪 3/5 Critical mixed-mode regressions (backend)"
 pytest -q tests/test_mixed_language.py tests/test_mixed_golden_set.py tests/test_synthesis.py tests/test_api.py -k "mixed or golden or synthesize_v2_mixed_language_boundaries_regression"
 
-echo "🧪 4/4 Core API health"
+echo "🧪 4/5 Core API health (backend)"
 pytest -q tests/test_api.py -k "not integration"
+
+echo "🛡️ 5/5 Frontend shields (vitest regression guards + smoke tests)"
+npx vitest run tests/unit/app-state-guard.unit.test.js tests/unit/event-bus.unit.test.js tests/integration/smoke-critical-paths.smoke.test.js || {
+    echo "❌ Frontend tests failed"
+    exit 1
+}
 
 echo "✅ SAFE CHECK PASSED"
