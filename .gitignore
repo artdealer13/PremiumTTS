@@ -25,12 +25,16 @@ audio_files/*.mp3
 audio_files/*.ogg
 audio_files/*.wav
 audio_files/*.segments.json
+static/audio/*.mp3
 logs/*.log
 logs/*.log.*
 logs/*.jsonl
 logs/*.zip
 !logs/.gitkeep
 tts_database.db
+history.db
+speech.*
+demo_*.mp3
 
 # Secrets - КРИТИЧНО!
 .env

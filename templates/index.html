@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Magnolia Studio</title>
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box; }
+
+    .htmx-indicator { display: none; }
+    .htmx-request .htmx-indicator,
+    .htmx-request.htmx-indicator { display: inline-flex; }
+
+    .spin {
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 9999px;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes float { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-2px); } }
+
+    body {
+      background:
+        radial-gradient(ellipse at 25% 20%, rgba(34, 211, 238, 0.35), transparent 35%),
+        radial-gradient(ellipse at 75% 15%, rgba(168, 85, 247, 0.28), transparent 40%),
+        radial-gradient(ellipse at 50% 95%, rgba(14, 165, 233, 0.18), transparent 45%),
+        linear-gradient(180deg, #020817 0%, #0f1729 50%, #020817 100%);
+      background-attachment: fixed;
+    }
+
+    .main-shell {
+      max-width: 42rem;
+      transition: max-width 180ms ease;
+    }
+    .main-shell.is-wide { max-width: 56rem; }
+
+    .app-card {
+      position: relative;
+      overflow: hidden;
+      background:
+        linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(15, 23, 42, 0.85)),
+        linear-gradient(120deg, rgba(34, 211, 238, 0.06), rgba(168, 85, 247, 0.04));
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.05),
+        0 0 60px rgba(34, 211, 238, 0.15),
+        0 16px 68px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(24px);
+      transition: all 280ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .app-card:hover {
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 0 80px rgba(34, 211, 238, 0.22),
+        0 20px 80px rgba(0, 0, 0, 0.60);
+    }
+
+    .app-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 1.5px;
+      background: linear-gradient(90deg, transparent 0%, rgba(34, 211, 238, 0.9) 20%, rgba(168, 85, 247, 0.7) 50%, rgba(34, 211, 238, 0.9) 80%, transparent 100%);
+      opacity: 0.8;
+    }
+
+    .app-card.is-wide { padding: 2rem; }
+
+    .glass-field {
+      box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.04);
+    }
+
+    .primary-action {
+      background: linear-gradient(135deg, #22d3ee 0%, #06b6d4 35%, #a78bfa 100%);
+      box-shadow:
+        0 0 30px rgba(34, 211, 238, 0.5),
+        0 12px 48px rgba(34, 211, 238, 0.4),
+        inset 0 1px 0 rgba(255, 255, 255, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      transition: all 280ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .primary-action:hover {
+      box-shadow:
+        0 0 50px rgba(34, 211, 238, 0.65),
+        0 20px 72px rgba(34, 211, 238, 0.55),
+        inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      transform: translateY(-2px);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .primary-action:active {
+      transform: translateY(-1px);
+      box-shadow:
+        0 0 30px rgba(34, 211, 238, 0.4),
+        0 8px 32px rgba(34, 211, 238, 0.3),
+        inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    }
+
+    h1 {
+      animation: float 3s ease-in-out infinite;
+    }
+
+    input, textarea, select {
+      transition: all 200ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    input:focus, textarea:focus, select:focus {
+      box-shadow: inset 0 0 0 2px rgba(34, 211, 238, 0.5), inset 0 0 12px rgba(34, 211, 238, 0.15);
+      background-color: rgba(15, 23, 42, 0.6);
+    }
+
+    textarea {
+      scrollbar-color: rgba(34, 211, 238, 0.3) rgba(15, 23, 42, 0.4);
+      scrollbar-width: thin;
+    }
+
+    textarea::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    textarea::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+
+    textarea::-webkit-scrollbar-thumb {
+      background: rgba(34, 211, 238, 0.3);
+      border-radius: 3px;
+    }
+
+    textarea::-webkit-scrollbar-thumb:hover {
+      background: rgba(34, 211, 238, 0.5);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 6px;
+      border-radius: 5px;
+      background: linear-gradient(to right, rgba(34, 211, 238, 0.2), rgba(168, 85, 247, 0.2));
+      outline: none;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #22d3ee 0%, #7c3aed 100%);
+      cursor: pointer;
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.5), inset 0 1px 2px rgba(255, 255, 255, 0.3);
+      transition: all 200ms ease;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      box-shadow: 0 0 20px rgba(34, 211, 238, 0.7), inset 0 1px 2px rgba(255, 255, 255, 0.3);
+      transform: scale(1.15);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #22d3ee 0%, #7c3aed 100%);
+      cursor: pointer;
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.5), inset 0 1px 2px rgba(255, 255, 255, 0.3);
+      transition: all 200ms ease;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    input[type="range"]::-moz-range-thumb:hover {
+      box-shadow: 0 0 20px rgba(34, 211, 238, 0.7), inset 0 1px 2px rgba(255, 255, 255, 0.3);
+      transform: scale(1.15);
+    }
+
+    input[type="range"]::-moz-range-track {
+      background: transparent;
+      border: none;
+    }
+
+    @media (max-width: 640px) {
+      .app-card.is-wide { padding: 1.5rem; }
+      body { background-attachment: scroll; }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+  <main id="main-shell" class="main-shell mx-auto flex min-h-screen items-center px-5 py-10">
+    <section id="app-card" class="app-card w-full rounded-3xl border border-cyan-400/20 p-6 shadow-2xl shadow-black/30">
+
+      <!-- Заголовок -->
+      <div class="mb-6 space-y-1">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h1 class="bg-gradient-to-r from-cyan-300 via-cyan-100 to-violet-400 bg-clip-text text-3xl font-bold tracking-tight text-transparent" style="filter: drop-shadow(0 0 20px rgba(34, 211, 238, 0.4));">
+            Magnolia Studio
+          </h1>
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <button type="button"
+                    id="layout-toggle"
+                    class="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-2 py-1 text-xs font-medium text-cyan-200 shadow-sm shadow-cyan-950/40 transition hover:border-cyan-300/60 hover:bg-cyan-400/15 hover:text-cyan-100"
+                    aria-pressed="false">
+              Шире
+            </button>
+            <a href="/history" class="text-xs text-slate-400 hover:text-cyan-400 transition">История аудио &rarr;</a>
+          </div>
+        </div>
+        <p class="text-sm text-slate-400">
+          Профессиональный синтез речи с высококачественными голосами
+        </p>
+      </div>
+
+      <!-- Форма -->
+      <form id="tts-form"
+            hx-post="/synthesize"
+            hx-target="#result-area"
+            hx-swap="innerHTML"
+            hx-indicator="#spinner"
+            hx-encoding="multipart/form-data"
+            class="space-y-4">
+
+        <!-- Текстовое поле -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label for="text-input" class="text-xs text-slate-400">
+              Текст для озвучки <span class="text-slate-600">(до 2000 символов)</span>
+            </label>
+            <!-- Загрузка из файла .txt -->
+            <label class="cursor-pointer rounded-lg border border-slate-700/80 bg-slate-950/40 px-2 py-1 text-xs text-slate-400 transition hover:border-cyan-400/50 hover:text-cyan-100">
+              Загрузить .txt
+              <input type="file" name="file" accept=".txt" id="file-input" class="hidden">
+            </label>
+          </div>
+          <textarea id="text-input"
+                    name="text"
+                    rows="7"
+                    maxlength="2000"
+                    autofocus
+                    placeholder="Введите текст для синтеза речи или загрузите файл .txt..."
+                    class="glass-field w-full resize-none rounded-2xl border border-slate-700/80 bg-slate-950/80 p-4 text-[15px] leading-relaxed text-slate-100 placeholder:text-slate-500 shadow-inner shadow-black/20 transition focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/20"></textarea>
+          <div class="mt-1 flex items-center justify-between text-xs text-slate-600">
+            <span id="file-name" class="text-cyan-400 hidden"></span>
+            <span class="ml-auto"><span id="char-count">0</span> / 2000</span>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <button type="button"
+                    data-demo-text="Добро пожаловать в Magnolia Studio. Это приложение помогает быстро превратить текст в аккуратную озвучку и сохранить результат в формате MP3."
+                    class="demo-text rounded-xl border border-slate-700/80 bg-gradient-to-br from-slate-900/80 to-slate-800/40 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/70 hover:text-cyan-100 hover:from-slate-800/80 hover:to-slate-700/50">
+              📄 Диктор
+            </button>
+            <button type="button"
+                    data-demo-text="— Привет! Ты уже подготовила демонстрацию? — Да, осталось только проверить звук и открыть историю аудио."
+                    class="demo-text rounded-xl border border-slate-700/80 bg-gradient-to-br from-slate-900/80 to-slate-800/40 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/70 hover:text-cyan-100 hover:from-slate-800/80 hover:to-slate-700/50">
+              💬 Диалог
+            </button>
+            <button type="button"
+                    data-demo-text="Синтез речи применяется в обучающих материалах, аудиогидах и сервисах доступности. Пользователь вводит текст, а система подготавливает его и возвращает готовый аудиофайл."
+                    class="demo-text rounded-xl border border-slate-700/80 bg-gradient-to-br from-slate-900/80 to-slate-800/40 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/70 hover:text-cyan-100 hover:from-slate-800/80 hover:to-slate-700/50">
+              📚 Курсовая
+            </button>
+            <button type="button"
+                    data-demo-text="По данным теста, качество подготовки текста выросло на 15 процентов. Система корректно обрабатывает договор, каталог и короткие паузы между предложениями."
+                    class="demo-text rounded-xl border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-xs text-slate-300 transition hover:border-cyan-400/50 hover:text-white">
+              Качество
+            </button>
+          </div>
+        </div>
+
+        <input type="hidden" name="tts_source" value="yandex">
+
+        <!-- Голос и стиль -->
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label for="voice" class="block text-xs mb-1 text-slate-400">Голос</label>
+            <select name="voice" id="voice"
+                    class="glass-field w-full rounded-xl border border-slate-700/80 bg-slate-950/80 p-2 text-sm text-slate-100 transition focus:border-cyan-400 focus:outline-none">
+              {% for v in voices %}
+                <option value="{{ v.id }}">{{ v.label }}</option>
+              {% endfor %}
+            </select>
+            <p class="mt-1 text-[11px] leading-relaxed text-slate-500">
+              Только отобранные варианты, без слабых и лишних голосов.
+            </p>
+          </div>
+          <div>
+            <label for="role" class="block text-xs mb-1 text-slate-400">Стиль речи</label>
+            <select name="role" id="role"
+                    class="glass-field w-full rounded-xl border border-slate-700/80 bg-slate-950/80 p-2 text-sm text-slate-100 transition focus:border-cyan-400 focus:outline-none">
+              <option value="">Автоматически</option>
+            </select>
+            <p class="mt-1 text-[11px] leading-relaxed text-slate-500">
+              Автоматический режим показывает только роли, доступные выбранному голосу.
+            </p>
+          </div>
+        </div>
+
+        <!-- Скорость речи -->
+        <div>
+          <label for="speed" class="flex items-center justify-between text-xs text-slate-400 mb-1">
+            <span>Скорость речи</span>
+            <span id="speed-label" class="text-slate-300 font-mono">1.0×</span>
+          </label>
+          <input type="range" name="speed" id="speed"
+                 min="0.7" max="1.3" step="0.05" value="1.0"
+                 class="w-full accent-cyan-500">
+          <div class="flex justify-between text-[10px] text-slate-600 mt-0.5">
+            <span>Медленно (0.7×)</span>
+            <span>Нормально (1.0×)</span>
+            <span>Быстро (1.3×)</span>
+          </div>
+        </div>
+
+        <input type="hidden" name="mode" value="simple">
+
+        <button type="submit"
+                id="submit-btn"
+                class="primary-action w-full inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-4 text-sm font-semibold text-slate-950 transition active:scale-95">
+          <span id="submit-text">Синтезировать речь</span>
+          <span id="spinner" class="htmx-indicator inline-flex items-center gap-1 text-slate-950">
+            <span class="spin border-slate-950/30 border-t-slate-950"></span>
+            <span class="text-xs">Обработка...</span>
+          </span>
+        </button>
+      </form>
+
+      <!-- ЗАГРУЗКА АУДИО В БИБЛИОТЕКУ -->
+      <form id="upload-form"
+            hx-post="/upload_audio"
+            hx-target="#result-area"
+            hx-swap="innerHTML"
+            hx-indicator="#upload-spinner"
+            hx-encoding="multipart/form-data"
+            class="mt-8 space-y-5 border-t border-slate-700/30 pt-8">
+
+        <div>
+          <h3 class="text-xs uppercase tracking-widest font-semibold text-slate-400 mb-5">
+            Или добавьте готовое аудио
+          </h3>
+
+          <!-- STEP 1: Upload File -->
+          <div class="space-y-2">
+            <label for="audio-file" class="block text-xs font-medium text-slate-300">
+              <span class="inline-flex items-center gap-2 text-cyan-400">
+                <span class="text-lg">1</span>
+                Выберите MP3 файл
+              </span>
+            </label>
+            <div class="relative">
+              <input type="file"
+                     id="audio-file"
+                     name="file"
+                     accept=".mp3"
+                     required
+                     class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                     onchange="updateFileName()">
+              <div id="file-zone" class="flex items-center justify-between gap-3 rounded-2xl border-2 border-dashed border-slate-600/50 bg-gradient-to-br from-slate-900/30 to-slate-800/20 px-4 py-3.5 transition hover:border-cyan-500/50 hover:bg-slate-900/40 cursor-pointer">
+                <div class="flex items-center gap-3">
+                  <span id="file-icon" class="text-2xl">📂</span>
+                  <div>
+                    <span id="file-name" class="block text-sm font-medium text-slate-200">Нажмите чтобы выбрать</span>
+                    <span class="block text-xs text-slate-500 mt-0.5">до 50 МБ</span>
+                  </div>
+                </div>
+                <span id="file-check" class="text-cyan-400 text-xl hidden">✓</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- STEP 2: Add Text -->
+          <div class="space-y-2 mt-6">
+            <label for="upload-text" class="block text-xs font-medium text-slate-300">
+              <span class="inline-flex items-center gap-2 text-cyan-400">
+                <span class="text-lg">2</span>
+                Добавьте текст
+              </span>
+            </label>
+            <textarea id="upload-text"
+                      name="text"
+                      maxlength="2000"
+                      placeholder="Текст который озвучен в этом файле..."
+                      class="w-full resize-none rounded-2xl border border-slate-700/60 bg-gradient-to-br from-slate-950/40 to-slate-900/30 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-cyan-400/70 focus:outline-none focus:ring-1 focus:ring-cyan-400/30"
+                      rows="3"></textarea>
+            <p class="text-xs text-slate-500">Нужно для поиска в истории</p>
+          </div>
+
+          <!-- Source (optional, minimal) -->
+          <input type="hidden" name="source" value="uploaded">
+
+          <!-- UPLOAD BUTTON -->
+          <button type="submit"
+                  id="upload-btn"
+                  class="primary-action mt-6 w-full inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-4 text-sm font-semibold text-slate-950 transition active:scale-95">
+            <span id="upload-text-btn">✨ Добавить в библиотеку</span>
+            <span id="upload-spinner" class="htmx-indicator inline-flex items-center gap-1 text-slate-950">
+              <span class="spin border-slate-950/30 border-t-slate-950"></span>
+            </span>
+          </button>
+        </div>
+      </form>
+
+      <!-- Результат -->
+      <div id="result-area" class="mt-5"></div>
+    </section>
+  </main>
+
+  <script>
+    // Переключатель ширины главной карточки
+    const layoutKey = 'magnoliaMainLayout';
+    const mainShell = document.getElementById('main-shell');
+    const appCard = document.getElementById('app-card');
+    const layoutToggle = document.getElementById('layout-toggle');
+    const textarea = document.getElementById('text-input');
+    const counter  = document.getElementById('char-count');
+
+    function getSavedLayoutMode() {
+      try {
+        return localStorage.getItem(layoutKey) === 'wide' ? 'wide' : 'compact';
+      } catch {
+        return 'compact';
+      }
+    }
+
+    function saveLayoutMode(mode) {
+      try {
+        localStorage.setItem(layoutKey, mode);
+      } catch {
+        // Без localStorage переключатель всё равно работает до перезагрузки.
+      }
+    }
+
+    function applyLayoutMode(mode) {
+      const isWide = mode === 'wide';
+      mainShell?.classList.toggle('is-wide', isWide);
+      appCard?.classList.toggle('is-wide', isWide);
+      if (textarea) {
+        textarea.rows = isWide ? 9 : 7;
+      }
+      if (layoutToggle) {
+        layoutToggle.textContent = isWide ? 'Компактно' : 'Шире';
+        layoutToggle.setAttribute('aria-pressed', String(isWide));
+      }
+    }
+
+    // Счётчик символов
+    applyLayoutMode(getSavedLayoutMode());
+
+    if (layoutToggle) {
+      layoutToggle.addEventListener('click', () => {
+        const nextMode = mainShell?.classList.contains('is-wide') ? 'compact' : 'wide';
+        saveLayoutMode(nextMode);
+        applyLayoutMode(nextMode);
+      });
+    }
+
+    if (textarea && counter) {
+      textarea.addEventListener('input', () => {
+        counter.textContent = textarea.value.length;
+      });
+      // Ctrl+Enter to submit
+      textarea.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          document.getElementById('tts-form')?.requestSubmit();
+        }
+      });
+    }
+
+    document.querySelectorAll('.demo-text').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (!textarea || !counter) return;
+        textarea.value = button.dataset.demoText || '';
+        counter.textContent = textarea.value.length;
+        textarea.focus();
+      });
+    });
+
+    // Слайдер скорости
+    const speedSlider = document.getElementById('speed');
+    const speedLabel  = document.getElementById('speed-label');
+    if (speedSlider && speedLabel) {
+      speedSlider.addEventListener('input', () => {
+        speedLabel.textContent = parseFloat(speedSlider.value).toFixed(2) + '×';
+      });
+    }
+
+    // Загрузка текста из .txt файла
+    const fileInput = document.getElementById('file-input');
+    const fileNameEl = document.getElementById('file-name');
+    if (fileInput) {
+      fileInput.addEventListener('change', function () {
+        const f = this.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = function (e) {
+          const content = e.target.result;
+          if (textarea) {
+            textarea.value = content.slice(0, 2000);
+            counter.textContent = textarea.value.length;
+          }
+          if (fileNameEl) {
+            fileNameEl.textContent = 'Загружено: ' + f.name;
+            fileNameEl.classList.remove('hidden');
+          }
+        };
+        reader.readAsText(f, 'UTF-8');
+      });
+    }
+
+    // Русские названия стилей речи
+    const roleNames = {
+      'neutral':  'Нейтральный',
+      'friendly': 'Дружелюбный',
+      'good':     'Позитивный',
+      'strict':   'Строгий',
+      'calm':     'Спокойный',
+      'evil':     'Суровый',
+    };
+
+    // Подгружаем стили для выбранного голоса
+    const voices     = {{ voices|tojson|safe }};
+    const voiceSel   = document.getElementById('voice');
+    const roleSel    = document.getElementById('role');
+
+    function refreshRoles() {
+      if (!roleSel || !voiceSel) return;
+      const v = voices.find(x => x.id === voiceSel.value) || voices[0];
+      roleSel.innerHTML = '<option value="">Автоматически</option>';
+      if (!v) return;
+      v.roles.forEach(function (role) {
+        const opt = document.createElement('option');
+        opt.value = role;
+        opt.textContent = roleNames[role] || role;
+        roleSel.appendChild(opt);
+      });
+    }
+    if (voiceSel && roleSel) {
+      refreshRoles();
+      voiceSel.addEventListener('change', refreshRoles);
+    }
+
+    // Обновление имени файла при выборе
+    function updateFileName() {
+      const fileInput = document.getElementById('audio-file');
+      const fileNameSpan = document.getElementById('file-name');
+      const fileCheck = document.getElementById('file-check');
+      const fileZone = document.getElementById('file-zone');
+      const fileIcon = document.getElementById('file-icon');
+
+      if (fileInput && fileInput.files && fileInput.files[0]) {
+        const fileName = fileInput.files[0].name.replace(/\.mp3$/i, '');
+        const fileSizeMB = (fileInput.files[0].size / (1024 * 1024)).toFixed(1);
+        fileNameSpan.textContent = `🎵 ${fileName}`;
+        fileCheck?.classList.remove('hidden');
+        fileIcon.textContent = '✓';
+        fileZone?.classList.add('border-cyan-400/60', 'bg-slate-900/20');
+        fileZone?.classList.remove('border-slate-600/50', 'bg-gradient-to-br', 'from-slate-900/30', 'to-slate-800/20');
+      } else {
+        fileNameSpan.textContent = 'Нажмите чтобы выбрать';
+        fileCheck?.classList.add('hidden');
+        fileIcon.textContent = '📂';
+        fileZone?.classList.remove('border-cyan-400/60', 'bg-slate-900/20');
+        fileZone?.classList.add('border-slate-600/50', 'bg-gradient-to-br', 'from-slate-900/30', 'to-slate-800/20');
+      }
+    }
+
+    // Button state during HTMX request
+    document.addEventListener('htmx:beforeRequest', (e) => {
+      const btn = document.getElementById('submit-btn');
+      if (btn && e.detail.target.id === 'result-area') {
+        btn.disabled = true;
+        btn.style.opacity = '0.6';
+      }
+    });
+    document.addEventListener('htmx:afterSwap', (e) => {
+      const btn = document.getElementById('submit-btn');
+      if (btn && e.detail.target.id === 'result-area') {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+      }
+    });
+
+    // HTMX: показываем ошибки API
+    document.body.addEventListener('htmx:responseError', function (e) {
+      const area = document.getElementById('result-area');
+      if (area) {
+        area.innerHTML = e.detail.xhr.responseText ||
+          '<div class="rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-200">Ошибка: неизвестная ошибка</div>';
+      }
+      const btn = document.getElementById('submit-btn');
+      if (btn) {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+      }
+    });
+  </script>
+</body>
+</html>

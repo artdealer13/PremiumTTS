@@ -1,23 +1,40 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python -m pytest:*)",
-      "Bash(pip show:*)",
-      "Bash(source:*)",
-      "Bash(pip install:*)",
-      "Bash(python3:*)",
-      "Bash(chmod:*)",
-      "Bash(bash -n /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/scripts/setup_ubuntu.sh)",
-      "Bash(ls:*)",
-      "Bash(python:*)",
-      "WebFetch(domain:cloud.yandex.com)",
-      "WebFetch(domain:yandex.cloud)",
-      "WebSearch",
-      "WebFetch(domain:github.com)",
-      "WebFetch(domain:raw.githubusercontent.com)",
-      "WebFetch(domain:voximplant.com)",
-      "WebFetch(domain:tech.yandex.com)",
-      "WebFetch(domain:developers.sber.ru)"
+      "Bash(.venv/bin/python -m pytest tests/ -v --tb=short)",
+      "Bash(.venv/bin/python -m py_compile app/main.py app/yandex_client.py app/database.py app/config.py app/constants.py)",
+      "Bash(.venv/bin/python -c ' *)",
+      "Bash(.venv/bin/python -m pytest tests/ -q)",
+      "Bash(python -m pytest tests/test_unit.py -v)",
+      "Bash(python -m pytest tests/ -v --ignore=tests/test_synthesize_path_a.py)",
+      "Bash(python -m pytest tests/ -v --ignore=tests/test_synthesize_path_a.py -q)",
+      "Bash(python -m pytest tests/ --ignore=tests/test_synthesize_path_a.py -q)",
+      "Bash(python3 -m py_compile app/main.py app/config.py)",
+      "Bash(python3 test_audio_quality.py)",
+      "Bash(ffmpeg -version)",
+      "Bash(brew update *)",
+      "Bash(brew upgrade *)",
+      "Bash(python3 -m py_compile app/main.py)",
+      "Bash(python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload)",
+      "Bash(curl -s http://127.0.0.1:8000/)",
+      "Bash(pkill -f \"uvicorn app.main\")",
+      "Bash(pkill -f \"uvicorn\")",
+      "Bash(python -m uvicorn app.main:app --host 127.0.0.1 --port 8000)",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/synthesize -H 'Content-Type: application/x-www-form-urlencoded' -d 'text=Привет мир&voice=lera&role=neutral&speed=1.0&mode=simple')",
+      "Bash(cat > *)",
+      "Bash(awk '{print $9, \"\\(\" $5 \"\\)\"}')",
+      "Bash(curl -s http://127.0.0.1:8000/synthesize -X POST -H 'Content-Type: application/x-www-form-urlencoded' -d 'text=Тест&voice=lera&role=neutral&speed=1.0&mode=simple')",
+      "Bash(python -m py_compile app/main.py)",
+      "Bash(python -m py_compile /Users/kate/PYTHON+POSTGRESQL/TTS/PremiumTTS/templates/index.html)",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/synthesize -H 'Content-Type: application/x-www-form-urlencoded' -d 'text=Привет&voice=lera&role=neutral&speed=1.0&tts_source=yandex')",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/synthesize -F 'text=Привет мир' -F voice=masha -F role=neutral -F speed=1.0 -F tts_source=sberbank -H 'HX-Request: true')",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/synthesize -F text=Привет -F voice=lera -F role=neutral -F speed=1.0 -F tts_source=yandex -H 'HX-Request: true')",
+      "Bash(curl -s -X POST http://127.0.0.1:8000/synthesize -F 'text=Привет мир' -F voice=lera -F role=neutral -F speed=1.0 -H 'HX-Request: true')",
+      "Bash(curl -s http://127.0.0.1:8000/history)",
+      "Bash(git add *)"
+    ],
+    "additionalDirectories": [
+      "/tmp"
     ]
   }
 }

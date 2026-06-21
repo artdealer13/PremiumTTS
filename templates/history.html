@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>История аудио — Magnolia Studio</title>
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="icon" href="data:,">
+  <style>
+    body {
+      background:
+        radial-gradient(ellipse at 25% 20%, rgba(34, 211, 238, 0.35), transparent 35%),
+        radial-gradient(ellipse at 75% 15%, rgba(168, 85, 247, 0.28), transparent 40%),
+        radial-gradient(ellipse at 50% 95%, rgba(14, 165, 233, 0.18), transparent 45%),
+        linear-gradient(180deg, #020817 0%, #0f1729 50%, #020817 100%);
+      background-attachment: fixed;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+  <main class="mx-auto max-w-2xl px-5 py-10">
+
+    <!-- Шапка -->
+    <div class="mb-8 flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-semibold">История аудио</h1>
+        <p class="mt-1 text-sm text-slate-400">Все ваши синтезы и загруженные файлы</p>
+      </div>
+      <div class="flex gap-2">
+        <button hx-delete="/history/clear"
+                hx-confirm="Очистить историю?"
+                onclick="location.reload()"
+                class="px-3 py-1.5 text-xs border border-slate-700 rounded text-slate-400 hover:text-red-400 transition">
+          Очистить
+        </button>
+        <a href="/" class="px-3 py-1.5 text-xs border border-slate-700 rounded text-slate-400 hover:text-white transition">
+          ← Назад
+        </a>
+      </div>
+    </div>
+
+    <!-- Поиск -->
+    <form method="get" action="/history" class="mb-6 flex gap-2">
+      <input type="text" name="q" value="{{ query or '' }}"
+             placeholder="Найти в истории..."
+             class="flex-1 rounded border border-slate-700 bg-slate-900/50 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none transition">
+      <button type="submit" class="px-4 py-2 text-xs border border-slate-700 rounded text-slate-400 hover:text-white transition">
+        Найти
+      </button>
+      {% if query %}
+      <a href="/history" class="px-3 py-2 text-xs border border-slate-700 rounded text-slate-400">✕</a>
+      {% endif %}
+    </form>
+
+    <!-- История -->
+    <div class="space-y-3">
+      {% if error %}
+      <div class="p-3 text-sm text-red-400 rounded border border-red-800/30 bg-red-950/15">
+        Ошибка: {{ error }}
+      </div>
+
+      {% elif not matches %}
+      <div class="py-12 text-center text-slate-500">
+        <p class="text-3xl mb-2">🎙</p>
+        <p>История пока пуста</p>
+        <p class="text-xs mt-2">Синтезируйте текст — он появится здесь</p>
+      </div>
+
+      {% else %}
+      {% for m in matches %}
+      <div class="rounded border border-slate-700/50 bg-slate-900/40 p-4 hover:bg-slate-900/60 transition">
+        <!-- Текст и метаданные -->
+        <p class="text-sm text-slate-300 mb-2">
+          🎵 {{ m.text[:80] or "—" }}{% if m.text|length > 80 %}...{% endif %}
+        </p>
+        <p class="text-xs text-slate-500 mb-3">
+          {{ m.voice or "авто" }}
+          {% if m.role %} · {{ m.role }}{% endif %}
+          {% if m.ts %} · {{ m.ts[:10] }}{% endif %}
+        </p>
+
+        <!-- Плеер и кнопки -->
+        {% if m.audio_url %}
+        <div class="space-y-2">
+          <!-- HTML5 плеер -->
+          <audio controls class="w-full rounded bg-slate-900/60 accent-cyan-400" src="{{ m.audio_url }}"></audio>
+
+          <!-- Кнопки -->
+          <div class="flex gap-2">
+            <!-- Скачать -->
+            <a href="{{ m.audio_url }}" download
+               class="px-2 py-1 text-xs border border-slate-700 rounded text-slate-400 hover:text-cyan-300 transition">
+              ⬇️ Скачать
+            </a>
+
+            <!-- Удалить -->
+            {% if m.id %}
+            <button hx-delete="/history/{{ m.id }}"
+                    hx-target="closest div"
+                    hx-swap="outerHTML swap:200ms"
+                    hx-confirm="Удалить?"
+                    class="px-2 py-1 text-xs border border-slate-700 rounded text-slate-400 hover:text-red-400 transition">
+              ✕ Удалить
+            </button>
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+
+      <p class="text-xs text-slate-600 mt-4">Записей: {{ matches|length }}</p>
+      {% endif %}
+    </div>
+
+  </main>
+</body>
+</html>

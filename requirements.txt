@@ -1,2 +1,7 @@
--r config/requirements.txt
-asgi-correlation-id==4.3.4
+fastapi
+uvicorn
+httpx
+python-dotenv
+jinja2
+python-multipart
+pydantic-settings

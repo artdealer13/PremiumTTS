@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Настройки — Magnolia Studio</title>
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="icon" href="data:,">
+  <style>
+    .htmx-indicator { display: none; }
+    .htmx-request .htmx-indicator,
+    .htmx-request.htmx-indicator { display: inline-flex; }
+    .spin {
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 9999px;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    body {
+      background:
+        radial-gradient(circle at 18% 16%, rgba(34, 211, 238, 0.14), transparent 28rem),
+        radial-gradient(circle at 82% 18%, rgba(168, 85, 247, 0.10), transparent 26rem),
+        linear-gradient(180deg, #020617 0%, #0f172a 55%, #020617 100%);
+    }
+    .page-shell { animation: page-enter 260ms ease-out both; }
+    .soft-card {
+      backdrop-filter: blur(14px);
+      box-shadow: 0 18px 54px rgba(0, 0, 0, 0.24);
+      transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+    }
+    .soft-card:hover {
+      border-color: rgba(34, 211, 238, 0.22);
+      box-shadow: 0 22px 62px rgba(8, 47, 73, 0.20);
+    }
+    @keyframes page-enter {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .page-shell { animation: none; }
+      .soft-card { transition: none; }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+<main class="page-shell mx-auto max-w-xl px-5 py-10 space-y-6">
+
+  <!-- Шапка -->
+  <div class="flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-semibold">Подключение</h1>
+      <p class="mt-0.5 text-xs text-slate-500">Ключи Yandex SpeechKit сохраняются локально в <code class="text-slate-400">.env</code></p>
+    </div>
+    <a href="/" class="rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-400 hover:text-white transition">&larr; Главная</a>
+  </div>
+
+  <!-- Статус подключения -->
+  <div class="grid grid-cols-2 gap-3">
+    <div class="soft-card flex items-center gap-3 rounded-xl border
+      {% if api_key_set %}border-emerald-800/40 bg-emerald-950/20{% else %}border-red-800/40 bg-red-950/20{% endif %} px-4 py-3">
+      <span class="text-lg {% if api_key_set %}text-emerald-400{% else %}text-red-400{% endif %}">
+        {% if api_key_set %}✓{% else %}✗{% endif %}
+      </span>
+      <div>
+        <p class="text-xs font-medium text-slate-300">API-ключ</p>
+        <p class="text-[11px] {% if api_key_set %}text-emerald-600{% else %}text-red-500{% endif %}">
+          {% if api_key_set %}задан{% else %}не задан — синтез не работает{% endif %}
+        </p>
+      </div>
+    </div>
+    <div class="soft-card flex items-center gap-3 rounded-xl border
+      {% if folder_id_set %}border-emerald-800/40 bg-emerald-950/20{% else %}border-red-800/40 bg-red-950/20{% endif %} px-4 py-3">
+      <span class="text-lg {% if folder_id_set %}text-emerald-400{% else %}text-red-400{% endif %}">
+        {% if folder_id_set %}✓{% else %}✗{% endif %}
+      </span>
+      <div>
+        <p class="text-xs font-medium text-slate-300">Folder ID</p>
+        <p class="text-[11px] {% if folder_id_set %}text-emerald-600{% else %}text-red-500{% endif %}">
+          {% if folder_id_set %}задан{% else %}не задан — синтез не работает{% endif %}
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Форма -->
+  <form hx-post="/setup/save"
+        hx-target="#save-result"
+        hx-swap="innerHTML"
+        hx-encoding="multipart/form-data"
+        class="space-y-5">
+
+    <!-- ── Yandex Cloud ── -->
+    <div class="soft-card rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-slate-300">Yandex SpeechKit</h2>
+        <a href="https://console.yandex.cloud/" target="_blank"
+           class="text-[11px] text-cyan-500 hover:text-cyan-400 transition">
+          Открыть консоль &rarr;
+        </a>
+      </div>
+
+      <!-- API Key -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label class="text-xs text-slate-400">
+            API-ключ сервисного аккаунта
+            <span class="text-red-400 ml-1">*</span>
+          </label>
+          {% if api_key_set %}
+          <span class="text-[10px] text-emerald-500 border border-emerald-800/40 rounded-full px-2 py-0.5">● задан</span>
+          {% else %}
+          <span class="text-[10px] text-red-500 border border-red-800/40 rounded-full px-2 py-0.5">● не задан</span>
+          {% endif %}
+        </div>
+        <div class="relative">
+          <input type="password" id="api-key-input" name="yandex_api_key"
+                 placeholder="{% if api_key_set %}Оставьте пустым, чтобы не менять{% else %}AQVN...{% endif %}"
+                 autocomplete="off"
+                 class="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 pr-10 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/20">
+          <button type="button" onclick="toggleVisibility('api-key-input', this)"
+                  class="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 text-xs select-none">
+            Показать
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-600">
+          Консоль → Сервисные аккаунты → выберите аккаунт → API-ключи → Создать
+        </p>
+      </div>
+
+      <!-- Folder ID -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label class="text-xs text-slate-400">
+            Folder ID (идентификатор каталога)
+            <span class="text-red-400 ml-1">*</span>
+          </label>
+          {% if folder_id_set %}
+          <span class="text-[10px] text-emerald-500 border border-emerald-800/40 rounded-full px-2 py-0.5">● задан</span>
+          {% else %}
+          <span class="text-[10px] text-red-500 border border-red-800/40 rounded-full px-2 py-0.5">● не задан</span>
+          {% endif %}
+        </div>
+        <div class="relative">
+          <input type="password" id="folder-id-input" name="yandex_folder_id"
+                 placeholder="{% if folder_id_set %}Оставьте пустым, чтобы не менять{% else %}b1g...{% endif %}"
+                 autocomplete="off"
+                 class="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 pr-10 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/20">
+          <button type="button" onclick="toggleVisibility('folder-id-input', this)"
+                  class="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 text-xs select-none">
+            Показать
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-600">
+          Консоль → Главная страница → ID каталога (вверху страницы)
+        </p>
+      </div>
+    </div>
+
+    <!-- Сохранить -->
+    <div class="flex items-center gap-4">
+      <button type="submit"
+              id="save-btn"
+              class="flex-1 h-11 rounded-2xl bg-cyan-500 text-sm font-semibold text-slate-950 hover:bg-cyan-400 active:scale-95 transition inline-flex items-center justify-center gap-2">
+        <span>Сохранить настройки</span>
+        <span id="save-spinner" class="htmx-indicator inline-flex items-center gap-1 text-slate-950">
+          <span class="spin border-slate-950/30 border-t-slate-950"></span>
+        </span>
+      </button>
+      <a href="/admin" class="text-xs text-slate-600 hover:text-slate-400 transition">Служебная панель</a>
+    </div>
+
+    <div id="save-result" class="min-h-[1.5rem]"></div>
+  </form>
+
+  <!-- Подсказка: где взять ключи -->
+  <details class="soft-card rounded-2xl border border-slate-800 bg-slate-900/40 p-5">
+    <summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-300">
+      Где взять ключи
+    </summary>
+    <div class="mt-3 space-y-3">
+      <ol class="space-y-2 text-xs text-slate-400 list-decimal list-inside">
+        <li>
+          Откройте
+          <a href="https://console.yandex.cloud/" target="_blank" class="text-cyan-500 hover:underline">console.yandex.cloud</a>
+          → войдите в аккаунт
+        </li>
+        <li>
+          Перейдите в каталог → скопируйте <strong class="text-slate-300">ID каталога</strong> (строка вида <code class="text-slate-500">b1g...</code>) — это Folder ID
+        </li>
+        <li>
+          Меню → Сервисные аккаунты → создайте аккаунт с ролью <code class="text-slate-500">ai.speechkit.tts</code>
+          → вкладка «API-ключи» → Создать → скопируйте ключ (показывается один раз)
+        </li>
+      </ol>
+      <p class="text-[11px] text-slate-600 pt-1">
+        Ключи хранятся только в файле <code>.env</code> на вашем компьютере. В git не попадают.
+      </p>
+    </div>
+  </details>
+
+</main>
+
+<script>
+function toggleVisibility(inputId, btn) {
+  var input = document.getElementById(inputId);
+  if (input.type === 'password') {
+    input.type = 'text';
+    btn.textContent = 'Скрыть';
+  } else {
+    input.type = 'password';
+    btn.textContent = 'Показать';
+  }
+}
+
+// Handle form submission state
+document.addEventListener('htmx:beforeRequest', function(e) {
+  if (e.detail.target.id === 'save-result') {
+    const btn = document.getElementById('save-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.style.opacity = '0.5';
+      btn.style.cursor = 'not-allowed';
+    }
+  }
+});
+
+// Handle response with styling
+document.addEventListener('htmx:afterSwap', function(e) {
+  if (e.detail.target.id === 'save-result') {
+    const btn = document.getElementById('save-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.style.opacity = '1';
+      btn.style.cursor = 'pointer';
+    }
+    const resultDiv = document.getElementById('save-result');
+    if (resultDiv && resultDiv.textContent.trim()) {
+      if (resultDiv.textContent.includes('успе') || resultDiv.textContent.includes('сохран')) {
+        resultDiv.className = 'min-h-[1.5rem] rounded-xl border border-emerald-800/40 bg-emerald-950/20 p-3 text-sm text-emerald-200';
+      } else if (resultDiv.textContent.includes('ошиб') || resultDiv.textContent.includes('erro')) {
+        resultDiv.className = 'min-h-[1.5rem] rounded-xl border border-red-800/40 bg-red-950/20 p-3 text-sm text-red-200';
+      }
+    }
+  }
+});
+
+// Handle errors
+document.addEventListener('htmx:responseError', function(e) {
+  if (e.detail.target.id === 'save-result') {
+    const btn = document.getElementById('save-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.style.opacity = '1';
+      btn.style.cursor = 'pointer';
+    }
+    const resultDiv = document.getElementById('save-result');
+    if (resultDiv) {
+      resultDiv.className = 'min-h-[1.5rem] rounded-xl border border-red-800/40 bg-red-950/20 p-3 text-sm text-red-200';
+      resultDiv.innerHTML = e.detail.xhr.responseText || 'Ошибка при сохранении';
+    }
+  }
+});
+</script>
+</body>
+</html>
