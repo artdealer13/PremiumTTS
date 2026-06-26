@@ -4,9 +4,7 @@ Magnolia Studio — веб-приложение для подготовки те
 """
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import logging
 from html import escape
 from pathlib import Path
@@ -17,17 +15,16 @@ import time
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .yandex_client import synthesize_v3
 from .config import settings, _TTS_CHAR_LIMIT
 from .database import (
-    init_db, save_record, get_history, search_history,
-    clear_history, delete_record,
-    log_operation, get_recent_log, get_stats,
-    get_recent_errors,
+    init_db, save_record, get_history, get_favorites, search_history,
+    clear_history, delete_record, toggle_favorite,
+    create_folder, get_folders, get_folder_items, move_to_folder, delete_folder,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -37,33 +34,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 AUDIO_DIR = STATIC_DIR / "audio"
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-ENV_PATH = BASE_DIR / ".env"
-
-
-def _env_update(updates: dict[str, str]) -> None:
-    """Update specific keys in .env, preserving all other lines and comments."""
-    lines: list[str] = []
-    written: set[str] = set()
-
-    if ENV_PATH.exists():
-        for raw in ENV_PATH.read_text(encoding="utf-8").splitlines():
-            stripped = raw.strip()
-            if stripped and not stripped.startswith("#") and "=" in stripped:
-                key = stripped.partition("=")[0].strip().upper()
-                if key in updates:
-                    lines.append(f"{key}={updates[key]}")
-                    written.add(key)
-                else:
-                    lines.append(raw)
-            else:
-                lines.append(raw)
-
-    for key, val in updates.items():
-        if key not in written:
-            lines.append(f"{key}={val}")
-
-    ENV_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
 
 init_db()
 
@@ -115,30 +85,6 @@ async def index(request: Request):
     return templates.TemplateResponse(request, "index.html", {"voices": SUPPORTED_VOICES})
 
 
-@app.get("/lab")
-async def lab():
-    """Старые ссылки на AI Lab ведут на главную."""
-    return RedirectResponse(url="/", status_code=303)
-
-
-@app.get("/setup", response_class=HTMLResponse)
-async def setup_page(request: Request):
-    """Настройки в .env. Редирект на главную."""
-    return RedirectResponse(url="/", status_code=303)
-
-
-@app.post("/setup/save", response_class=HTMLResponse)
-async def setup_save():
-    """Настройки в .env. Этот эндпоинт отключен."""
-    return RedirectResponse(url="/", status_code=303)
-
-
-@app.get("/admin", response_class=HTMLResponse)
-async def admin_page(request: Request):
-    """Админ-панель отключена. Редирект на главную."""
-    return RedirectResponse(url="/", status_code=303)
-
-
 def _enrich_history_items(items: list[dict]) -> list[dict]:
     """Добавляет поле audio_url к каждой записи истории."""
     for it in items:
@@ -150,44 +96,79 @@ def _enrich_history_items(items: list[dict]) -> list[dict]:
 
 
 @app.get("/history", response_class=HTMLResponse)
-async def history(request: Request, q: str = ""):
+async def history(request: Request, q: str = "", sort: str = "new", folder: int = 0, fav: int = 0):
     try:
-        raw = search_history(q) if q.strip() else get_history()
+        if q.strip():
+            raw = search_history(q)
+        elif fav:
+            raw = get_favorites()
+        elif folder > 0:
+            raw = get_folder_items(folder)
+        else:
+            raw = get_history(sort_by=sort)
         items = _enrich_history_items(raw)
+        folders = get_folders()
+
         return templates.TemplateResponse(
-            request, "history.html", {"matches": items, "query": q}
+            request, "history.html", {
+                "matches": items,
+                "query": q,
+                "sort": sort,
+                "folders": folders,
+                "current_folder": folder,
+                "show_favorites": bool(fav),
+            }
         )
     except Exception as exc:
         _log.error("Ошибка загрузки истории: %s", exc)
         return templates.TemplateResponse(
-            request, "history.html", {"error": str(exc), "matches": [], "query": ""}
+            request, "history.html", {"error": str(exc), "matches": [], "query": "", "folders": [], "current_folder": 0, "show_favorites": False}
         )
 
 
-@app.get("/history/export.csv")
-async def history_export_csv():
-    """Экспорт всей истории синтезов в CSV-файл."""
-    items = get_history(limit=10_000)
-    buf = io.StringIO()
-    writer = csv.DictWriter(
-        buf,
-        fieldnames=["id", "ts", "text_preview", "voice", "role", "file_path"],
-        extrasaction="ignore",
-    )
-    writer.writeheader()
-    writer.writerows(items)
-    csv_bytes = buf.getvalue().encode("utf-8-sig")
-    return Response(
-        content=csv_bytes,
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": "attachment; filename=magnolia_history.csv"},
-    )
+@app.post("/folders/create")
+async def create_new_folder(name: str = Form(...)):
+    """Создать новую папку."""
+    try:
+        folder_id = create_folder(name)
+        if folder_id:
+            return {"success": True, "folder_id": folder_id, "name": name}
+        return {"success": False, "error": "Папка уже существует или имя неверное"}
+    except Exception as exc:
+        _log.error("Ошибка создания папки: %s", exc)
+        return {"success": False, "error": str(exc)}
 
 
-@app.get("/stats", response_class=HTMLResponse)
-async def stats(request: Request):
-    """Статистика отключена. Редирект на главную."""
-    return RedirectResponse(url="/", status_code=303)
+@app.post("/history/{record_id}/move")
+async def move_file(record_id: int, folder_id: int = Form(...)):
+    """Переместить файл в папку."""
+    try:
+        move_to_folder(record_id, folder_id)
+        return {"success": True}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@app.post("/folders/{folder_id}/delete")
+async def delete_folder_endpoint(folder_id: int):
+    """Удалить папку."""
+    try:
+        delete_folder(folder_id)
+        return {"success": True}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@app.post("/history/{record_id}/favorite")
+async def toggle_favorite(record_id: int):
+    """Переключить избранное для записи."""
+    try:
+        from .database import toggle_favorite
+        is_favorite = toggle_favorite(record_id)
+        return {"success": True, "is_favorite": is_favorite}
+    except Exception as exc:
+        _log.error("Ошибка переключения избранного: %s", exc)
+        return {"success": False, "error": str(exc)}
 
 
 @app.delete("/history/clear")
@@ -201,7 +182,6 @@ async def history_clear():
                     p.unlink()
             except Exception:
                 _log.exception("Не удалось удалить файл %s", fn)
-        log_operation("очистка истории", "успех", details=f"удалено {len(filenames)} файлов")
         return {"status": "ok", "deleted": len(filenames)}
     except Exception as exc:
         _log.error("Failed to clear history: %s", exc)
@@ -216,7 +196,6 @@ async def history_delete(record_id: int):
             p = _safe_audio_file_path(fn)
             if p.exists():
                 p.unlink()
-        log_operation("удаление записи", "успех", details=f"id={record_id}")
         return {"status": "ok", "deleted": bool(fn)}
     except Exception as exc:
         _log.error("Failed to delete history record %s: %s", record_id, exc)
@@ -440,15 +419,10 @@ async def synthesize(
             first = segments[0] if segments else {}
             used_voice = voice or first.get("voice", "lera")
             save_record(
-                text_preview=(text[:200] + "...") if len(text) > 200 else text,
+                text_preview=text[:2000],
                 voice=used_voice,
                 role=role or first.get("role", "neutral"),
                 file_path=str(fpath),
-            )
-            log_operation(
-                "синтез",
-                "успех",
-                details=f"голос={used_voice}, символов={len(text)}, сегментов={len(segments)}",
             )
         except Exception as exc:
             _log.error("Ошибка сохранения записи: %s", exc)
@@ -479,10 +453,6 @@ async def synthesize(
                 status_code=400,
             )
         _log.error("Ошибка конвейера синтеза: %s", e)
-        try:
-            log_operation("синтез", "ошибка", error_msg=str(e)[:500])
-        except Exception:
-            pass
         return HTMLResponse(
             content=f"<div class='rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-300'>Ошибка: {escape(str(e))}</div>",
             status_code=500,
@@ -524,16 +494,10 @@ async def upload_audio(
 
         # Сохраняем запись в БД
         save_record(
-            text_preview=(text[:200] + "...") if len(text) > 200 else text,
+            text_preview=text[:2000],
             voice="uploaded",  # Маркер что это загруженный файл
             role=source,  # Источник в поле роли
             file_path=str(fpath),
-        )
-
-        log_operation(
-            "загрузка",
-            "успех",
-            details=f"источник={source}, файл={fname}, размер={len(audio_data)}, символов={len(text)}",
         )
 
         # Возвращаем результат в фрагменте
@@ -560,10 +524,6 @@ async def upload_audio(
         )
     except Exception as e:
         _log.error("Ошибка загрузки файла: %s", e)
-        try:
-            log_operation("загрузка", "ошибка", error_msg=str(e)[:500])
-        except Exception:
-            pass
         return HTMLResponse(
             content=f"<div class='rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-300'>Ошибка: {escape(str(e))}</div>",
             status_code=500,

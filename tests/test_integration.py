@@ -1,5 +1,5 @@
 """
-Интеграционные тесты: маршруты /synthesize, /lab, /admin с мок-объектами
+Интеграционные тесты: маршруты /synthesize, /history с мок-объектами
 вместо реального Yandex SpeechKit — работают в CI без внешних ключей.
 """
 import pytest
@@ -22,7 +22,6 @@ def mock_synth(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "synthesize_v3", fake_synthesize_v3)
     monkeypatch.setattr(main, "_concat_mp3_parts", lambda parts: FAKE_MP3)
     monkeypatch.setattr(main, "save_record", lambda *a, **kw: 1)
-    monkeypatch.setattr(main, "log_operation", lambda *a, **kw: None)
     monkeypatch.setattr(main, "AUDIO_DIR", tmp_path)
 
 
@@ -63,30 +62,23 @@ def test_synthesize_rejects_text_over_limit():
 
 def test_history_page_returns_200(monkeypatch):
     """Страница истории рендерится без ошибок."""
-    monkeypatch.setattr(main, "get_history", lambda limit=200: [])
+    monkeypatch.setattr(main, "get_history", lambda limit=200, sort_by="new": [])
     resp = client.get("/history")
     assert resp.status_code == 200
     assert "История" in resp.text
 
 
-def test_stats_endpoint_returns_ok(monkeypatch):
-    """/stats отвечает без ошибок сервера."""
-    monkeypatch.setattr(main, "get_stats", lambda: {"total": 5, "voices": {}})
-    resp = client.get("/stats")
-    assert resp.status_code in (200, 404)
-
-
-def test_lab_redirects_to_main_page():
-    """/lab убран из демо-сценария и ведёт на главную."""
-    resp = client.get("/lab", follow_redirects=False)
-    assert resp.status_code == 303
-    assert resp.headers["location"] == "/"
-
-
-def test_admin_page_returns_200(monkeypatch):
-    """/admin рендерится без ошибок."""
-    monkeypatch.setattr(main, "get_stats", lambda: {"total": 10})
-    monkeypatch.setattr(main, "get_recent_errors", lambda limit=8: [])
-    resp = client.get("/admin")
+def test_history_favorites_filter(monkeypatch):
+    """Фильтр избранного вызывает get_favorites и рендерится."""
+    monkeypatch.setattr(main, "get_favorites", lambda: [])
+    resp = client.get("/history?fav=1")
     assert resp.status_code == 200
-    assert "Служебная панель" in resp.text
+    assert "Избранное" in resp.text
+
+
+def test_upload_audio_rejects_missing_text(mock_synth):
+    """Загрузка MP3 без текста должна вернуть 400."""
+    from io import BytesIO
+    files = {"file": ("test.mp3", BytesIO(b"ID3fakedata"), "audio/mpeg")}
+    resp = client.post("/upload_audio", data={"text": ""}, files=files)
+    assert resp.status_code == 400

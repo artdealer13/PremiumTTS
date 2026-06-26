@@ -19,20 +19,7 @@ class Settings(BaseSettings):
 
     yandex_api_key: str = ""
     yandex_folder_id: str = ""
-
-    # Sberbank SaluteSpeech API
-    sberbank_auth_key: str = ""
-
-    # SpeechKit v3 audio container. MP3 is the only value the browser can
-    # consume with a plain <audio> element without re-encoding.
     audio_container: str = "MP3"
-
-    # Disable auto-style/speed selection (use neutral/1.0 like Playground)
-    # Set DISABLE_AUTO_QUALITY=true in .env to test quality
-    disable_auto_quality: bool = False
-    # Disable text preprocessing to test raw Yandex output
-    # Set DISABLE_TEXT_PREPROCESSING=true in .env to test quality
-    disable_text_preprocessing: bool = False
 
 
 # Global TTS char limit used across modules

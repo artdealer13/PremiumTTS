@@ -169,7 +169,7 @@ def test_safe_audio_file_path_uses_basename_only():
 
 
 def test_history_page_renders_full_page(monkeypatch):
-    monkeypatch.setattr(main, "get_history", lambda limit=200: [
+    monkeypatch.setattr(main, "get_history", lambda limit=200, sort_by="new": [
         {
             "id": 1,
             "ts": "2026-05-11T10:00:00+00:00",
@@ -177,8 +177,7 @@ def test_history_page_renders_full_page(monkeypatch):
             "voice": "lera",
             "role": "neutral",
             "file_path": "example.mp3",
-            "audio_url": "/static/audio/example.mp3",
-            "text": "Пример текста",
+            "is_favorite": 0,
         }
     ])
 
@@ -187,7 +186,6 @@ def test_history_page_renders_full_page(monkeypatch):
     assert "История аудио" in resp.text
     assert "Пример текста" in resp.text
     assert "/static/audio/example.mp3" in resp.text
-    assert "На главную" in resp.text
 
 
 def test_synthesize_concatenates_mp3_bytes_without_decoding(monkeypatch, tmp_path):
@@ -202,7 +200,6 @@ def test_synthesize_concatenates_mp3_bytes_without_decoding(monkeypatch, tmp_pat
     monkeypatch.setattr(main, "synthesize_v3", fake_synthesize_v3)
     monkeypatch.setattr(main, "_concat_mp3_parts", fake_concat_mp3_parts)
     monkeypatch.setattr(main, "save_record", lambda *args, **kwargs: 1)
-    monkeypatch.setattr(main, "log_operation", lambda *args, **kwargs: None)
     monkeypatch.setattr(main, "AUDIO_DIR", tmp_path)
 
     resp = client.post("/synthesize", data={"text": "а" * 400, "voice": "lera"})

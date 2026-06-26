@@ -16,7 +16,11 @@ from typing import Final
 import httpx
 
 from .config import settings
-from .constants import VOICE_ROLE_CAPABILITIES
+
+VOICE_ROLE_CAPABILITIES = {
+    "lera":      {"neutral", "friendly"},
+    "alexander": {"neutral", "good"},
+}
 
 _log = logging.getLogger(__name__)
 
