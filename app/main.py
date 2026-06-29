@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .yandex_client import synthesize_v3
+from .yandex_client import synthesize as speechkit_synthesize
 from .config import settings, _TTS_CHAR_LIMIT
 from .database import (
     init_db, save_record, get_history, get_favorites, search_history,
@@ -39,10 +39,7 @@ init_db()
 
 SUPPORTED_VOICES = [
     {"id": "lera", "label": "Лера (женский)", "roles": ["neutral", "friendly"]},
-    {"id": "dacha", "label": "Даша (женский)", "roles": ["neutral", "friendly"]},
     {"id": "alexander", "label": "Александр (мужской)", "roles": ["neutral", "good"]},
-    {"id": "philip", "label": "Филипп (мужской)", "roles": ["neutral", "friendly"]},
-    {"id": "ermil", "label": "Ермил (мужской)", "roles": ["neutral"]},
 ]
 SUPPORTED_VOICE_IDS = {item["id"] for item in SUPPORTED_VOICES}
 SUPPORTED_ROLES_BY_VOICE = {item["id"]: set(item["roles"]) for item in SUPPORTED_VOICES}
@@ -205,24 +202,19 @@ async def history_delete(record_id: int):
 def _result_fragment(
     text: str,
     audio_url: str,
-    ssml: str,
     voice: str = "auto",
     role: str = "",
     speed: float | None = None,
-    auto_tuned: bool = False,
 ) -> str:
     return templates.get_template("result.html").render(
         {
             "audio_url": audio_url,
             "text_preview": text,
-            "ssml": ssml,
             "voice": voice,
             "voice_label": VOICE_LABELS.get(voice, voice),
             "role": role,
             "role_label": ROLE_LABELS.get(role, role),
             "speed": speed,
-            "auto_tuned": auto_tuned,
-            "token_count": None,
         }
     )
 
@@ -354,74 +346,41 @@ async def synthesize(
             out_bytes = cached_path.read_bytes()
             if request.headers.get("hx-request") == "true":
                 audio_url = f"/static/audio/{cached_path.name}"
-                return HTMLResponse(content=_result_fragment(text, audio_url, text, voice=voice or "auto"))
+                return HTMLResponse(content=_result_fragment(text, audio_url, voice=voice or "auto"))
             return Response(content=out_bytes, media_type="audio/mpeg")
 
         _log.info("Запрос: голос=%s, длина=%d", voice or "авто", len(text))
 
-        # ════ YANDEX СИНТЕЗ ════
-        yandex_voice = voice or "lera"
-        yandex_role = role or "neutral"
-        yandex_speed = speed
+        used_voice = voice or "lera"
+        used_role = role or "neutral"
 
-        segments: list[dict] = []
-        for p in _chunk_text(text, limit=800):
-            segments.append({
-                "text": p,
-                "voice": yandex_voice,
-                "role": yandex_role,
-                "speed": yandex_speed,
-                "pitch_shift": 0,
-            })
-
+        chunks = _chunk_text(text, limit=_TTS_CHAR_LIMIT)
         audio_parts: list[bytes] = []
-        appended_any = False
 
-        for segment in segments:
-            if segment.get("type") == "silence" or segment.get("silence_ms"):
-                continue
-
-            seg_text = segment.get("text", "")
-            if not seg_text:
-                continue
-
-            seg_voice = segment.get("voice", voice or "lera")
-            seg_role = segment.get("role", role or "neutral")
-            seg_speed = segment.get("speed", 1.0)
-            seg_pitch = int(segment.get("pitch_shift", 0))
-
-            sub_parts = _chunk_text(seg_text, limit=_TTS_CHAR_LIMIT)
-            for sub_text in sub_parts:
-                _log.info("Synthesizing chunk of size %d", len(sub_text))
-                chunk_bytes = await synthesize_v3(
-                    text=sub_text,
-                    voice=seg_voice,
-                    role=seg_role,
-                    speed=seg_speed,
-                    pitch_shift=seg_pitch,
-                )
-                if not chunk_bytes:
-                    raise RuntimeError("SpeechKit вернул пустой аудиоблок")
-                audio_parts.append(chunk_bytes)
-                appended_any = True
+        for chunk in chunks:
+            chunk_bytes = await speechkit_synthesize(
+                text=chunk,
+                voice=used_voice,
+                role=used_role,
+                speed=speed,
+            )
+            if not chunk_bytes:
+                raise RuntimeError("SpeechKit вернул пустой аудиоблок")
+            audio_parts.append(chunk_bytes)
 
         out_bytes = _concat_mp3_parts(audio_parts)
-
-        if not appended_any or len(out_bytes) == 0:
-            raise RuntimeError("Синтез не дал аудио — все чанки были отклонены API")
+        if not out_bytes:
+            raise RuntimeError("Синтез не дал аудио")
 
         fname = f"{cache_key}.mp3"
         fpath = AUDIO_DIR / fname
-        with open(fpath, "wb") as fh:
-            fh.write(out_bytes)
+        fpath.write_bytes(out_bytes)
 
         try:
-            first = segments[0] if segments else {}
-            used_voice = voice or first.get("voice", "lera")
             save_record(
                 text_preview=text[:2000],
                 voice=used_voice,
-                role=role or first.get("role", "neutral"),
+                role=used_role,
                 file_path=str(fpath),
             )
         except Exception as exc:
@@ -429,21 +388,10 @@ async def synthesize(
 
         if request.headers.get("hx-request") == "true":
             audio_url = f"/static/audio/{fname}"
-            first_seg = segments[0] if segments else {}
-            display_voice = voice or first_seg.get("voice", "auto")
-            display_role = role or first_seg.get("role", "")
-            display_speed = first_seg.get("speed", speed)
-            auto_tuned = not role
-            fragment = _result_fragment(
-                text,
-                audio_url,
-                text,
-                voice=display_voice,
-                role=display_role,
-                speed=display_speed,
-                auto_tuned=auto_tuned,
-            )
-            return HTMLResponse(content=fragment)
+            return HTMLResponse(content=_result_fragment(
+                text, audio_url,
+                voice=used_voice, role=used_role, speed=speed,
+            ))
         return Response(content=out_bytes, media_type="audio/mpeg")
 
     except Exception as e:
@@ -504,11 +452,8 @@ async def upload_audio(
         if request.headers.get("hx-request") == "true":
             audio_url = f"/static/audio/{fname}"
             fragment = _result_fragment(
-                text,
-                audio_url,
-                text,
-                voice="uploaded",
-                role=source,
+                text, audio_url,
+                voice="uploaded", role=source,
             )
             return HTMLResponse(content=fragment)
 

@@ -15,11 +15,11 @@ FAKE_MP3 = b"ID3\x03\x00\x00\x00\x00\x00FAKEAUDIO"
 
 @pytest.fixture()
 def mock_synth(monkeypatch, tmp_path):
-    """Подменяет synthesize_v3, _concat_mp3_parts и сохранение в БД."""
-    async def fake_synthesize_v3(*args, **kwargs):
+    """Подменяет synthesize, _concat_mp3_parts и сохранение в БД."""
+    async def fake_speechkit(*args, **kwargs):
         return FAKE_MP3
 
-    monkeypatch.setattr(main, "synthesize_v3", fake_synthesize_v3)
+    monkeypatch.setattr(main, "speechkit_synthesize", fake_speechkit)
     monkeypatch.setattr(main, "_concat_mp3_parts", lambda parts: FAKE_MP3)
     monkeypatch.setattr(main, "save_record", lambda *a, **kw: 1)
     monkeypatch.setattr(main, "AUDIO_DIR", tmp_path)

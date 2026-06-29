@@ -25,16 +25,17 @@
       box-shadow: 0 0 24px rgba(34, 211, 238, 0.08);
     }
 
-    .text-block {
+    .text-content {
       position: relative;
     }
 
-    .text-block .text-fade {
+    .text-fade {
       position: absolute;
       bottom: 0; left: 0; right: 0;
       height: 2.5rem;
       background: linear-gradient(to bottom, transparent, rgba(15, 23, 42, 0.95));
       pointer-events: none;
+      border-radius: 0 0 0.75rem 0.75rem;
       transition: opacity 300ms ease;
     }
     .text-block.is-open .text-fade {
@@ -121,9 +122,16 @@
         ★ Избранное
       </a>
       {% for f in folders %}
-      <a href="/history?folder={{ f.id }}" class="rounded-full px-3 py-1 text-xs transition {% if current_folder == f.id %}bg-cyan-400/15 border border-cyan-400/40 text-cyan-300{% else %}border border-slate-700/50 text-slate-500 hover:border-cyan-400/30 hover:text-slate-300{% endif %}">
-        {{ f.name }}
-      </a>
+      <span class="inline-flex items-center gap-0.5">
+        <a href="/history?folder={{ f.id }}" class="rounded-full {% if current_folder == f.id %}rounded-r-none pr-2{% else %}pr-3{% endif %} pl-3 py-1 text-xs transition {% if current_folder == f.id %}bg-cyan-400/15 border border-cyan-400/40 border-r-0 text-cyan-300{% else %}border border-slate-700/50 text-slate-500 hover:border-cyan-400/30 hover:text-slate-300{% endif %}">
+          {{ f.name }}
+        </a>
+        {% if current_folder == f.id %}
+        <button onclick="deleteFolder({{ f.id }})"
+                class="rounded-full rounded-l-none border border-cyan-400/40 border-l-0 bg-cyan-400/15 px-2 py-1 text-xs text-cyan-300/60 transition hover:text-red-400"
+                title="Удалить папку">✕</button>
+        {% endif %}
+      </span>
       {% endfor %}
       <button onclick="showCreateFolder()" class="rounded-full border border-dashed border-slate-700/50 px-3 py-1 text-xs text-slate-600 transition hover:border-cyan-400/30 hover:text-slate-400">
         +
@@ -306,6 +314,13 @@
       fetch(`/history/${recordId}/move`, { method: 'POST', body: fd })
         .then(r => r.json())
         .then(data => { if (data.success) location.reload(); });
+    }
+
+    function deleteFolder(folderId) {
+      if (!confirm('Удалить папку? Файлы останутся в истории.')) return;
+      fetch(`/folders/${folderId}/delete`, { method: 'POST' })
+        .then(r => r.json())
+        .then(data => { if (data.success) location.href = '/history'; });
     }
   </script>
 </body>
