@@ -6,14 +6,14 @@
 
 ## ✅ Технический стек (ОКОНЧАТЕЛЬНЫЙ)
 
-- **Backend**: FastAPI (Python 3.12+)
+- **Backend**: FastAPI (Python 3.10+)
 - **Frontend**: HTML + HTMX + Tailwind CSS
 - **Database**: SQLite (2 таблицы)
 - **External API**: Yandex SpeechKit v3 (TTS синтез)
 - **Audio Processing**: ffmpeg (MP3 concat, качество -q:a 0)
 - **Server**: uvicorn
 
-**❌ Убрано**: AI режим, админ-панель, настройки UI, статистика
+**❌ Убрано**: AI режим, админ-панель, статистика, отдельный setup-раздел
 
 ---
 
@@ -23,7 +23,7 @@
 ```
 Ввод текста
   ↓
-Выбор голоса (5 вариантов: Лера, Даша, Александр, Филип, Ермил)
+Выбор голоса (Лера, Александр)
   ↓
 Выбор стиля (neutral, friendly, good — в зависимости от голоса)
   ↓
@@ -42,25 +42,25 @@
   ↓
 Прослушивание
   ↓
-Экспорт CSV (для анализа/архива)
+Удаление и избранное
 ```
 
 ### **База данных** (SQLite)
 ```
-synthesis_history
-├─ id (INT PK)
-├─ text (TEXT)
-├─ voice (VARCHAR)
-├─ role (VARCHAR)
-├─ audio_file (VARCHAR)
-└─ created_at (TIMESTAMP)
+history
+├─ id
+├─ ts
+├─ text_preview
+├─ voice
+├─ role
+├─ file_path
+├─ is_favorite
+└─ folder_id
 
-operations_log
-├─ id (INT PK)
-├─ operation_type (VARCHAR)
-├─ status (VARCHAR)
-├─ details (TEXT)
-└─ timestamp (TIMESTAMP)
+folders
+├─ id
+├─ name
+└─ created_at
 ```
 
 ---
@@ -69,10 +69,9 @@ operations_log
 
 | Параметр | Значение | Примечание |
 |----------|----------|-----------|
-| Голоса | lera, dasha, alexander, philip, ermil | Yandex высокого качества |
+| Голоса | lera, alexander | Поддерживаются в текущей сборке |
 | Стили | neutral, friendly, good | По возможностям голоса |
 | Скорость | 0.7 — 1.3 (по умолчанию 1.0) | Пользователь выбирает |
-| Pitch shift | 0 (фиксировано) | Не требуется для курсовой |
 | MP3 качество | -q:a 0 (VBR 320 кбит) | Максимальное качество |
 | Громкость | LUFS нормализация | Стандарт Yandex |
 | Текст | До 2000 символов | Предел Yandex API |
@@ -86,18 +85,11 @@ operations_log
 YANDEX_API_KEY=<твой_ключ>
 YANDEX_FOLDER_ID=<твой_folder_id>
 
-# РЕЖИМ КАЧЕСТВА (минималистичный)
-DISABLE_AUTO_QUALITY=true
-DISABLE_TEXT_PREPROCESSING=true
-
 # СЕРВЕР
 HOST=127.0.0.1
 PORT=8000
 ENVIRONMENT=development
 DEBUG=false
-
-# БД
-DATABASE_URL=sqlite:///./tts_database.db
 ```
 
 ---
@@ -110,7 +102,7 @@ DATABASE_URL=sqlite:///./tts_database.db
 
 ### **Диаграмма 2: Блок-схема синтеза**
 - Вход: текст + параметры
-- Валидация → Yandex API → ffmpeg concat → Результат
+- Валидация → кэш → Yandex API → ffmpeg concat → Результат
 
 ### **Диаграмма 3: Архитектура приложения**
 - Браузер → FastAPI → Yandex + ffmpeg + SQLite
@@ -181,7 +173,7 @@ DATABASE_URL=sqlite:///./tts_database.db
 | Зависимостей | ~15 (FastAPI, uvicorn, httpx, etc.) |
 | Таблиц в БД | 2 |
 | Маршрутов API | 3 основных (/synthesize, /history, /) |
-| Поддерживаемых голосов | 5 |
+| Поддерживаемых голосов | 2 |
 | Поддерживаемых стилей | 3 |
 | Минимальный скрипт защиты | 5 минут |
 
@@ -211,5 +203,5 @@ DATABASE_URL=sqlite:///./tts_database.db
 
 ---
 
-**Дата подготовки:** 2026-06-18  
+**Дата подготовки:** 2026-07-01
 **Статус:** ✅ ГОТОВО К ЗАЩИТЕ

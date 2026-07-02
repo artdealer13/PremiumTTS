@@ -105,7 +105,7 @@ def get_history(limit: int = 200, sort_by: str = "new") -> list[dict]:
         if sort_by == "old":
             query = "SELECT id, ts, text_preview, voice, role, file_path, is_favorite FROM history ORDER BY ts ASC LIMIT ?"
         elif sort_by == "long":
-            query = "SELECT id, ts, text_preview, voice, role, file_path, is_favorite FROM history ORDER BY ts ASC LIMIT ?"
+            query = "SELECT id, ts, text_preview, voice, role, file_path, is_favorite FROM history ORDER BY LENGTH(text_preview) DESC, ts DESC LIMIT ?"
         else:  # new (default)
             query = "SELECT id, ts, text_preview, voice, role, file_path, is_favorite FROM history ORDER BY is_favorite DESC, ts DESC LIMIT ?"
 

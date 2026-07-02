@@ -31,6 +31,13 @@ def test_history_newest_first():
     assert rows[0]["text_preview"] == "второй"  # ORDER BY id DESC
 
 
+def test_history_longest_first():
+    save_record("коротко", "lera", "neutral", "/a.mp3")
+    save_record("это заметно длиннее", "lera", "neutral", "/b.mp3")
+    rows = get_history(sort_by="long")
+    assert rows[0]["text_preview"] == "это заметно длиннее"
+
+
 def test_delete_record():
     rid = save_record("удалить меня", "lera", "neutral", "/del.mp3")
     path = delete_record(rid)

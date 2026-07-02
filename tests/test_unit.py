@@ -71,19 +71,44 @@ def test_cache_returns_file_on_second_request(tmp_path, monkeypatch):
     import hashlib
     from app.main import AUDIO_DIR
 
-    text, voice, role = "тест кэша", "lera", "neutral"
-    key = hashlib.md5(f"{text}{voice}{role}".encode()).hexdigest()[:16]
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("speechkit_synthesize should not be called for cache hit")
+
+    text, voice, role, speed = "тест кэша", "lera", "neutral", 1.0
+    key = hashlib.md5(f"{text}{voice}{role}{speed:.2f}".encode()).hexdigest()[:16]
     cached = AUDIO_DIR / f"{key}.mp3"
 
     # Кладём фейковый MP3 в кэш
     cached.write_bytes(b"ID3FAKEAUDIO")
+    monkeypatch.setattr(main, "speechkit_synthesize", fail_if_called)
 
-    resp = client.post("/synthesize", data={"text": text, "voice": voice, "role": role})
+    resp = client.post("/synthesize", data={"text": text, "voice": voice, "role": role, "speed": str(speed)})
     assert resp.status_code == 200
     assert resp.content == b"ID3FAKEAUDIO"
 
     # Убираем за собой
     cached.unlink(missing_ok=True)
+
+
+def test_cache_key_includes_speed(monkeypatch, tmp_path):
+    """Одинаковый текст с разной скоростью не должен попадать в один и тот же кэш."""
+    calls = []
+
+    async def fake_speechkit(*args, **kwargs):
+        calls.append(kwargs["speed"])
+        return b"ID3fakempegdata"
+
+    monkeypatch.setattr(main, "speechkit_synthesize", fake_speechkit)
+    monkeypatch.setattr(main, "_concat_mp3_parts", lambda parts: b"ID3mergedaudio")
+    monkeypatch.setattr(main, "save_record", lambda *args, **kwargs: 1)
+    monkeypatch.setattr(main, "AUDIO_DIR", tmp_path)
+
+    resp1 = client.post("/synthesize", data={"text": "тест кэша скорости", "voice": "lera", "speed": "1.0"})
+    resp2 = client.post("/synthesize", data={"text": "тест кэша скорости", "voice": "lera", "speed": "1.3"})
+
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    assert calls == [1.0, 1.3]
 
 
 def test_chunk_text_whitespace_only():

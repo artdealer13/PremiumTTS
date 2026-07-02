@@ -339,7 +339,7 @@ async def synthesize(
                 status_code=400,
             )
 
-        cache_key = hashlib.md5(f"{text}{voice}{role}".encode()).hexdigest()[:16]
+        cache_key = hashlib.md5(f"{text}{voice}{role}{speed:.2f}".encode()).hexdigest()[:16]
         cached_path = AUDIO_DIR / f"{cache_key}.mp3"
         if cached_path.exists():
             _log.info("Cache hit: key=%s, returning %s", cache_key, cached_path.name)
