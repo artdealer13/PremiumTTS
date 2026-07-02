@@ -1,0 +1,475 @@
+"""
+Magnolia Studio — веб-приложение для подготовки текста и синтеза речи.
+Курсовая работа. Специальность 09.02.07.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+from html import escape
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from typing import Optional
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from .yandex_client import synthesize as speechkit_synthesize
+from .config import settings, _TTS_CHAR_LIMIT
+from .database import (
+    init_db, save_record, get_history, get_favorites, search_history,
+    clear_history, delete_record, toggle_favorite,
+    create_folder, get_folders, get_folder_items, move_to_folder, delete_folder,
+)
+
+logging.basicConfig(level=logging.INFO)
+_log = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+AUDIO_DIR = STATIC_DIR / "audio"
+AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+
+init_db()
+
+SUPPORTED_VOICES = [
+    {"id": "lera", "label": "Лера (женский)", "roles": ["neutral", "friendly"]},
+    {"id": "alexander", "label": "Александр (мужской)", "roles": ["neutral", "good"]},
+]
+SUPPORTED_VOICE_IDS = {item["id"] for item in SUPPORTED_VOICES}
+SUPPORTED_ROLES_BY_VOICE = {item["id"]: set(item["roles"]) for item in SUPPORTED_VOICES}
+VOICE_LABELS = {item["id"]: item["label"].split(" (", 1)[0] for item in SUPPORTED_VOICES}
+ROLE_LABELS = {
+    "neutral": "Нейтральный",
+    "friendly": "Дружелюбный",
+    "good": "Позитивный",
+}
+
+app = FastAPI(title="Magnolia Studio")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+
+@app.get("/health")
+async def health():
+    """Проверка работоспособности: доступны ли API-ключи и база данных."""
+    from .yandex_client import TTS_URL
+    import httpx
+
+    speechkit_reachable = None
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(TTS_URL)
+        speechkit_reachable = resp.status_code == 405
+    except Exception:
+        speechkit_reachable = False
+
+    return {
+        "status": "ok",
+        "api_key_set": bool(settings.yandex_api_key),
+        "folder_id_set": bool(settings.yandex_folder_id),
+        "speechkit_reachable": speechkit_reachable,
+    }
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    return templates.TemplateResponse(request, "index.html", {"voices": SUPPORTED_VOICES})
+
+
+def _enrich_history_items(items: list[dict]) -> list[dict]:
+    """Добавляет поле audio_url к каждой записи истории."""
+    for it in items:
+        fp = it.get("file_path")
+        name = Path(fp).name if fp else None
+        it["audio_url"] = f"/static/audio/{name}" if name else None
+        it["text"] = it.get("text_preview")
+    return items
+
+
+@app.get("/history", response_class=HTMLResponse)
+async def history(request: Request, q: str = "", sort: str = "new", folder: int = 0, fav: int = 0):
+    try:
+        if q.strip():
+            raw = search_history(q)
+        elif fav:
+            raw = get_favorites()
+        elif folder > 0:
+            raw = get_folder_items(folder)
+        else:
+            raw = get_history(sort_by=sort)
+        items = _enrich_history_items(raw)
+        folders = get_folders()
+
+        return templates.TemplateResponse(
+            request, "history.html", {
+                "matches": items,
+                "query": q,
+                "sort": sort,
+                "folders": folders,
+                "current_folder": folder,
+                "show_favorites": bool(fav),
+            }
+        )
+    except Exception as exc:
+        _log.error("Ошибка загрузки истории: %s", exc)
+        return templates.TemplateResponse(
+            request, "history.html", {"error": str(exc), "matches": [], "query": "", "folders": [], "current_folder": 0, "show_favorites": False}
+        )
+
+
+@app.post("/folders/create")
+async def create_new_folder(name: str = Form(...)):
+    """Создать новую папку."""
+    try:
+        folder_id = create_folder(name)
+        if folder_id:
+            return {"success": True, "folder_id": folder_id, "name": name}
+        return {"success": False, "error": "Папка уже существует или имя неверное"}
+    except Exception as exc:
+        _log.error("Ошибка создания папки: %s", exc)
+        return {"success": False, "error": str(exc)}
+
+
+@app.post("/history/{record_id}/move")
+async def move_file(record_id: int, folder_id: int = Form(...)):
+    """Переместить файл в папку."""
+    try:
+        move_to_folder(record_id, folder_id)
+        return {"success": True}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@app.post("/folders/{folder_id}/delete")
+async def delete_folder_endpoint(folder_id: int):
+    """Удалить папку."""
+    try:
+        delete_folder(folder_id)
+        return {"success": True}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@app.post("/history/{record_id}/favorite")
+async def toggle_favorite(record_id: int):
+    """Переключить избранное для записи."""
+    try:
+        from .database import toggle_favorite
+        is_favorite = toggle_favorite(record_id)
+        return {"success": True, "is_favorite": is_favorite}
+    except Exception as exc:
+        _log.error("Ошибка переключения избранного: %s", exc)
+        return {"success": False, "error": str(exc)}
+
+
+@app.delete("/history/clear")
+async def history_clear():
+    try:
+        filenames = clear_history()
+        for fn in filenames:
+            try:
+                p = _safe_audio_file_path(fn)
+                if p.exists():
+                    p.unlink()
+            except Exception:
+                _log.exception("Не удалось удалить файл %s", fn)
+        return {"status": "ok", "deleted": len(filenames)}
+    except Exception as exc:
+        _log.error("Failed to clear history: %s", exc)
+        return {"status": "error", "error": str(exc)}
+
+
+@app.delete("/history/{record_id}")
+async def history_delete(record_id: int):
+    try:
+        fn = delete_record(record_id)
+        if fn:
+            p = _safe_audio_file_path(fn)
+            if p.exists():
+                p.unlink()
+        return {"status": "ok", "deleted": bool(fn)}
+    except Exception as exc:
+        _log.error("Failed to delete history record %s: %s", record_id, exc)
+        return {"status": "error", "error": str(exc)}
+
+
+def _result_fragment(
+    text: str,
+    audio_url: str,
+    voice: str = "auto",
+    role: str = "",
+    speed: float | None = None,
+) -> str:
+    return templates.get_template("result.html").render(
+        {
+            "audio_url": audio_url,
+            "text_preview": text,
+            "voice": voice,
+            "voice_label": VOICE_LABELS.get(voice, voice),
+            "role": role,
+            "role_label": ROLE_LABELS.get(role, role),
+            "speed": speed,
+        }
+    )
+
+
+def _chunk_text(text: str, limit: int = 180) -> list[str]:
+    """Разбивает длинный текст на блоки, безопасные для передачи в TTS."""
+    if not text:
+        return []
+    pieces: list[str] = []
+    for block in re.split(r"(?<=[.!?…\n])\s+", text):
+        block = block.strip()
+        if not block:
+            continue
+        if len(block) <= limit:
+            pieces.append(block)
+            continue
+        start = 0
+        while start < len(block):
+            pieces.append(block[start:start + limit])
+            start += limit
+    merged: list[str] = []
+    buf = ""
+    for p in pieces:
+        if buf and len(buf) + 1 + len(p) <= limit:
+            buf = buf + " " + p
+        else:
+            if buf:
+                merged.append(buf)
+            buf = p
+    if buf:
+        merged.append(buf)
+    return merged
+
+
+def _concat_mp3_parts(parts: list[bytes]) -> bytes:
+    """Склеивает MP3-фрагменты через ffmpeg с перекодированием для корректного заголовка длительности."""
+    valid_parts = [p for p in parts if p]
+    if not valid_parts:
+        return b""
+    if len(valid_parts) == 1:
+        return valid_parts[0]
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        list_file = tmp_path / "parts.txt"
+        out_file = tmp_path / "output.mp3"
+
+        lines = []
+        for i, data in enumerate(valid_parts):
+            p = tmp_path / f"part_{i:04d}.mp3"
+            p.write_bytes(data)
+            lines.append(f"file '{p.as_posix()}'")
+        list_file.write_text("\n".join(lines), encoding="utf-8")
+
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error",
+             "-f", "concat", "-safe", "0", "-i", str(list_file),
+             "-c:a", "libmp3lame", "-q:a", "0",
+             str(out_file), "-y"],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"ffmpeg concat failed: {result.stderr.strip() or result.stdout.strip()}")
+
+        return out_file.read_bytes()
+
+
+def _safe_audio_file_path(raw_path: str) -> Path:
+    """Return a safe file path under AUDIO_DIR or raise ValueError."""
+    candidate_name = Path(raw_path).name
+    if not candidate_name:
+        raise ValueError("Invalid audio file name")
+    resolved = (AUDIO_DIR / candidate_name).resolve()
+    audio_root = AUDIO_DIR.resolve()
+    if resolved.parent != audio_root:
+        raise ValueError("Unsafe audio file path")
+    return resolved
+
+
+def _validate_voice_role(voice: str, role: str) -> None:
+    if role and not voice:
+        raise ValueError("Role requires explicit voice")
+    if not voice:
+        return
+    if voice not in SUPPORTED_VOICE_IDS:
+        raise ValueError(f"Unsupported voice: {voice}")
+    if role and role not in SUPPORTED_ROLES_BY_VOICE.get(voice, set()):
+        raise ValueError(f"Unsupported role '{role}' for voice '{voice}'")
+
+
+@app.post("/synthesize")
+async def synthesize(
+    request: Request,
+    text: str = Form(""),
+    voice: str = Form(""),
+    role: str = Form(""),
+    speed: float = Form(1.0),
+    file: Optional[UploadFile] = File(None),
+):
+    try:
+        if file and file.filename:
+            raw_bytes = await file.read()
+            try:
+                text = raw_bytes.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                text = raw_bytes.decode("cp1251", errors="replace").strip()
+            _log.info("Загружен файл %s, длина %d символов", file.filename, len(text))
+
+        text = (text or "").strip()
+        voice = voice.strip()
+        role = role.strip()
+        speed = max(0.7, min(1.3, float(speed)))
+
+        if not text:
+            raise ValueError("Нет текста для синтеза. Введите текст или загрузите файл.")
+
+        _validate_voice_role(voice, role)
+
+        if len(text) > 2000:
+            return HTMLResponse(
+                content=f'<div class="text-red-500">Текст слишком длинный ({len(text)} символов). Максимум — 2000.</div>',
+                status_code=400,
+            )
+
+        cache_key = hashlib.md5(f"{text}{voice}{role}{speed:.2f}".encode()).hexdigest()[:16]
+        cached_path = AUDIO_DIR / f"{cache_key}.mp3"
+        if cached_path.exists():
+            _log.info("Cache hit: key=%s, returning %s", cache_key, cached_path.name)
+            out_bytes = cached_path.read_bytes()
+            if request.headers.get("hx-request") == "true":
+                audio_url = f"/static/audio/{cached_path.name}"
+                return HTMLResponse(content=_result_fragment(text, audio_url, voice=voice or "auto"))
+            return Response(content=out_bytes, media_type="audio/mpeg")
+
+        _log.info("Запрос: голос=%s, длина=%d", voice or "авто", len(text))
+
+        used_voice = voice or "lera"
+        used_role = role or "neutral"
+
+        chunks = _chunk_text(text, limit=_TTS_CHAR_LIMIT)
+        audio_parts: list[bytes] = []
+
+        for chunk in chunks:
+            chunk_bytes = await speechkit_synthesize(
+                text=chunk,
+                voice=used_voice,
+                role=used_role,
+                speed=speed,
+            )
+            if not chunk_bytes:
+                raise RuntimeError("SpeechKit вернул пустой аудиоблок")
+            audio_parts.append(chunk_bytes)
+
+        out_bytes = _concat_mp3_parts(audio_parts)
+        if not out_bytes:
+            raise RuntimeError("Синтез не дал аудио")
+
+        fname = f"{cache_key}.mp3"
+        fpath = AUDIO_DIR / fname
+        fpath.write_bytes(out_bytes)
+
+        try:
+            save_record(
+                text_preview=text[:2000],
+                voice=used_voice,
+                role=used_role,
+                file_path=str(fpath),
+            )
+        except Exception as exc:
+            _log.error("Ошибка сохранения записи: %s", exc)
+
+        if request.headers.get("hx-request") == "true":
+            audio_url = f"/static/audio/{fname}"
+            return HTMLResponse(content=_result_fragment(
+                text, audio_url,
+                voice=used_voice, role=used_role, speed=speed,
+            ))
+        return Response(content=out_bytes, media_type="audio/mpeg")
+
+    except Exception as e:
+        if isinstance(e, ValueError):
+            return HTMLResponse(
+                content=f"<div style='color:red; border:1px solid red; padding:10px;'>{escape(str(e))}</div>",
+                status_code=400,
+            )
+        _log.error("Ошибка конвейера синтеза: %s", e)
+        return HTMLResponse(
+            content=f"<div class='rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-300'>Ошибка: {escape(str(e))}</div>",
+            status_code=500,
+        )
+
+
+@app.post("/upload_audio")
+async def upload_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    text: str = Form(""),
+    source: str = Form("playground"),
+):
+    """Загрузить готовый MP3 файл и добавить в библиотеку."""
+    try:
+        text = (text or "").strip()
+        source = (source or "playground").strip()
+
+        if not text:
+            raise ValueError("Пожалуйста, введите текст из файла.")
+
+        if not file.filename or not file.filename.lower().endswith(".mp3"):
+            raise ValueError("Загружайте только MP3 файлы.")
+
+        # Сохранить файл
+        audio_data = await file.read()
+
+        if len(audio_data) > 50 * 1024 * 1024:  # 50 MB limit
+            raise ValueError("Файл слишком большой (максимум 50 МБ).")
+
+        # Генерируем имя файла
+        file_hash = hashlib.md5(audio_data[:1000]).hexdigest()[:12]
+        fname = f"uploaded_{file_hash}_{int(time.time())}.mp3"
+        fpath = AUDIO_DIR / fname
+
+        # Сохраняем файл
+        fpath.write_bytes(audio_data)
+        _log.info("Загруженный файл сохранён: %s (%d байт)", fname, len(audio_data))
+
+        # Сохраняем запись в БД
+        save_record(
+            text_preview=text[:2000],
+            voice="uploaded",  # Маркер что это загруженный файл
+            role=source,  # Источник в поле роли
+            file_path=str(fpath),
+        )
+
+        # Возвращаем результат в фрагменте
+        if request.headers.get("hx-request") == "true":
+            audio_url = f"/static/audio/{fname}"
+            fragment = _result_fragment(
+                text, audio_url,
+                voice="uploaded", role=source,
+            )
+            return HTMLResponse(content=fragment)
+
+        return HTMLResponse(
+            content=f"<div class='rounded-xl border border-green-800/40 bg-green-950/20 p-4 text-sm text-green-200'>✓ Файл загружен! Размер: {len(audio_data) // 1024} КБ</div>",
+            status_code=200,
+        )
+
+    except ValueError as e:
+        return HTMLResponse(
+            content=f"<div class='rounded-xl border border-yellow-800/40 bg-yellow-950/20 p-4 text-sm text-yellow-200'>⚠️ {escape(str(e))}</div>",
+            status_code=400,
+        )
+    except Exception as e:
+        _log.error("Ошибка загрузки файла: %s", e)
+        return HTMLResponse(
+            content=f"<div class='rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-300'>Ошибка: {escape(str(e))}</div>",
+            status_code=500,
+        )

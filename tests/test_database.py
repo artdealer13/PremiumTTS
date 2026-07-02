@@ -1,189 +1,119 @@
-"""Tests for app.database — SQLite init, users, audio_files, synthesis_logs."""
-import asyncio
-import sys
-import tempfile
-import unittest
+"""Тесты для app/database.py — работают без сети и без Yandex API."""
+import pytest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-import app.database as db
-
-
-class TestDatabase(unittest.TestCase):
-    """Use a temporary database file so we don't touch tts_database.db."""
-
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.db_path = Path(self.tmp.name)
-        self._original_path = db.DATABASE_PATH
-        db.DATABASE_PATH = self.db_path
-
-    def tearDown(self):
-        db.DATABASE_PATH = self._original_path
-        if self.db_path.exists():
-            self.db_path.unlink()
-
-    def test_init_database_creates_tables(self):
-        db.init_database()
-        conn = __import__("sqlite3").connect(db.DATABASE_PATH)
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
-        )
-        tables = [r[0] for r in cur.fetchall()]
-        conn.close()
-        self.assertIn("users", tables)
-        self.assertIn("audio_files", tables)
-        self.assertIn("synthesis_logs", tables)
-
-    def test_init_database_sets_pragmas_and_indexes(self):
-        db.init_database()
-        sqlite3 = __import__("sqlite3")
-        conn = sqlite3.connect(db.DATABASE_PATH)
-        cur = conn.cursor()
-
-        cur.execute("PRAGMA journal_mode")
-        journal_mode = (cur.fetchone() or [""])[0]
-        self.assertEqual(str(journal_mode).lower(), "wal")
-
-        cur.execute("PRAGMA busy_timeout")
-        busy_timeout = (cur.fetchone() or [0])[0]
-        self.assertGreaterEqual(int(busy_timeout), 5000)
-
-        cur.execute(
-            "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%' ORDER BY name"
-        )
-        indexes = {row[0] for row in cur.fetchall()}
-        conn.close()
-
-        self.assertIn("idx_users_session_id", indexes)
-        self.assertIn("idx_audio_files_user_created", indexes)
-        self.assertIn("idx_synthesis_logs_user_created", indexes)
-        self.assertIn("idx_synthesis_logs_status_created", indexes)
-
-    def test_get_or_create_user_creates_and_returns_same_id(self):
-        db.init_database()
-        uid1 = db.get_or_create_user("session-abc")
-        self.assertIsInstance(uid1, int)
-        self.assertGreater(uid1, 0)
-        uid2 = db.get_or_create_user("session-abc")
-        self.assertEqual(uid1, uid2)
-        uid3 = db.get_or_create_user("session-xyz")
-        self.assertNotEqual(uid1, uid3)
-
-    def test_save_audio_file_and_get_user_files(self):
-        db.init_database()
-        user_id = db.get_or_create_user("s1")
-        db.save_audio_file(
-            user_id=user_id,
-            filename="RU_oksana_20250101_120000.mp3",
-            text_preview="Привет мир",
-            voice="oksana",
-            language="ru-RU",
-            format="mp3",
-            file_size=1024,
-        )
-        files = db.get_user_files(user_id)
-        self.assertEqual(len(files), 1)
-        self.assertEqual(files[0]["filename"], "RU_oksana_20250101_120000.mp3")
-        self.assertEqual(files[0]["text_preview"], "Привет мир")
-        self.assertEqual(files[0]["voice"], "oksana")
-        self.assertEqual(files[0]["language"], "ru-RU")
-        self.assertEqual(files[0]["file_size"], 1024)
-        self.assertIn("created_at", files[0])
-
-    def test_log_synthesis_and_get_user_stats(self):
-        db.init_database()
-        user_id = db.get_or_create_user("s2")
-        db.log_synthesis(
-            user_id=user_id,
-            text_length=100,
-            processing_time_ms=500,
-            status="success",
-        )
-        db.log_synthesis(
-            user_id=user_id,
-            text_length=50,
-            processing_time_ms=200,
-            status="error",
-            error_message="timeout",
-        )
-        stats = db.get_user_stats(user_id)
-        self.assertEqual(stats["total_syntheses"], 2)
-        self.assertEqual(stats["successful"], 1)
-        self.assertEqual(stats["failed"], 1)
-        self.assertEqual(stats["total_characters"], 150)
-        self.assertGreaterEqual(stats["avg_time_ms"], 0)
-
-    def test_get_user_files_empty_without_data(self):
-        db.init_database()
-        user_id = db.get_or_create_user("empty-user")
-        files = db.get_user_files(user_id)
-        self.assertEqual(files, [])
-
-    def test_get_user_stats_zeros_without_data(self):
-        db.init_database()
-        user_id = db.get_or_create_user("no-logs")
-        stats = db.get_user_stats(user_id)
-        self.assertEqual(stats["total_syntheses"], 0)
-        self.assertEqual(stats["successful"], 0)
-        self.assertEqual(stats["failed"], 0)
-        self.assertEqual(stats["avg_time_ms"], 0)
-        self.assertEqual(stats["total_characters"], 0)
-
-    def test_text_preview_truncated_to_100(self):
-        db.init_database()
-        user_id = db.get_or_create_user("long-preview")
-        long_text = "a" * 200
-        db.save_audio_file(
-            user_id=user_id,
-            filename="test.mp3",
-            text_preview=long_text,
-            voice="oksana",
-            language="ru-RU",
-            format="mp3",
-            file_size=0,
-        )
-        files = db.get_user_files(user_id)
-        self.assertEqual(len(files[0]["text_preview"]), 100)
-
-    def test_async_get_or_create_user_and_files(self):
-        async def _run():
-            db.init_database()
-            user_id = await db.async_get_or_create_user("async-user")
-            await db.async_save_audio_file(
-                user_id=user_id,
-                filename="async_test.mp3",
-                text_preview="async text",
-                voice="oksana",
-                language="ru-RU",
-                format="mp3",
-                file_size=321,
-            )
-            files = await db.async_get_user_files(user_id)
-            self.assertEqual(len(files), 1)
-            self.assertEqual(files[0]["filename"], "async_test.mp3")
-
-        asyncio.run(_run())
-
-    def test_async_log_and_stats(self):
-        async def _run():
-            db.init_database()
-            user_id = await db.async_get_or_create_user("async-stats")
-            await db.async_log_synthesis(
-                user_id=user_id,
-                text_length=10,
-                processing_time_ms=100,
-                status="success",
-            )
-            stats = await db.async_get_user_stats(user_id)
-            self.assertEqual(stats["total_syntheses"], 1)
-            self.assertEqual(stats["successful"], 1)
-
-        asyncio.run(_run())
+from app.database import (
+    init_db, save_record, get_history, get_favorites, search_history,
+    delete_record, clear_history, toggle_favorite,
+    create_folder, get_folders, get_folder_items, move_to_folder, delete_folder,
+)
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.fixture(autouse=True)
+def tmp_db(tmp_path, monkeypatch):
+    """Каждый тест получает чистую временную базу данных."""
+    monkeypatch.setattr("app.database.DB_PATH", tmp_path / "test.db")
+    init_db()
+
+
+def test_save_and_retrieve():
+    save_record("Привет мир", "lera", "neutral", "/audio/test.mp3")
+    rows = get_history()
+    assert len(rows) == 1
+    assert rows[0]["text_preview"] == "Привет мир"
+    assert rows[0]["voice"] == "lera"
+
+
+def test_history_newest_first():
+    save_record("первый", "lera", "neutral", "/a.mp3")
+    save_record("второй", "dasha", "friendly", "/b.mp3")
+    rows = get_history()
+    assert rows[0]["text_preview"] == "второй"  # ORDER BY id DESC
+
+
+def test_history_longest_first():
+    save_record("коротко", "lera", "neutral", "/a.mp3")
+    save_record("это заметно длиннее", "lera", "neutral", "/b.mp3")
+    rows = get_history(sort_by="long")
+    assert rows[0]["text_preview"] == "это заметно длиннее"
+
+
+def test_delete_record():
+    rid = save_record("удалить меня", "lera", "neutral", "/del.mp3")
+    path = delete_record(rid)
+    assert path == "del.mp3"
+    assert len(get_history()) == 0
+
+
+def test_delete_nonexistent_returns_none():
+    assert delete_record(9999) is None
+
+
+def test_clear_history_returns_paths():
+    save_record("один", "lera", "neutral", "/a.mp3")
+    save_record("два", "lera", "neutral", "/b.mp3")
+    paths = clear_history()
+    assert set(paths) == {"a.mp3", "b.mp3"}
+    assert len(get_history()) == 0
+
+
+def test_text_preview_truncated_at_2000():
+    long_text = "х" * 2500
+    save_record(long_text, "lera", "neutral", "/x.mp3")
+    rows = get_history()
+    assert len(rows[0]["text_preview"]) == 2000
+
+
+def test_toggle_favorite():
+    rid = save_record("избранное", "lera", "neutral", "/fav.mp3")
+    assert toggle_favorite(rid) is True
+    rows = get_history()
+    assert rows[0]["is_favorite"] == 1
+    assert toggle_favorite(rid) is False
+    rows = get_history()
+    assert rows[0]["is_favorite"] == 0
+
+
+def test_get_favorites_filters():
+    save_record("обычная", "lera", "neutral", "/a.mp3")
+    rid = save_record("любимая", "lera", "neutral", "/b.mp3")
+    toggle_favorite(rid)
+    favs = get_favorites()
+    assert len(favs) == 1
+    assert favs[0]["text_preview"] == "любимая"
+
+
+def test_search_history_finds_match():
+    save_record("уникальный текст", "lera", "neutral", "/s.mp3")
+    save_record("другой", "lera", "neutral", "/o.mp3")
+    results = search_history("уникальный")
+    assert len(results) == 1
+    assert "уникальный" in results[0]["text_preview"]
+
+
+def test_create_and_list_folders():
+    fid = create_folder("Тестовая")
+    assert fid is not None
+    folders = get_folders()
+    assert any(f["name"] == "Тестовая" for f in folders)
+
+
+def test_move_to_folder():
+    rid = save_record("в папку", "lera", "neutral", "/f.mp3")
+    fid = create_folder("Папка1")
+    move_to_folder(rid, fid)
+    items = get_folder_items(fid)
+    assert len(items) == 1
+    assert items[0]["text_preview"] == "в папку"
+
+
+def test_delete_folder_keeps_records():
+    rid = save_record("сохранить", "lera", "neutral", "/k.mp3")
+    fid = create_folder("Удалить")
+    move_to_folder(rid, fid)
+    delete_folder(fid)
+    rows = get_history()
+    assert any(r["text_preview"] == "сохранить" for r in rows)
+    assert len(get_folders()) == 0
+
+

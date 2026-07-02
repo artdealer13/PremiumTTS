@@ -1,48 +1,21 @@
-[tool.ruff]
-line-length = 100
-target-version = "py39"
-exclude = [
-  "docs/archive",
-  "__pycache__",
-  "audio_files",
-  "logs",
-]
+[project]
+name = "magnolia-tts"
+version = "0.1.0"
+description = "Minimalist Yandex SpeechKit v3 TTS web app"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [ { name = "Magnolia" } ]
 
-[tool.ruff.lint]
-select = ["F"]
+[tool.poetry.dependencies]
+python = ">=3.10"
+fastapi = "*"
+uvicorn = "*"
+httpx = "*"
+python-dotenv = "*"
+jinja2 = "*"
+python-multipart = "*"
+pydantic-settings = "*"
 
-[tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["F401"]
-
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
-line-ending = "auto"
-
-[tool.pytest.ini_options]
-addopts = "--cov=app --cov-report=xml --cov-report=term-missing"
-markers = [
-  "asyncio: async test marker",
-  "slow: marks tests as slow (deselect with '-m not slow')",
-  "integration: integration tests requiring real API",
-]
-asyncio_mode = "auto"
-
-# Порог покрытия не задаём здесь: при выборочном `pytest tests/test_foo.py` общий % падает
-# и coverage «ломает» прогон. Порог 60% задаётся в CI: `--cov-fail-under=60`.
-
-[tool.mypy]
-python_version = "3.11"
-strict = true
-exclude = ["^static/", "^demos/", "\\.venv", "^tests/"]
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "app.middleware.*"
-disallow_untyped_defs = true
-
-[[tool.mypy.overrides]]
-module = ["loguru.*", "ffmpeg.*"]
-ignore_missing_imports = true
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
