@@ -8,8 +8,12 @@ AppId={{C8E3E1C1-91B0-4F3D-9D3A-9D54E8E2C201}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\{#MyAppName}
+; Per-user install (no admin/UAC prompt): the app writes its SQLite history,
+; generated audio and .env next to the exe, which Program Files would refuse
+; without elevated permissions.
+DefaultDirName={localappdata}\{#MyAppName}
 DefaultGroupName={#MyAppName}
+PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\..\release
 OutputBaseFilename=MagnoliaStudio-Setup

@@ -10,8 +10,11 @@ from html import escape
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
+import threading
 import time
+import webbrowser
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -474,3 +477,19 @@ async def upload_audio(
             content=f"<div class='rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-300'>Ошибка: {escape(str(e))}</div>",
             status_code=500,
         )
+
+
+def _open_browser_later(url: str, delay: float = 1.5) -> None:
+    threading.Timer(delay, lambda: webbrowser.open(url)).start()
+
+
+if __name__ == "__main__":
+    # Entry point for the standalone Windows build (installer/windows/build_installer.ps1
+    # runs PyInstaller against this file). Without this block the frozen .exe would just
+    # define the FastAPI app object and exit immediately without ever serving anything.
+    import uvicorn
+
+    url = "http://127.0.0.1:8000"
+    if getattr(sys, "frozen", False):
+        _open_browser_later(url)
+    uvicorn.run(app, host="127.0.0.1", port=8000)
