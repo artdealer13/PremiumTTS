@@ -9,7 +9,9 @@ import sqlite3
 from pathlib import Path
 from datetime import datetime, timezone
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+from .runtime_paths import get_app_root
+
+BASE_DIR = get_app_root()
 DB_PATH = BASE_DIR / "history.db"
 _log = logging.getLogger(__name__)
 

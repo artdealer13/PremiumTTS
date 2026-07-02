@@ -21,6 +21,7 @@ from fastapi.templating import Jinja2Templates
 
 from .yandex_client import synthesize as speechkit_synthesize
 from .config import settings, _TTS_CHAR_LIMIT
+from .runtime_paths import get_app_root
 from .database import (
     init_db, save_record, get_history, get_favorites, search_history,
     clear_history, delete_record, toggle_favorite,
@@ -30,7 +31,7 @@ from .database import (
 logging.basicConfig(level=logging.INFO)
 _log = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = get_app_root()
 STATIC_DIR = BASE_DIR / "static"
 AUDIO_DIR = STATIC_DIR / "audio"
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
